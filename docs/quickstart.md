@@ -102,8 +102,7 @@ archon project add --path examples/hello-note --folder --name hello-note
 ```
 
 The first command installs the example's dependencies now, so the workflow does
-not wait for them. The example's `pyproject.toml` assumes the two checkouts sit
-side by side, as in step 5.
+not wait for them. The example runs against the zai-core checkout it lives in.
 
 ## 8. Run it
 
@@ -130,7 +129,8 @@ The workflow has these nodes:
 | `commit` | `hello.py commit` evaluates again and writes the note to the database. |
 | `cleanup` | Removes the published jail files. It runs even after a failure. |
 
-The committed note is in `examples/hello-note/data/hello.sqlite`:
+The committed note is in `examples/hello-note/data/hello.sqlite`. With the
+`sqlite3` command (`sudo apt install sqlite3`):
 
 ```bash
 sqlite3 examples/hello-note/data/hello.sqlite "select run_id, body from notes"
