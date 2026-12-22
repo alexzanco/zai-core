@@ -1,0 +1,721 @@
+"""A small, local ``bwrap`` execution boundary for author processes."""
+
+from __future__ import annotations
+
+import ipaddress
+import math
+import os
+import shutil
+import stat
+import subprocess
+import tempfile
+import threading
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from zai_core._env import getenv
+
+
+class PolicyError(ValueError):
+    """Raised when a security-critical execution policy cannot be honoured."""
+
+
+class TurnExitStalled(Exception):
+    """The author completed its turn but did not exit within the grace period."""
+
+    def __init__(self, completed: subprocess.CompletedProcess[str], grace_s: float):
+        self.completed = completed
+        self.grace_s = grace_s
+        super().__init__(f"author did not exit within {grace_s:g}s after final turn")
+
+
+class CompletionProbeError(PolicyError):
+    """The final-turn observation failed while the author was running."""
+
+
+def _pasta_prefix(forward_tcp_ports: Sequence[int] = ()) -> list[str]:
+    """Build the pasta wrapper that gives the jail outbound-only connectivity.
+
+    Fails closed. Falling back to the host namespace when pasta is missing would
+    silently restore exactly the weakness `egress` exists to remove, and a silent
+    downgrade is the failure mode this sandbox has been bitten by repeatedly.
+    """
+    binary = getenv(_PASTA_ENV) or shutil.which("pasta")
+    if not binary or not Path(binary).is_file():
+        raise PolicyError(
+            "network class 'egress' requires pasta (Debian/Ubuntu: the 'passt' "
+            f"package), or {_PASTA_ENV} pointing at it; refusing to fall back to "
+            "the host network namespace"
+        )
+    return [
+        binary,
+        "--config-net",
+        # Do not publish the host as a reachable gateway address inside the
+        # namespace; without this the author regains a route to host services.
+        "--no-map-gw",
+        # pasta forwards ports between the namespace and the init namespace in
+        # BOTH directions by default (`-t auto`, `-T auto`). `-T auto` is what
+        # made a host-only service on 127.0.0.1 answer inside the jail -- the
+        # first version of this prefix left it on and a jail probe read the
+        # service verbatim. `-t none` is the matching inbound refusal: nothing
+        # the author binds should be reachable from the host either.
+        "-t",
+        "none",
+        # Outbound namespace-loopback -> host-loopback forwarding: none, except
+        # the credential relay's own port when the policy names one. Traffic to
+        # a forwarded port is namespace-loopback only, so the egress filter
+        # (which accepts `lo`) is unchanged; the relay still demands its
+        # per-run secret.
+        "-T",
+        ",".join(str(port) for port in forward_tcp_ports) or "none",
+        # Forward namespace loopback UDP to host loopback for port 53 only: the
+        # host stub resolver (127.0.0.53 on systemd hosts) is how the jail
+        # resolves names, and `-U none` breaks resolution outright. Every other
+        # UDP service bound to host loopback stays unreachable.
+        "-U",
+        "53",
+        "--quiet",
+        "--",
+    ]
+
+
+# Destinations an egress jail must never reach through pasta's NAT: private,
+# shared (CGNAT/tailnet), link-local and loopback space. pasta connects from the
+# host, so any of these would reach a host service bound to 0.0.0.0 (docker
+# bridges, the tailnet address) or a device on the host's networks. Host-owned
+# addresses and connected networks are added at launch (`_host_networks`).
+# Namespace loopback is allowed separately: pasta forwards only UDP 53 from it
+# to the host (`-T none`, `-U 53` above), so 127/8 and ::1 here only matter for
+# packets that leave through the tap device.
+_BLOCKED_V4 = (
+    "10.0.0.0/8",
+    "100.64.0.0/10",
+    "127.0.0.0/8",
+    "169.254.0.0/16",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+)
+_BLOCKED_V6 = ("::1/128", "fc00::/7", "fe80::/10")
+_NFT_ENV = "ZAI_CORE_NFT_BIN"
+# Runs as root of pasta's user namespace, inside its network namespace, before
+# bwrap. bwrap then creates a nested user namespace for the author, which holds
+# no capability over this network namespace and cannot flush the table.
+_EGRESS_FILTER_SCRIPT = (
+    'printf "%s" "$1" | "$2" -f - || '
+    '{ echo "zai-core: egress filter could not be installed" >&2; exit 1; }; '
+    'shift 2; exec "$@"'
+)
+
+
+def _host_networks() -> tuple[list[str], list[str]]:
+    """The host's own addresses and connected networks, read from /proc."""
+    v4: list[str] = []
+    v6: list[str] = []
+    try:
+        trie = Path("/proc/net/fib_trie").read_text().splitlines()
+    except OSError:
+        trie = []
+    address = None
+    for line in trie:
+        text = line.strip()
+        if text.startswith("|-- "):
+            address = text[4:]
+        elif address and text.startswith("/"):
+            prefix, *kind = text[1:].split()
+            if kind[-1:] == ["LOCAL"] and prefix == "32":
+                v4.append(f"{address}/32")
+            elif kind[:2] == ["link", "UNICAST"]:
+                v4.append(f"{address}/{prefix}")
+    try:
+        inet6 = Path("/proc/net/if_inet6").read_text().splitlines()
+    except OSError:
+        inet6 = []
+    for line in inet6:
+        fields = line.split()
+        if len(fields) < 3 or len(fields[0]) != 32:
+            continue
+        address = ":".join(fields[0][i : i + 4] for i in range(0, 32, 4))
+        v6.append(f"{address}/128")
+        v6.append(f"{address}/{int(fields[2], 16)}")
+    return v4, v6
+
+
+def _resolvers() -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
+    """Nameservers the jail's bound /etc/resolv.conf points at."""
+    servers = []
+    try:
+        lines = Path("/etc/resolv.conf").read_text().splitlines()
+    except OSError:
+        return servers
+    for line in lines:
+        fields = line.split()
+        if len(fields) >= 2 and fields[0] == "nameserver":
+            try:
+                servers.append(ipaddress.ip_address(fields[1].split("%")[0]))
+            except ValueError:
+                continue
+    return servers
+
+
+def _egress_ruleset() -> str:
+    """An nftables ruleset rejecting every private or host-owned destination."""
+    host_v4, host_v6 = _host_networks()
+    v4 = ipaddress.collapse_addresses(
+        ipaddress.ip_network(net, strict=False) for net in (*_BLOCKED_V4, *host_v4)
+    )
+    v6 = ipaddress.collapse_addresses(
+        ipaddress.ip_network(net, strict=False) for net in (*_BLOCKED_V6, *host_v6)
+    )
+    resolvers = [server for server in _resolvers() if not server.is_loopback]
+    rules = [
+        "table inet zai_egress {",
+        " chain output {",
+        "  type filter hook output priority 0; policy accept;",
+        # The namespace's own loopback; see _BLOCKED_V4.
+        '  oifname "lo" accept',
+        # Neighbour discovery to the link-local gateway keeps IPv6 routing alive.
+        "  icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, "
+        "nd-router-solicit } accept",
+    ]
+    for family in ("ip", "ip6"):
+        allowed = [
+            str(server)
+            for server in resolvers
+            if (server.version == 4) == (family == "ip")
+        ]
+        if allowed:
+            # A resolver on the LAN (a router, a corporate DNS) stays usable
+            # for DNS only.
+            rules.append(
+                f"  {family} daddr {{ {', '.join(allowed)} }} "
+                "meta l4proto { tcp, udp } th dport 53 accept"
+            )
+    rules.append(f"  ip daddr {{ {', '.join(map(str, v4))} }} reject")
+    rules.append(f"  ip6 daddr {{ {', '.join(map(str, v6))} }} reject")
+    rules += [" }", "}", ""]
+    return "\n".join(rules)
+
+
+def _egress_filter_prefix() -> list[str]:
+    """Install the egress ruleset in pasta's namespace, then exec bwrap.
+
+    Fails closed like `_pasta_prefix`: without nft the author would reach every
+    host service bound to 0.0.0.0 through the host's other addresses.
+    """
+    binary = getenv(_NFT_ENV) or shutil.which(
+        "nft", path=os.pathsep.join([os.environ.get("PATH", ""), "/usr/sbin", "/sbin"])
+    )
+    if not binary or not Path(binary).is_file():
+        raise PolicyError(
+            "network class 'egress' requires nft (Debian/Ubuntu: the 'nftables' "
+            f"package), or {_NFT_ENV} pointing at it; refusing to run without "
+            "the private-destination filter"
+        )
+    return [
+        "/bin/sh",
+        "-c",
+        _EGRESS_FILTER_SCRIPT,
+        "zai-core-egress-filter",
+        _egress_ruleset(),
+        binary,
+    ]
+
+
+# "none"   no network namespace sharing and no connectivity.
+# "egress"  a private network namespace with outbound NAT via pasta. The author
+#           reaches public internet addresses only: an nftables table in the
+#           namespace rejects private, shared, link-local and loopback ranges
+#           and every host-owned address and connected network, and pasta
+#           forwards nothing from namespace loopback but UDP 53 (DNS). It does
+#           NOT confine exfiltration: anything the author holds (its model
+#           credential included) can be sent to any public host. See
+#           contracts/agent-execution-policy.md.
+# "host"    the host's own network namespace. This is the weak posture: the
+#           jailed process can reach every service bound to host loopback. Keep
+#           it for operator escape hatches, never for an author.
+#
+# "egress" exists because "host" was the only way to grant an author network at
+# all, and granting it is mandatory -- the jailed process is agy, which must
+# reach its model API. On 2026-08-07 a discovery author used that opening to
+# fetch candidate sites with raw `urllib.request`, bypassing the broker's budget,
+# provenance, and its `_deny_non_public_host` SSRF guard entirely. A jail probe
+# confirmed the same posture reads host-only loopback services verbatim.
+_NETWORK_CLASSES = frozenset({"none", "egress", "host"})
+
+# pasta (from passt) builds the namespace and its NAT in userspace, no root and
+# no persistent host configuration.
+_PASTA_ENV = "ZAI_CORE_PASTA_BIN"
+# Every built-in capability. `broker.CAPABILITY_ARGUMENTS` declares
+# the shape of each one and is bound to this set by a test — `broker` imports
+# `jail`, so this is the lower of the two and cannot derive from it. A name
+# present there and missing here fails the jail closed at policy-validation time
+# with "unsupported capability names", before the author runs at all.
+_CAPABILITIES = frozenset(
+    {
+        "source.fetch",
+        "source.get-slice",
+        "gate.run-deterministic",
+        "gate.run",
+        "gate.report",
+    }
+)
+# Variables that would hand the jail a real model credential.
+_REAL_CREDENTIAL_ENV = frozenset(
+    {"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_API_KEY"}
+)
+_FORBIDDEN_BIND_NAMES = frozenset(
+    {".gemini", "brain", "history", "scratch", "memory", "worktrees", "keyrings"}
+)
+_LOGIND_RUNTIME_ROOT = Path("/run/user")
+
+
+def user_runtime_dir() -> Path | None:
+    """Use $XDG_RUNTIME_DIR, or a private logind directory proven to be ours."""
+    if runtime := os.environ.get("XDG_RUNTIME_DIR"):
+        return Path(runtime).resolve()
+    candidate = _LOGIND_RUNTIME_ROOT / str(os.getuid())
+    try:
+        info = candidate.stat()
+    except OSError:
+        return None
+    if (
+        stat.S_ISDIR(info.st_mode)
+        and info.st_uid == os.getuid()
+        and stat.S_IMODE(info.st_mode) == 0o700
+    ):
+        return candidate.resolve()
+    return None
+
+
+def runtime_bind_parents() -> tuple[Path, ...]:
+    """Return the only host trees that may be exposed to an author runtime."""
+    parents = [Path("/tmp").resolve()]
+    if runtime := user_runtime_dir():
+        parents.append(runtime)
+    return tuple(parents)
+
+
+def _validate_runtime_bind(path: Path, label: str) -> None:
+    if not path.exists():
+        raise PolicyError(f"{label} path does not exist: {path}")
+    resolved = path.resolve()
+    parents = tuple(
+        parent for parent in runtime_bind_parents() if resolved.is_relative_to(parent)
+    )
+    if not parents:
+        raise PolicyError(f"{label} path {path} is outside allowed runtime parents")
+    parent = max(parents, key=lambda candidate: len(candidate.parts))
+    forbidden = next(
+        (
+            component
+            for component in resolved.relative_to(parent).parts
+            if component in _FORBIDDEN_BIND_NAMES
+        ),
+        None,
+    )
+    if forbidden is not None:
+        raise PolicyError(
+            f"{label} path {path} contains a forbidden component: {forbidden!r}"
+        )
+
+
+@dataclass(frozen=True)
+class AgentExecutionPolicy:
+    """Provider-neutral authority and resource limits for one author session.
+
+    A field being absent is not interpreted as an unlimited permission: callers
+    must supply every limit.  The local runner deliberately supports only the
+    explicit network classes and capability names below, so future policy
+    additions fail closed until their runner support exists.
+    """
+
+    allowed_inputs: tuple[Path, ...]
+    output_path: Path
+    network_class: str
+    tool_names: frozenset[str]
+    max_tool_calls: int
+    max_result_bytes: int
+    max_cumulative_result_bytes: int
+    max_wall_time_s: int
+    declared_tool_names: frozenset[str] = frozenset()
+    broker_socket: Path | None = None
+    client_path: Path | None = None
+    client_name: str = "stage"
+    # Filesystem-only posture: host paths made available to the author's own runtime
+    # (e.g. the agy binary + its ~/.gemini state) so a full agent CLI can execute inside
+    # the jail. These are the deliberate holes in an otherwise deny-all filesystem — the
+    # project tree stays unbound, so source reads (bucket-C) remain impossible. Binding
+    # runtime state and allowing network (network_class="host") is the weaker, operator-
+    # chosen posture: it confines the filesystem but not the network.
+    runtime_ro_binds: tuple[Path, ...] = ()
+    runtime_rw_binds: tuple[Path, ...] = ()
+    runtime_env: tuple[tuple[str, str], ...] = ()
+    # Host loopback port of the credential relay (zai_core.sandbox.relay). Only
+    # valid under network_class "egress": pasta forwards exactly this one TCP
+    # port from namespace loopback. The base URL and per-run secret travel in
+    # runtime_env like any other secret (environment, never argv).
+    relay_port: int | None = None
+
+    def validate(self) -> None:
+        if not self.allowed_inputs:
+            raise PolicyError("execution policy requires at least one staged input")
+        if len({path.resolve() for path in self.allowed_inputs}) != len(
+            self.allowed_inputs
+        ):
+            raise PolicyError("execution policy input paths must be unique")
+        if self.network_class not in _NETWORK_CLASSES:
+            raise PolicyError(f"unsupported network class: {self.network_class}")
+        shadowed = self.declared_tool_names & _CAPABILITIES
+        if shadowed:
+            raise PolicyError(
+                "declared capability shadows a built-in: " + ", ".join(sorted(shadowed))
+            )
+        unsupported = self.tool_names - (_CAPABILITIES | self.declared_tool_names)
+        if unsupported:
+            raise PolicyError(
+                "unsupported capability names: " + ", ".join(sorted(unsupported))
+            )
+        if self.max_tool_calls < 0:
+            raise PolicyError("max_tool_calls cannot be negative")
+        for field in (
+            "max_result_bytes",
+            "max_cumulative_result_bytes",
+            "max_wall_time_s",
+        ):
+            if getattr(self, field) < 1:
+                raise PolicyError(f"{field} must be positive")
+        if self.max_result_bytes > self.max_cumulative_result_bytes:
+            raise PolicyError("max_result_bytes cannot exceed cumulative result bytes")
+        if (self.broker_socket is None) != (self.client_path is None):
+            raise PolicyError("broker socket and client path must be supplied together")
+        if (
+            not self.client_name
+            or "/" in self.client_name
+            or any(char.isspace() for char in self.client_name)
+        ):
+            raise PolicyError(
+                "client name must be non-empty and contain no slash or whitespace"
+            )
+        if self.client_path is not None:
+            try:
+                client = self.client_path.resolve(strict=True)
+            except OSError as exc:
+                raise PolicyError(f"client is unavailable: {self.client_path}") from exc
+            if not client.is_file():
+                raise PolicyError(f"client must be a regular file: {client}")
+        for label, binds in (
+            ("runtime_ro_binds", self.runtime_ro_binds),
+            ("runtime_rw_binds", self.runtime_rw_binds),
+        ):
+            for path in binds:
+                _validate_runtime_bind(path, label)
+        for name, _value in self.runtime_env:
+            if not name or "=" in name or "\0" in name:
+                raise PolicyError(f"invalid runtime env name: {name!r}")
+        if self.relay_port is not None:
+            self._validate_relay()
+
+    def _validate_relay(self) -> None:
+        port = self.relay_port
+        if type(port) is not int or not 1024 <= port <= 65535:
+            raise PolicyError(f"invalid relay port: {port!r}")
+        if self.network_class != "egress":
+            # "none" could not reach the relay; "host" shares the host network,
+            # which defeats the point of keeping the credential outside.
+            raise PolicyError(
+                "a credential relay requires network class 'egress', not "
+                f"{self.network_class!r}"
+            )
+        env = dict(self.runtime_env)
+        leaked = sorted(set(env) & _REAL_CREDENTIAL_ENV)
+        if leaked:
+            raise PolicyError(
+                "a relayed run must not also carry a real credential in its "
+                "environment: " + ", ".join(leaked)
+            )
+        if env.get("ANTHROPIC_BASE_URL") != f"http://127.0.0.1:{port}":
+            raise PolicyError(
+                "relay runtime env must point ANTHROPIC_BASE_URL at the relay"
+            )
+        if not env.get("ANTHROPIC_AUTH_TOKEN"):
+            raise PolicyError(
+                "relay runtime env needs the per-run ANTHROPIC_AUTH_TOKEN"
+            )
+
+
+class JailRunner:
+    """Run a command with staged read-only inputs and one writable output dir."""
+
+    def __init__(self, executable: str = "/usr/bin/bwrap") -> None:
+        self.executable = executable
+
+    def _stage_inputs(self, input_paths: Sequence[Path], destination: Path) -> None:
+        resolved_inputs: list[Path] = []
+        for source in input_paths:
+            try:
+                resolved = source.resolve(strict=True)
+            except OSError as exc:
+                raise PolicyError(f"cannot stage input {source}: {exc}") from exc
+            if not resolved.is_file():
+                raise PolicyError(f"staged input must be a regular file: {source}")
+            resolved_inputs.append(resolved)
+        unique_names = len({path.name for path in resolved_inputs}) == len(
+            resolved_inputs
+        )
+        for index, resolved in enumerate(resolved_inputs):
+            name = resolved.name if unique_names else f"{index}-{resolved.name}"
+            shutil.copyfile(resolved, destination / name)
+            os.chmod(destination / name, 0o444)
+
+    def argv(
+        self,
+        command: Sequence[str],
+        *,
+        staged_inputs: Path,
+        output_path: Path,
+        policy: AgentExecutionPolicy,
+    ) -> list[str]:
+        """Build the bwrap invocation without inheriting ambient host mounts.
+
+        The argv carries no environment: run it with `env=self.env(policy)`.
+        """
+        if not command:
+            raise PolicyError("jail command cannot be empty")
+        argv = [
+            self.executable,
+            "--die-with-parent",
+            "--new-session",
+            "--unshare-user",
+            "--uid",
+            "0",
+            "--gid",
+            "0",
+            "--unshare-pid",
+            "--unshare-ipc",
+            "--unshare-uts",
+            "--unshare-cgroup",
+            "--ro-bind",
+            "/usr",
+            "/usr",
+            "--symlink",
+            "usr/bin",
+            "/bin",
+            "--symlink",
+            "usr/lib",
+            "/lib",
+            "--symlink",
+            "usr/lib64",
+            "/lib64",
+            "--proc",
+            "/proc",
+            "--dev",
+            "/dev",
+            "--tmpfs",
+            "/tmp",
+            "--dir",
+            "/workspace",
+            "--dir",
+            "/workspace/inputs",
+            "--dir",
+            "/workspace/bin",
+            "--ro-bind",
+            str(staged_inputs),
+            "/workspace/inputs",
+            "--bind",
+            str(output_path),
+            "/workspace/output",
+            "--chdir",
+            "/workspace",
+        ]
+        if policy.broker_socket is not None and policy.client_path is not None:
+            argv.extend(
+                [
+                    "--dir",
+                    "/run",
+                    "--dir",
+                    "/run/zai-core",
+                    "--ro-bind",
+                    str(policy.client_path.resolve()),
+                    f"/workspace/bin/{policy.client_name}",
+                    "--bind",
+                    str(policy.broker_socket.resolve()),
+                    "/run/zai-core/broker.sock",
+                ]
+            )
+        # Make the agent's own runtime reachable inside the jail (filesystem-only
+        # posture). The executable itself must exist in the namespace to be exec'd;
+        # bind it and any declared runtime paths at their host locations. The project
+        # tree is never among these, so source reads stay blocked.
+        executable = Path(command[0])
+        if executable.is_absolute() and executable.is_file():
+            argv.extend(["--ro-bind", str(executable), str(executable)])
+        for path in policy.runtime_ro_binds:
+            argv.extend(["--ro-bind", str(path), str(path)])
+        for path in policy.runtime_rw_binds:
+            argv.extend(["--bind", str(path), str(path)])
+        if policy.network_class == "none":
+            argv.append("--unshare-net")
+        else:
+            # "egress" and "host" both need resolver and TLS trust material.
+            # Network is permitted: expose only the resolver/TLS trust material an
+            # outbound HTTPS client needs, still read-only. No host secrets beyond
+            # these.
+            for system_file in (
+                "/etc/resolv.conf",
+                "/etc/hosts",
+                "/etc/nsswitch.conf",
+                "/etc/gai.conf",
+                "/etc/ssl",
+                "/etc/ssl/certs",
+                "/etc/pki",
+                "/etc/ca-certificates",
+                "/etc/ca-certificates.conf",
+            ):
+                if os.path.exists(system_file):
+                    argv.extend(["--ro-bind", system_file, system_file])
+        argv.extend(["--", *command])
+        if policy.network_class == "egress":
+            # pasta must own the namespace, so it wraps bwrap rather than the
+            # reverse: it creates the netns, then execs the payload inside it.
+            # bwrap therefore must NOT --unshare-net here, or it would replace
+            # pasta's configured namespace with an empty one.
+            forwarded = () if policy.relay_port is None else (policy.relay_port,)
+            argv = [*_pasta_prefix(forwarded), *_egress_filter_prefix(), *argv]
+        return argv
+
+    def env(self, policy: AgentExecutionPolicy) -> dict[str, str]:
+        """The complete environment of the jail process and the author.
+
+        Passed as the process environment, never as `--setenv` arguments: argv
+        is world-readable in /proc/<pid>/cmdline and runtime_env carries
+        credentials. Nothing is inherited from the caller, which is what
+        `--clearenv` used to guarantee.
+        """
+        env = {"PATH": "/workspace/bin:/usr/bin:/bin"}
+        if policy.broker_socket is not None and policy.client_path is not None:
+            env["ZAI_CORE_BROKER_SOCKET"] = "/run/zai-core/broker.sock"
+        env.update(policy.runtime_env)
+        return env
+
+    def run(
+        self,
+        command: Sequence[str],
+        *,
+        input_paths: Sequence[Path],
+        policy: AgentExecutionPolicy,
+        timeout_s: int | None = None,
+        abort_event: threading.Event | None = None,
+        turn_complete: Callable[[], bool] | None = None,
+        turn_exit_grace_s: float = 20.0,
+    ) -> subprocess.CompletedProcess[str]:
+        """Stage inputs, run bwrap, and capture the child transport output."""
+        policy.validate()
+        if turn_complete is not None and (
+            not math.isfinite(turn_exit_grace_s) or turn_exit_grace_s <= 0
+        ):
+            raise PolicyError("turn exit grace must be positive")
+        if policy.broker_socket is not None and not policy.broker_socket.is_socket():
+            raise PolicyError(f"broker socket is unavailable: {policy.broker_socket}")
+        if not Path(self.executable).is_file():
+            raise PolicyError(f"bwrap is unavailable at {self.executable}")
+        if tuple(input_paths) != policy.allowed_inputs:
+            raise PolicyError(
+                "request inputs do not exactly match the execution policy"
+            )
+        output_path = policy.output_path.resolve()
+        output_path.mkdir(parents=True, exist_ok=True)
+        if output_path.is_symlink() or not output_path.is_dir():
+            raise PolicyError("policy output path must be a non-symlink directory")
+        with tempfile.TemporaryDirectory(prefix="zai-core-jail-") as temporary:
+            staged_inputs = Path(temporary) / "inputs"
+            staged_inputs.mkdir()
+            self._stage_inputs(input_paths, staged_inputs)
+            process = subprocess.Popen(
+                self.argv(
+                    command,
+                    staged_inputs=staged_inputs,
+                    output_path=output_path,
+                    policy=policy,
+                ),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                stdin=subprocess.DEVNULL,
+                env=self.env(policy),
+                text=True,
+            )
+            timeout = timeout_s or policy.max_wall_time_s
+            deadline = time.monotonic() + timeout
+            turn_deadline: float | None = None
+            while True:
+                if abort_event is not None and abort_event.is_set():
+                    process.terminate()
+                    stdout, stderr = _reap_after_signal(process)
+                    return subprocess.CompletedProcess(
+                        process.args, process.returncode, stdout, stderr
+                    )
+                try:
+                    if process.poll() is not None:
+                        stdout, stderr = process.communicate()
+                        return subprocess.CompletedProcess(
+                            process.args, process.returncode, stdout, stderr
+                        )
+                    if turn_complete is not None:
+                        try:
+                            if turn_complete():
+                                if turn_deadline is None:
+                                    turn_deadline = time.monotonic() + turn_exit_grace_s
+                            else:
+                                turn_deadline = None
+                        except Exception as exc:  # noqa: BLE001
+                            process.terminate()
+                            _reap_after_signal(process)
+                            raise CompletionProbeError(
+                                "final-turn observation failed"
+                            ) from exc
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise subprocess.TimeoutExpired(process.args, timeout)
+                    if turn_deadline is not None:
+                        grace_remaining = turn_deadline - time.monotonic()
+                        if grace_remaining <= 0:
+                            if process.poll() is not None:
+                                continue
+                            process.terminate()
+                            stdout, stderr = _reap_after_signal(process)
+                            raise TurnExitStalled(
+                                subprocess.CompletedProcess(
+                                    process.args, process.returncode, stdout, stderr
+                                ),
+                                turn_exit_grace_s,
+                            )
+                        remaining = min(remaining, grace_remaining)
+                    stdout, stderr = process.communicate(timeout=min(1.0, remaining))
+                    return subprocess.CompletedProcess(
+                        process.args, process.returncode, stdout, stderr
+                    )
+                except subprocess.TimeoutExpired:
+                    if time.monotonic() >= deadline:
+                        if process.poll() is not None:
+                            stdout, stderr = process.communicate()
+                            return subprocess.CompletedProcess(
+                                process.args, process.returncode, stdout, stderr
+                            )
+                        process.kill()
+                        stdout, stderr = _reap_after_signal(process)
+                        raise subprocess.TimeoutExpired(
+                            process.args, timeout, stdout, stderr
+                        )
+
+
+def _reap_after_signal(process: subprocess.Popen[str]) -> tuple[str, str]:
+    """Reap a signalled child without allowing a stuck reap to hang the runner."""
+    try:
+        return process.communicate(timeout=5)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        try:
+            return process.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            return "", ""

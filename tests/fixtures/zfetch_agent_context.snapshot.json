@@ -1,0 +1,652 @@
+{
+  "schema_version": 4,
+  "contract_version": "zcap-cli.v1",
+  "detail": "full",
+  "capability": "zfetch",
+  "envelope_contract": "zcap.v3",
+  "supported_delivery_schemes": [
+    "stdout",
+    "file:<path>"
+  ],
+  "available_configurations": [
+    "default"
+  ],
+  "conformance": {
+    "tier": "agent-native",
+    "json_only": true,
+    "mutation_bypass": "confirmation-id",
+    "piping": "deliver-file"
+  },
+  "knowledge": "skill://zfetch",
+  "setup": {
+    "command": "zfetch setup",
+    "human_only": true,
+    "agent_instruction": "never run setup; ask the human operator to run it in a terminal"
+  },
+  "exit_codes": {
+    "ok": 0,
+    "invalid_input": 2,
+    "not_found": 3,
+    "confirmation_required": 4,
+    "vendor_unavailable": 7,
+    "vendor_error": 9,
+    "internal_error": 10,
+    "fetch_quality": 5
+  },
+  "mutation_lifecycle": {
+    "read": "no state change",
+    "mutation": "executes immediately; --dry-run previews without executing",
+    "confirmed_mutation": "two calls: a call without --confirmation-id returns exit 4 (confirmation_required) with the current preview and confirmation_id; --dry-run returns the same artifact as a successful preview. Repeat the identical command with --confirmation-id <id> to execute. Changed arguments, preview, or prepared fingerprint invalidate the id."
+  },
+  "query": {
+    "flags": [
+      "--command",
+      "--full"
+    ],
+    "hint": "zfetch agent-context --command <path> --json; zfetch agent-context --full --json"
+  },
+  "commands": [
+    {
+      "path": [
+        "agent-context"
+      ],
+      "operation": "agent-context",
+      "description": "Return versioned machine-readable command context.",
+      "flags": [
+        {
+          "name": "--command",
+          "type": "string",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "--config",
+          "type": "string",
+          "required": false,
+          "default": "default",
+          "description": "Capability configuration."
+        },
+        {
+          "name": "--deliver",
+          "type": "string",
+          "required": false,
+          "default": "stdout",
+          "enum": [
+            "stdout",
+            "file:<path>"
+          ],
+          "description": "Deliver successful data to stdout or a private file."
+        },
+        {
+          "name": "--full",
+          "type": "boolean",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "--json",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "description": "Emit JSON."
+        }
+      ],
+      "examples": [
+        "zfetch agent-context --json"
+      ],
+      "returns": null,
+      "traits": {
+        "returns_data": true,
+        "paginated": false,
+        "consequential": false,
+        "mode": "read",
+        "requires_confirmation": false
+      }
+    },
+    {
+      "path": [
+        "config",
+        "get"
+      ],
+      "operation": "config.get",
+      "description": "Get an allowlisted configuration summary.",
+      "flags": [
+        {
+          "name": "--config",
+          "type": "string",
+          "required": false,
+          "default": "default",
+          "description": "Capability configuration."
+        },
+        {
+          "name": "--deliver",
+          "type": "string",
+          "required": false,
+          "default": "stdout",
+          "enum": [
+            "stdout",
+            "file:<path>"
+          ],
+          "description": "Deliver successful data to stdout or a private file."
+        },
+        {
+          "name": "--json",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "description": "Emit JSON."
+        },
+        {
+          "name": "--name",
+          "type": "string",
+          "required": true,
+          "default": null
+        }
+      ],
+      "examples": [],
+      "returns": null,
+      "traits": {
+        "returns_data": true,
+        "paginated": false,
+        "consequential": false,
+        "mode": "read",
+        "requires_confirmation": false
+      }
+    },
+    {
+      "path": [
+        "config",
+        "list"
+      ],
+      "operation": "config.list",
+      "description": "List capability configuration names.",
+      "flags": [
+        {
+          "name": "--config",
+          "type": "string",
+          "required": false,
+          "default": "default",
+          "description": "Capability configuration."
+        },
+        {
+          "name": "--deliver",
+          "type": "string",
+          "required": false,
+          "default": "stdout",
+          "enum": [
+            "stdout",
+            "file:<path>"
+          ],
+          "description": "Deliver successful data to stdout or a private file."
+        },
+        {
+          "name": "--json",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "description": "Emit JSON."
+        }
+      ],
+      "examples": [],
+      "returns": null,
+      "traits": {
+        "returns_data": true,
+        "paginated": false,
+        "consequential": false,
+        "mode": "read",
+        "requires_confirmation": false
+      }
+    },
+    {
+      "path": [
+        "doctor"
+      ],
+      "operation": "doctor",
+      "description": "Check local dependency readiness.",
+      "flags": [
+        {
+          "name": "--config",
+          "type": "string",
+          "required": false,
+          "default": "default",
+          "description": "Capability configuration."
+        },
+        {
+          "name": "--deliver",
+          "type": "string",
+          "required": false,
+          "default": "stdout",
+          "enum": [
+            "stdout",
+            "file:<path>"
+          ],
+          "description": "Deliver successful data to stdout or a private file."
+        },
+        {
+          "name": "--json",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "description": "Emit JSON."
+        }
+      ],
+      "examples": [],
+      "returns": null,
+      "traits": {
+        "returns_data": true,
+        "paginated": false,
+        "consequential": false,
+        "mode": "read",
+        "requires_confirmation": false
+      }
+    },
+    {
+      "path": [
+        "fetch"
+      ],
+      "operation": "fetch",
+      "description": "Fetch and store one URL in the standalone workspace.",
+      "flags": [
+        {
+          "name": "--config",
+          "type": "string",
+          "required": false,
+          "default": "default",
+          "description": "Capability configuration."
+        },
+        {
+          "name": "--data-dir",
+          "type": "path",
+          "required": false,
+          "default": null,
+          "schema": {
+            "default": null,
+            "format": "path",
+            "type": "string"
+          }
+        },
+        {
+          "name": "--deliver",
+          "type": "string",
+          "required": false,
+          "default": "stdout",
+          "enum": [
+            "stdout",
+            "file:<path>"
+          ],
+          "description": "Deliver successful data to stdout or a private file."
+        },
+        {
+          "name": "--dry-run",
+          "type": "boolean",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "--headed",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "schema": {
+            "default": false,
+            "description": "If a bot wall refuses the render, retry this URL's host in headed Chrome (Xvfb, persistent profile). Off by default.",
+            "type": "boolean"
+          },
+          "description": "If a bot wall refuses the render, retry this URL's host in headed Chrome (Xvfb, persistent profile). Off by default."
+        },
+        {
+          "name": "--human-captcha-seconds",
+          "type": "integer",
+          "required": false,
+          "default": 0,
+          "schema": {
+            "default": 0,
+            "description": "With --headed and a DISPLAY: show an unsolved captcha on screen and wait this many seconds for the operator to solve it.",
+            "type": "integer"
+          },
+          "description": "With --headed and a DISPLAY: show an unsolved captcha on screen and wait this many seconds for the operator to solve it."
+        },
+        {
+          "name": "--json",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "description": "Emit JSON."
+        },
+        {
+          "name": "--url",
+          "type": "string",
+          "required": true,
+          "default": null,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "examples": [
+        "zfetch fetch --url https://example.com --data-dir /tmp/zfetch --dry-run --json"
+      ],
+      "returns": {
+        "type": "object"
+      },
+      "traits": {
+        "returns_data": true,
+        "paginated": false,
+        "consequential": true,
+        "mode": "mutation",
+        "requires_confirmation": false
+      }
+    },
+    {
+      "path": [
+        "get"
+      ],
+      "operation": "get",
+      "description": "Get one stored source by identifier.",
+      "flags": [
+        {
+          "name": "--config",
+          "type": "string",
+          "required": false,
+          "default": "default",
+          "description": "Capability configuration."
+        },
+        {
+          "name": "--data-dir",
+          "type": "path",
+          "required": false,
+          "default": null,
+          "schema": {
+            "default": null,
+            "format": "path",
+            "type": "string"
+          }
+        },
+        {
+          "name": "--deliver",
+          "type": "string",
+          "required": false,
+          "default": "stdout",
+          "enum": [
+            "stdout",
+            "file:<path>"
+          ],
+          "description": "Deliver successful data to stdout or a private file."
+        },
+        {
+          "name": "--id",
+          "type": "integer",
+          "required": true,
+          "default": null,
+          "schema": {
+            "type": "integer"
+          }
+        },
+        {
+          "name": "--json",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "description": "Emit JSON."
+        }
+      ],
+      "examples": [
+        "zfetch get --id ID --json"
+      ],
+      "returns": {
+        "type": "object"
+      },
+      "traits": {
+        "returns_data": true,
+        "paginated": false,
+        "consequential": false,
+        "mode": "read",
+        "requires_confirmation": false
+      }
+    },
+    {
+      "path": [
+        "list"
+      ],
+      "operation": "list",
+      "description": "List stored source summaries.",
+      "flags": [
+        {
+          "name": "--config",
+          "type": "string",
+          "required": false,
+          "default": "default",
+          "description": "Capability configuration."
+        },
+        {
+          "name": "--data-dir",
+          "type": "path",
+          "required": false,
+          "default": null,
+          "schema": {
+            "default": null,
+            "format": "path",
+            "type": "string"
+          }
+        },
+        {
+          "name": "--deliver",
+          "type": "string",
+          "required": false,
+          "default": "stdout",
+          "enum": [
+            "stdout",
+            "file:<path>"
+          ],
+          "description": "Deliver successful data to stdout or a private file."
+        },
+        {
+          "name": "--json",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "description": "Emit JSON."
+        },
+        {
+          "name": "--limit",
+          "type": "integer",
+          "required": false,
+          "default": 50,
+          "schema": {
+            "default": 50,
+            "type": "integer"
+          }
+        }
+      ],
+      "examples": [
+        "zfetch list --json"
+      ],
+      "returns": {
+        "type": "object"
+      },
+      "traits": {
+        "returns_data": true,
+        "paginated": true,
+        "consequential": false,
+        "mode": "read",
+        "requires_confirmation": false
+      }
+    },
+    {
+      "path": [
+        "site",
+        "discover"
+      ],
+      "operation": "site.discover",
+      "description": "Enumerate a site's URL inventory from sitemaps and feeds.",
+      "flags": [
+        {
+          "name": "--bfs",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "schema": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        {
+          "name": "--config",
+          "type": "string",
+          "required": false,
+          "default": "default",
+          "description": "Capability configuration."
+        },
+        {
+          "name": "--data-dir",
+          "type": "path",
+          "required": false,
+          "default": null,
+          "schema": {
+            "default": null,
+            "format": "path",
+            "type": "string"
+          }
+        },
+        {
+          "name": "--deliver",
+          "type": "string",
+          "required": false,
+          "default": "stdout",
+          "enum": [
+            "stdout",
+            "file:<path>"
+          ],
+          "description": "Deliver successful data to stdout or a private file."
+        },
+        {
+          "name": "--json",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "description": "Emit JSON."
+        },
+        {
+          "name": "--keywords",
+          "type": "string",
+          "required": false,
+          "default": null,
+          "schema": {
+            "default": null,
+            "type": "string"
+          }
+        },
+        {
+          "name": "--limit",
+          "type": "integer",
+          "required": false,
+          "default": 500,
+          "schema": {
+            "default": 500,
+            "type": "integer"
+          }
+        },
+        {
+          "name": "--path-prefix",
+          "type": "string",
+          "required": false,
+          "default": null,
+          "schema": {
+            "default": null,
+            "type": "string"
+          }
+        },
+        {
+          "name": "--url",
+          "type": "string",
+          "required": true,
+          "default": null,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "examples": [
+        "zfetch site discover --url URL --json"
+      ],
+      "returns": {
+        "type": "object"
+      },
+      "traits": {
+        "returns_data": true,
+        "paginated": true,
+        "consequential": false,
+        "mode": "read",
+        "requires_confirmation": false
+      }
+    },
+    {
+      "path": [
+        "site",
+        "inspect"
+      ],
+      "operation": "site.inspect",
+      "description": "Inspect a site's discovery signals without enumeration.",
+      "flags": [
+        {
+          "name": "--config",
+          "type": "string",
+          "required": false,
+          "default": "default",
+          "description": "Capability configuration."
+        },
+        {
+          "name": "--data-dir",
+          "type": "path",
+          "required": false,
+          "default": null,
+          "schema": {
+            "default": null,
+            "format": "path",
+            "type": "string"
+          }
+        },
+        {
+          "name": "--deliver",
+          "type": "string",
+          "required": false,
+          "default": "stdout",
+          "enum": [
+            "stdout",
+            "file:<path>"
+          ],
+          "description": "Deliver successful data to stdout or a private file."
+        },
+        {
+          "name": "--json",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "description": "Emit JSON."
+        },
+        {
+          "name": "--url",
+          "type": "string",
+          "required": true,
+          "default": null,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "examples": [
+        "zfetch site inspect --url URL --json"
+      ],
+      "returns": {
+        "type": "object"
+      },
+      "traits": {
+        "returns_data": true,
+        "paginated": false,
+        "consequential": false,
+        "mode": "read",
+        "requires_confirmation": false
+      }
+    }
+  ]
+}

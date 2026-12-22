@@ -1,0 +1,737 @@
+"""Per-stage lifecycle owner for a jailed author and its capability broker."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import signal
+import stat
+import subprocess
+import threading
+import uuid
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+import zai_core.sandbox.client as client
+from zai_core.sandbox.broker import CapabilityBroker
+from zai_core.sandbox.broker_server import BrokerServer
+from zai_core.sandbox.jail import (
+    _NETWORK_CLASSES,
+    AgentExecutionPolicy,
+    CompletionProbeError,
+    JailRunner,
+    PolicyError,
+    TurnExitStalled,
+    runtime_bind_parents,
+    user_runtime_dir,
+)
+from zai_core.sandbox.relay import (
+    CredentialRelay,
+    CredentialSpec,
+    load_credential,
+    relay_env,
+)
+from zai_core.sandbox.turn_probe import AgyTurnProbe
+
+
+class SupervisorError(PolicyError):
+    """A policy cannot safely be run by the stage-instance supervisor."""
+
+
+# Host variables a provider may hand into the jailed author's environment,
+# by name, with `--pass-env`. Everything else stays outside: the jail starts
+# from an empty environment. Claude Code authenticates with a long-lived
+# `claude setup-token` token, never with the host's refreshable login, and
+# refuses to skip permissions as uid 0 unless IS_SANDBOX=1.
+PASSABLE_ENV = frozenset(
+    {
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "IS_SANDBOX",
+        "DISABLE_AUTOUPDATER",
+        "DISABLE_TELEMETRY",
+        "DISABLE_ERROR_REPORTING",
+        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+    }
+)
+
+
+# Every key a sandbox policy file may carry. Unknown keys are refused.
+POLICY_KEYS = frozenset(
+    {
+        "run_id",
+        "stage",
+        "item_key",
+        "external_id",
+        "packet_type",
+        "packet",
+        "packet_sha256",
+        "rw_output",
+        "capabilities",
+        "net",
+        "fail_closed",
+        "max_tool_calls",
+        "max_result_bytes",
+        "max_cumulative_result_bytes",
+        "max_wall_time_s",
+        "credential",
+    }
+)
+
+# A relayed run must not also receive a real credential by name.
+_REAL_CREDENTIAL_PASS_ENV = frozenset({"CLAUDE_CODE_OAUTH_TOKEN"})
+
+
+@dataclass(frozen=True)
+class SupervisorPolicy:
+    """Resolved, per-instance policy written by the workflow executor."""
+
+    run_id: str
+    stage: str
+    item_key: str
+    external_id: str
+    packet_type: str
+    fail_closed: bool
+    execution_policy: AgentExecutionPolicy
+    packet_sha256: str | None = None
+    # Real model credential kept on the host and relayed (zai_core.sandbox.relay).
+    credential: CredentialSpec | None = None
+
+    @property
+    def packet(self) -> Path:
+        """Return the sole staged packet declared by ``from_file``."""
+        return self.execution_policy.allowed_inputs[0]
+
+    @property
+    def rw_output(self) -> Path:
+        """Return the policy's sole writable output directory."""
+        return self.execution_policy.output_path
+
+    @classmethod
+    def from_file(cls, path: Path) -> SupervisorPolicy:
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise SupervisorError(f"invalid sandbox policy: {path}") from exc
+        if not isinstance(raw, Mapping):
+            raise SupervisorError("sandbox policy must be a JSON object")
+        unknown = sorted(set(raw) - POLICY_KEYS)
+        if unknown:
+            # A misspelt budget (max_wall_time for max_wall_time_s) would
+            # otherwise fall back to the default and silently relax the jail.
+            raise SupervisorError(
+                f"sandbox policy has unknown keys: {', '.join(unknown)}; "
+                f"allowed keys: {', '.join(sorted(POLICY_KEYS))}"
+            )
+        values = _resolve_templates(raw)
+        try:
+            credential = (
+                CredentialSpec.parse(values["credential"])
+                if values.get("credential") is not None
+                else None
+            )
+        except PolicyError as exc:
+            raise SupervisorError(
+                f"sandbox policy has invalid credential: {exc}"
+            ) from exc
+        try:
+            packet = Path(_required_string(values, "packet")).resolve()
+            rw_output = Path(_required_string(values, "rw_output")).resolve()
+            return cls(
+                run_id=_required_string(values, "run_id"),
+                stage=_required_string(values, "stage"),
+                item_key=_required_string(values, "item_key"),
+                external_id=_required_string(values, "external_id"),
+                packet_type=_required_string(values, "packet_type"),
+                packet_sha256=_optional_string(values, "packet_sha256"),
+                credential=credential,
+                fail_closed=values.get("fail_closed") is not False,
+                execution_policy=AgentExecutionPolicy(
+                    allowed_inputs=(packet,),
+                    output_path=rw_output,
+                    network_class=_network_class(values.get("net")),
+                    tool_names=frozenset(_required_strings(values, "capabilities")),
+                    max_tool_calls=_positive_int(values, "max_tool_calls", 12),
+                    max_result_bytes=_positive_int(values, "max_result_bytes", 8192),
+                    max_cumulative_result_bytes=_positive_int(
+                        values, "max_cumulative_result_bytes", 32768
+                    ),
+                    max_wall_time_s=_positive_int(values, "max_wall_time_s", 300),
+                ),
+            )
+        except (TypeError, ValueError) as exc:
+            raise SupervisorError(f"sandbox policy has invalid fields: {exc}") from exc
+
+    def make_execution_policy(
+        self,
+        *,
+        broker_socket: Path,
+        client_path: Path,
+        runtime_rw_binds: tuple[Path, ...],
+        runtime_ro_binds: tuple[Path, ...],
+        runtime_env: tuple[tuple[str, str], ...],
+    ) -> AgentExecutionPolicy:
+        """Attach instance-specific runtime resources to the authority contract."""
+        return replace(
+            self.execution_policy,
+            broker_socket=broker_socket,
+            client_path=client_path,
+            runtime_rw_binds=runtime_rw_binds,
+            runtime_ro_binds=runtime_ro_binds,
+            runtime_env=runtime_env,
+        )
+
+
+@dataclass(frozen=True)
+class SupervisorResult:
+    status: str
+    returncode: int | None
+    stdout: str = ""
+    stderr: str = ""
+
+
+BrokerFactory = Callable[[SupervisorPolicy, AgentExecutionPolicy], CapabilityBroker]
+Snapshot = Callable[[Path], None]
+
+
+def run_supervised(
+    policy: SupervisorPolicy,
+    command: Sequence[str],
+    *,
+    broker_factory: BrokerFactory | None = None,
+    runner: JailRunner | None = None,
+    abort_event: threading.Event | None = None,
+    capture_root: Path | None = None,
+    reuse_capture_root: bool = False,
+    seed_files: Sequence[str] = (),
+    snapshot: Snapshot | None = None,
+    turn_exit_grace_s: float = 20.0,
+    pass_env: Sequence[str] = (),
+    credential: CredentialSpec | None = None,
+) -> SupervisorResult:
+    """Run one stage instance and always remove its broker/socket resources."""
+    if not command:
+        raise SupervisorError("sandbox supervisor requires an agent command")
+    credential = _resolve_credential(policy, credential, pass_env)
+    _verify_packet(policy)
+    runtime_parent = (user_runtime_dir() or Path("/tmp")) / "zai-core"
+    runtime_parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    runtime_dir = runtime_parent / uuid.uuid4().hex
+    runtime_dir.mkdir(mode=0o700)
+    socket_path = runtime_dir / "broker.sock"
+    output_path = policy.rw_output
+    output_path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    capture = (
+        _prepare_capture_root(capture_root, seed_files, reuse=reuse_capture_root)
+        if policy.execution_policy.network_class != "none"
+        else None
+    )
+    runtime_rw_binds, runtime_ro_binds, runtime_env = _author_runtime(
+        policy.execution_policy.network_class, capture, pass_env
+    )
+    execution_policy = policy.make_execution_policy(
+        broker_socket=socket_path,
+        client_path=Path(client.__file__),
+        runtime_rw_binds=runtime_rw_binds,
+        runtime_ro_binds=runtime_ro_binds,
+        runtime_env=runtime_env,
+    )
+    relay: CredentialRelay | None = None
+    stop = threading.Event()
+    abort = abort_event or threading.Event()
+    broker_abort = threading.Event()
+    watchdog_stop = threading.Event()
+    broker_error: list[str] = []
+    server: BrokerServer | None = None
+    thread: threading.Thread | None = None
+    watchdog: threading.Thread | None = None
+    result: SupervisorResult | None = None
+    try:
+        if broker_factory is None:
+            raise SupervisorError(
+                "sandbox supervisor requires a consumer-owned broker factory"
+            )
+        if credential is not None:
+            # Load (and 0600-check) the credential, then start the relay before
+            # anything runs. The jail gets the relay's address and a per-run
+            # secret, through its environment only; pasta forwards that one port.
+            relay = CredentialRelay(load_credential(credential))
+            port, relay_secret = relay.start()
+            execution_policy = replace(
+                execution_policy,
+                relay_port=port,
+                runtime_env=(
+                    *execution_policy.runtime_env,
+                    *relay_env(port, relay_secret),
+                ),
+            )
+        broker = broker_factory(policy, execution_policy)
+        # The broker adds consumer declarations to the policy the jail validates.
+        execution_policy = broker.policy
+        server = BrokerServer(broker, socket_path)
+        server.start()
+
+        def serve() -> None:
+            try:
+                server.serve_until(stop)
+            except Exception as exc:  # noqa: BLE001
+                broker_error.append(str(exc))
+                broker_abort.set()
+            else:
+                if not stop.is_set():
+                    broker_error.append("broker thread stopped unexpectedly")
+                    broker_abort.set()
+
+        thread = threading.Thread(target=serve, name="zai-core-broker", daemon=True)
+        thread.start()
+
+        def watch_broker() -> None:
+            while not watchdog_stop.wait(0.05):
+                if abort_event is not None and abort_event.is_set():
+                    return
+                if broker_abort.is_set() or not thread.is_alive():
+                    if not broker_error:
+                        broker_error.append("broker thread stopped unexpectedly")
+                    broker_abort.set()
+                    abort.set()
+                    return
+
+        watchdog = threading.Thread(
+            target=watch_broker, name="zai-core-broker-watchdog", daemon=True
+        )
+        watchdog.start()
+        run_options: dict[str, object] = {}
+        if (
+            capture is not None
+            and "--print" in command
+            and Path(command[0]).name == "agy"
+        ):
+            conversation_id = None
+            if "--conversation" in command:
+                index = command.index("--conversation")
+                if index + 1 >= len(command):
+                    raise SupervisorError("agy --conversation requires an ID")
+                conversation_id = command[index + 1]
+            if reuse_capture_root and conversation_id is None:
+                raise SupervisorError("resumed agy requires --conversation ID")
+            run_options = {
+                "turn_complete": AgyTurnProbe(
+                    capture,
+                    conversation_id=conversation_id,
+                    start_at_current_end=reuse_capture_root,
+                ),
+                "turn_exit_grace_s": turn_exit_grace_s,
+            }
+        completed = (runner or JailRunner()).run(
+            command,
+            input_paths=(policy.packet,),
+            policy=execution_policy,
+            abort_event=abort,
+            **run_options,
+        )
+        watchdog_stop.set()
+        watchdog.join(timeout=1)
+        if broker_abort.is_set():
+            result = SupervisorResult(
+                "BROKER_FAILED",
+                completed.returncode,
+                completed.stdout,
+                "\n".join(filter(None, (completed.stderr, *broker_error))),
+            )
+        elif abort.is_set():
+            result = SupervisorResult(
+                "BUDGET_ABORT", completed.returncode, completed.stdout, completed.stderr
+            )
+        else:
+            # Confinement held and the jailed process ran to completion; a
+            # nonzero code is the *author's* failure, not the sandbox's. Reusing
+            # SANDBOX_FAIL_CLOSED here made the two indistinguishable: on
+            # 2026-08-06 a discovery author that could not reach its model API
+            # exited 1 and was read as a containment refusal, sending the
+            # investigation at the jail for hours. SANDBOX_FAIL_CLOSED now means
+            # only that confinement itself could not be established or kept.
+            result = SupervisorResult(
+                "ok" if completed.returncode == 0 else "AUTHOR_EXIT_NONZERO",
+                completed.returncode,
+                completed.stdout,
+                completed.stderr,
+            )
+    except TurnExitStalled as exc:
+        completed = exc.completed
+        if broker_abort.is_set():
+            result = SupervisorResult(
+                "BROKER_FAILED",
+                completed.returncode,
+                completed.stdout,
+                "\n".join(filter(None, (completed.stderr, *broker_error))),
+            )
+        elif abort.is_set():
+            result = SupervisorResult(
+                "BUDGET_ABORT", completed.returncode, completed.stdout, completed.stderr
+            )
+        else:
+            result = SupervisorResult(
+                "AUTHOR_TURN_EXIT_STALLED",
+                completed.returncode,
+                completed.stdout,
+                str(exc),
+            )
+    except CompletionProbeError as exc:
+        if broker_abort.is_set():
+            result = SupervisorResult(
+                "BROKER_FAILED", None, stderr="\n".join(broker_error)
+            )
+        elif abort.is_set():
+            result = SupervisorResult("BUDGET_ABORT", None)
+        elif not policy.fail_closed:
+            raise
+        else:
+            result = SupervisorResult("SANDBOX_FAIL_CLOSED", None, stderr=str(exc))
+    except subprocess.TimeoutExpired as exc:
+        if not policy.fail_closed:
+            raise
+        stdout = exc.stdout or ""
+        stderr = exc.stderr or ""
+        result = SupervisorResult("BUDGET_ABORT", None, str(stdout), str(stderr))
+    except (OSError, ValueError, PolicyError, SupervisorError) as exc:
+        if not policy.fail_closed:
+            raise
+        result = SupervisorResult("SANDBOX_FAIL_CLOSED", None, stderr=str(exc))
+    finally:
+        watchdog_stop.set()
+        if watchdog is not None:
+            watchdog.join(timeout=1)
+        stop.set()
+        if relay is not None:
+            relay.stop()
+        if server is not None:
+            server.close()
+        if thread is not None:
+            thread.join(timeout=1)
+        if snapshot is not None:
+            try:
+                snapshot(policy.rw_output)
+            except Exception as exc:  # noqa: BLE001
+                if result is not None:
+                    result = replace(
+                        result,
+                        stderr="\n".join(
+                            filter(None, (result.stderr, f"snapshot failed: {exc}"))
+                        ),
+                    )
+        try:
+            runtime_dir.rmdir()
+        except OSError:
+            pass
+    assert result is not None
+    return result
+
+
+def _resolve_credential(
+    policy: SupervisorPolicy,
+    flag: CredentialSpec | None,
+    pass_env: Sequence[str],
+) -> CredentialSpec | None:
+    """Merge the policy's and the command line's credential; fail closed."""
+    credential = policy.credential
+    if flag is not None:
+        if credential is not None and credential != flag:
+            raise SupervisorError("policy and --credential name different credentials")
+        credential = flag
+    if credential is None:
+        return None
+    network_class = policy.execution_policy.network_class
+    if network_class != "egress":
+        raise SupervisorError(
+            "a credential relay requires net 'egress' (true); "
+            f"net {network_class!r} cannot use it safely"
+        )
+    passed = sorted(set(pass_env) & _REAL_CREDENTIAL_PASS_ENV)
+    if passed:
+        raise SupervisorError(
+            "--pass-env " + ", ".join(passed) + " would hand the jail a real "
+            "credential next to the relay"
+        )
+    return credential
+
+
+def _verify_packet(policy: SupervisorPolicy) -> None:
+    try:
+        raw = policy.packet.read_bytes()
+        packet = json.loads(raw.decode("utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise SupervisorError(f"stage packet is unavailable: {policy.packet}") from exc
+    if not isinstance(packet, Mapping):
+        raise SupervisorError("stage packet must be a JSON object")
+    if packet.get("packet") != policy.packet_type:
+        raise SupervisorError("unexpected stage packet type")
+    if (
+        packet.get("runId") != policy.run_id
+        or packet.get("externalId") != policy.external_id
+    ):
+        raise SupervisorError("foreign stage-instance packet")
+    if policy.packet_sha256 is not None:
+        digest = f"sha256:{hashlib.sha256(raw).hexdigest()}"
+        if digest != policy.packet_sha256:
+            raise SupervisorError("stage packet does not match its declared digest")
+
+
+def _author_runtime(
+    network_class: str,
+    capture_root: Path | None = None,
+    pass_env: Sequence[str] = (),
+) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[tuple[str, str], ...]]:
+    """Host runtime the agent CLI needs inside the jail (filesystem-only posture).
+
+    Returns ``(rw_binds, ro_binds, env)``. Only provisioned when the network is
+    permitted (any ``network_class`` but ``"none"``). The provider supplies one
+    private capture root; the supervisor owns ``author-home`` below it and binds
+    that root read-write so AGY's log and transcript remain observable to the
+    trusted provider tailer.  Host ``.gemini`` and keyring files are never bound.
+
+    The agent CLI authenticates from credentials the caller seeds into the
+    capture root (``--seed-file``) or passes by name (``--pass-env``).  The D-Bus
+    session bus is deliberately not provided: it would expose the whole desktop
+    keyring and every session service (``systemd --user`` can start processes
+    outside the jail), and AGY's keyring-first auth chain would prefer a stale
+    keyring account over the seeded file.  Do not bind ``XDG_RUNTIME_DIR``, the
+    bus socket, or the keyring directory.
+    """
+    for name in pass_env:
+        if name not in PASSABLE_ENV:
+            raise SupervisorError(f"--pass-env {name} is not a passable variable")
+    if network_class == "none":
+        if pass_env:
+            raise SupervisorError("--pass-env needs a networked author runtime")
+        return (), (), ()
+    if capture_root is None:
+        raise SupervisorError("host author runtime requires a private capture root")
+    author_home = capture_root / "author-home"
+    rw_binds: list[Path] = [capture_root]
+    ro_binds: list[Path] = []
+    env: list[tuple[str, str]] = [
+        ("HOME", str(author_home)),
+        ("XDG_CONFIG_HOME", str(author_home / ".config")),
+        ("XDG_CACHE_HOME", str(author_home / ".cache")),
+        ("XDG_DATA_HOME", str(author_home / ".local" / "share")),
+    ]
+    for name in ("LANG", "LC_ALL", "SSL_CERT_FILE", "SSL_CERT_DIR"):
+        value = os.environ.get(name)
+        if value:
+            env.append((name, value))
+    for name in dict.fromkeys(pass_env):
+        value = os.environ.get(name)
+        if not value:
+            raise SupervisorError(f"--pass-env {name} is not set on the host")
+        env.append((name, value))
+    return tuple(rw_binds), tuple(ro_binds), tuple(env)
+
+
+def _prepare_capture_root(
+    capture_root: Path | None, seed_files: Sequence[str] = (), *, reuse: bool = False
+) -> Path:
+    """Validate a trusted observation directory and prepare isolated author state.
+
+    The caller owns this private directory. A fresh call creates author state;
+    explicit reuse retains the existing state for a later invocation.
+    """
+    if capture_root is None:
+        raise SupervisorError("host author runtime requires --capture-root")
+    try:
+        root = capture_root.resolve(strict=True)
+        info = root.stat()
+    except OSError as exc:
+        raise SupervisorError("capture root is unavailable") from exc
+    if capture_root.is_symlink() or not stat.S_ISDIR(info.st_mode):
+        raise SupervisorError("capture root must be a non-symlink directory")
+    if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+        raise SupervisorError("capture root must be owned private mode 0700")
+    if not any(root.is_relative_to(parent) for parent in runtime_bind_parents()):
+        raise SupervisorError("capture root is outside an allowed runtime parent")
+    try:
+        author_home = root / "author-home"
+        if reuse:
+            if seed_files:
+                raise SupervisorError("reused capture root cannot be seeded")
+            for directory in (
+                author_home,
+                author_home / ".config",
+                author_home / ".cache",
+                author_home / ".local",
+                author_home / ".local/share",
+            ):
+                if directory.is_symlink():
+                    raise SupervisorError("reused author home contains a symlink")
+                details = directory.stat(follow_symlinks=False)
+                if (
+                    not stat.S_ISDIR(details.st_mode)
+                    or details.st_uid != os.geteuid()
+                    or stat.S_IMODE(details.st_mode) != 0o700
+                ):
+                    raise SupervisorError(
+                        "reused author home must be owned private mode 0700"
+                    )
+        else:
+            if any(root.iterdir()):
+                raise SupervisorError("capture root must be empty and non-reusable")
+            author_home.mkdir(mode=0o700)
+            for child in (".config", ".cache", ".local", ".local/share"):
+                (author_home / child).mkdir(mode=0o700)
+        for seed in seed_files:
+            source_text, separator, destination_text = seed.partition(":")
+            source = Path(source_text)
+            destination = Path(destination_text)
+            if not separator or source.is_symlink() or not source.is_file():
+                raise SupervisorError(
+                    "seed file source must be an existing regular file"
+                )
+            if destination.is_absolute() or ".." in destination.parts:
+                raise SupervisorError(
+                    "seed file destination must be a relative safe path"
+                )
+            target = (author_home / destination).resolve()
+            if not target.is_relative_to(author_home):
+                raise SupervisorError("seed file destination escapes author home")
+            target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+            os.chmod(target, 0o600)
+    except OSError as exc:
+        raise SupervisorError(
+            "capture root cannot create isolated author state"
+        ) from exc
+    return root
+
+
+def _resolve_templates(raw: Mapping[str, object]) -> dict[str, object]:
+    values = dict(raw)
+    replacements = {
+        "RUN_ID": values.get("run_id", ""),
+        "STAGE": values.get("stage", ""),
+        "ITEM": values.get("item_key", ""),
+    }
+    for key in ("packet", "rw_output"):
+        value = values.get(key)
+        if isinstance(value, str):
+            for name, replacement in replacements.items():
+                value = value.replace("${" + name + "}", str(replacement))
+            values[key] = value
+    return values
+
+
+def _network_class(net: object) -> str:
+    """Resolve a policy's `net` field to a jail network class.
+
+    `net: true` grants outbound connectivity only. It used to mean the host's own
+    network namespace, which also handed the author every service on host
+    loopback; a policy asking for "network" is asking to reach the internet, not
+    to reach the host. Sharing the host namespace is still available, but a
+    policy must now name it outright.
+    """
+    if net is True:
+        return "egress"
+    if isinstance(net, str) and net in _NETWORK_CLASSES:
+        return net
+    if net is False or net is None:
+        return "none"
+    raise SupervisorError(f"unsupported policy net value: {net!r}")
+
+
+def _required_string(values: Mapping[str, object], name: str) -> str:
+    value = values.get(name)
+    if not isinstance(value, str) or not value:
+        raise ValueError(name)
+    return value
+
+
+def _optional_string(values: Mapping[str, object], name: str) -> str | None:
+    value = values.get(name)
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value:
+        raise ValueError(name)
+    return value
+
+
+def _required_strings(values: Mapping[str, object], name: str) -> list[str]:
+    value = values.get(name)
+    if (
+        not isinstance(value, list)
+        or not value
+        or not all(isinstance(item, str) for item in value)
+    ):
+        raise ValueError(name)
+    return value
+
+
+def _positive_int(values: Mapping[str, object], name: str, default: int) -> int:
+    value = values.get(name, default)
+    # bool is an int subclass: `true` must not become a budget of 1.
+    if type(value) is not int or value < 1:
+        raise ValueError(name)
+    return value
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="zai-core-sandbox")
+    commands = parser.add_subparsers(dest="command", required=True)
+    run = commands.add_parser("run")
+    run.add_argument("--policy", required=True, type=Path)
+    run.add_argument("--capture-root", type=Path)
+    run.add_argument("--reuse-capture-root", action="store_true")
+    run.add_argument("--seed-file", action="append", default=[])
+    run.add_argument("--pass-env", action="append", default=[])
+    run.add_argument(
+        "--credential",
+        metavar="KIND:PATH",
+        help="relay this host credential file instead of passing it into the jail",
+    )
+    run.add_argument("agent", nargs=argparse.REMAINDER)
+    args = parser.parse_args(argv)
+    if not args.agent or args.agent[0] != "--" or len(args.agent) == 1:
+        parser.error("run requires -- followed by the agent command")
+    try:
+        flag_credential = (
+            CredentialSpec.parse_flag(args.credential) if args.credential else None
+        )
+    except PolicyError as exc:
+        parser.error(str(exc))
+    abort = threading.Event()
+
+    def abort_handler(_signum: int, _frame: object) -> None:
+        abort.set()
+
+    previous_term = signal.signal(signal.SIGTERM, abort_handler)
+    previous_int = signal.signal(signal.SIGINT, abort_handler)
+    try:
+        result = run_supervised(
+            SupervisorPolicy.from_file(args.policy),
+            args.agent[1:],
+            abort_event=abort,
+            capture_root=args.capture_root,
+            reuse_capture_root=args.reuse_capture_root,
+            seed_files=args.seed_file,
+            pass_env=args.pass_env,
+            credential=flag_credential,
+        )
+    finally:
+        signal.signal(signal.SIGTERM, previous_term)
+        signal.signal(signal.SIGINT, previous_int)
+    print(json.dumps(result.__dict__, separators=(",", ":")))
+    return (
+        0
+        if result.status == "ok"
+        else 124
+        if result.status == "BUDGET_ABORT"
+        else 3
+        if result.status == "BROKER_FAILED"
+        else 125
+        if result.status == "AUTHOR_TURN_EXIT_STALLED"
+        else 2
+    )
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

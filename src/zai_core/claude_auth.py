@@ -1,0 +1,106 @@
+"""Where the host keeps the Claude Code token that jailed sessions use.
+
+A jailed `claude` gets a long-lived token from `claude setup-token`, passed as
+CLAUDE_CODE_OAUTH_TOKEN. It never gets a copy of the host's own login: that
+login refreshes and rotates its refresh token, so a jailed copy could log the
+host session out.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+from pathlib import Path
+
+from zai_core._env import getenv
+from zai_core.sandbox.jail import PolicyError
+from zai_core.sandbox.relay import KIND_API_KEY, KIND_SETUP_TOKEN, CredentialSpec
+
+TOKEN_ENV = "CLAUDE_CODE_OAUTH_TOKEN"
+# Archon deletes every CLAUDE_CODE_* variable except auth ones before it runs
+# nodes (strip-cwd-env.ts), so the file setting has its own prefix; the
+# CLAUDE_CODE_ spelling is still read for direct use.
+TOKEN_FILE_ENV = "CLAUDE_OAUTH_TOKEN_FILE"
+LEGACY_TOKEN_FILE_ENV = "CLAUDE_CODE_OAUTH_TOKEN_FILE"
+DEFAULT_TOKEN_FILE = Path("~/.config/claude/oauth-token")
+SETUP_HINT = (
+    "Run `claude setup-token` and save the token on one line in "
+    f"{DEFAULT_TOKEN_FILE} (chmod 600), or set {TOKEN_ENV}."
+)
+
+
+# `zai-core setup` stores relayed credentials here. A credential in this directory
+# never enters a jail: the host-side relay (zai_core.sandbox.relay) injects it.
+CONFIG_DIR_ENV = "ZAI_CORE_CONFIG_DIR"
+DEFAULT_CONFIG_DIR = Path("~/.config/zai-core")
+# Deprecated (removed at 1.0): the pre-0.8 location. It is used only while the
+# new directory does not exist; credential files are never moved.
+LEGACY_CONFIG_DIR = Path("~/.config/zanco")
+API_KEY_FILE_NAME = "anthropic-api-key"
+SETUP_TOKEN_FILE_NAME = "claude-setup-token"
+CONFIG_FILE_NAME = "config.json"
+# Values of "auth" in config.json.
+AUTH_API_KEY = "api-key"
+# Opt-in. Relaying a subscription token is not settled against Anthropic's
+# terms; see SECURITY.md.
+AUTH_SETUP_TOKEN_RELAY = "claude-setup-token"
+
+
+def config_dir() -> Path:
+    configured = getenv(CONFIG_DIR_ENV)
+    if configured:
+        return Path(configured).expanduser()
+    default = DEFAULT_CONFIG_DIR.expanduser()
+    legacy = LEGACY_CONFIG_DIR.expanduser()
+    if not default.exists() and legacy.exists():
+        return legacy
+    return default
+
+
+def relay_credential() -> CredentialSpec | None:
+    """The credential `zai-core setup` chose for relaying, or None for pass-through.
+
+    None keeps the original behaviour (the setup token enters the jail), which
+    is unprotected. The selection is explicit: files in the config directory
+    alone select nothing, so choosing the subscription relay is never implicit.
+    """
+    try:
+        raw = json.loads((config_dir() / CONFIG_FILE_NAME).read_text("utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(raw, dict):
+        return None
+    auth = raw.get("auth")
+    if auth == AUTH_API_KEY:
+        return CredentialSpec(KIND_API_KEY, config_dir() / API_KEY_FILE_NAME)
+    if auth == AUTH_SETUP_TOKEN_RELAY:
+        return CredentialSpec(KIND_SETUP_TOKEN, config_dir() / SETUP_TOKEN_FILE_NAME)
+    if auth is not None:
+        raise PolicyError(f"unknown auth {auth!r} in {config_dir() / CONFIG_FILE_NAME}")
+    return None
+
+
+def token_file() -> Path:
+    return Path(
+        os.environ.get(TOKEN_FILE_ENV)
+        or os.environ.get(LEGACY_TOKEN_FILE_ENV)
+        or DEFAULT_TOKEN_FILE
+    ).expanduser()
+
+
+def claude_oauth_token() -> str | None:
+    """Return the setup token from the environment or the private token file."""
+    if value := os.environ.get(TOKEN_ENV, "").strip():
+        return value
+    path = token_file()
+    try:
+        if path.is_symlink() or not path.is_file():
+            return None
+        if stat.S_IMODE(path.stat().st_mode) & 0o077:
+            # A token readable by other users is refused, not silently used.
+            return None
+        value = path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    return value or None

@@ -1,0 +1,57 @@
+# Security policy
+
+## Reporting a vulnerability
+
+Please report vulnerabilities privately through GitHub: open the
+[Security tab](https://github.com/alexzanco/zai-core/security) of
+this repository and choose "Report a vulnerability" (a private security
+advisory). Do not open a public issue for a vulnerability.
+
+Include the zai-core version, your host (distribution and kernel), and steps to
+reproduce. Reports about the jail, the credential relay, the broker and the
+commit path are the most useful.
+
+## Supported versions
+
+zai-core is pre-1.0. Only the latest 0.x release receives security fixes.
+
+## Threat model in brief
+
+zai-core treats the agent that writes documents as an untrusted contractor. It can
+be wrong, and it can be steered by text it reads (prompt injection).
+
+What the design guarantees:
+
+- The author runs in a bubblewrap jail. It sees only the staged input files and
+  one writable output directory. It cannot write the state store, and it cannot
+  advance state: promotion, gates and commit run outside the jail.
+- Gates decide from deterministic checks and rubric-driven judges. The judge is
+  a fresh process with no tools that receives the document as inline data. The
+  commit is a guarded transaction that evaluates the artifact again before it
+  writes.
+- With the credential relay, the jail holds no real model credential. A relay on
+  the host adds the credential to Anthropic API requests. The jail holds a
+  per-run secret that works nowhere else, and the relay refuses other hosts,
+  paths and methods.
+- Network classes are explicit: `none`, `egress` (private network namespace, with
+  nftables rules that block private, loopback and host addresses) and `host`.
+  Missing tooling is an error before launch, not a fallback to the host network.
+- Broker capabilities are named and typed. The broker accepts no shell
+  commands, SQL or caller-chosen paths.
+
+What it does not guarantee:
+
+- A running step can spend your model quota through the relay.
+- With `egress`, a step can send anything it can read to public hosts. A host
+  allowlist for author web access is not built.
+- Without `zai-core setup` (no relay), a subscription setup token is passed into the
+  jail, and a step can read it.
+- There is no jail on macOS or Windows. The jail needs a Linux kernel with
+  unprivileged user namespaces.
+- A judge is a model. It lowers risk; it is not proof that a document is correct.
+- Subscription mode is opt-in. Whether relaying your own subscription token is
+  allowed by Anthropic's terms is not settled. Use an API key if you need
+  certainty.
+
+Details: [contracts/agent-execution-policy.md](contracts/agent-execution-policy.md)
+and [ARCHITECTURE.md](ARCHITECTURE.md).

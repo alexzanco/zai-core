@@ -1,0 +1,70 @@
+name: hello-note
+description: Smallest zai-core consumer. Stage, jailed Claude author, promote, deterministic check plus Claude judge, guarded commit. HELLO_NET in the Archon process env picks the network class (default egress).
+mutates_checkout: false
+provider: claude-cli
+model: claude-haiku-5-5
+worktree:
+  enabled: false
+
+# Bash nodes run in the project directory (examples/hello-note), so paths are relative.
+nodes:
+  - id: stage
+    depends_on: []
+    bash: |
+      set -euo pipefail
+      uv run -q python hello.py stage "$WORKFLOW_ID"
+
+  - id: jail
+    depends_on: [stage]
+    always_run: true
+    bash: |
+      set -euo pipefail
+      POLICY=$stage.output.policyPath
+      SUPERVISOR=$stage.output.supervisorBinary
+      uv run -q python jail.py publish --slot note --policy "$POLICY" --supervisor "$SUPERVISOR"
+
+  - id: note
+    depends_on: [jail]
+    loop_group:
+      max_iterations: 2
+      on_exhausted: fail
+      until_bash: 'v=$gate.output.verdict; [ "$v" = pass ]'
+      nodes:
+        - id: write
+          command: hello-author
+          context: same
+          idle_timeout: 600000
+          sandbox:
+            os: bwrap
+            policy_path: ${XDG_RUNTIME_DIR}/archon-jail/${WORKFLOW_ID}/note/policy.json
+            supervisor_bin: ${XDG_RUNTIME_DIR}/archon-jail/${WORKFLOW_ID}/note/supervisor
+            fail_closed: true
+            budget:
+              enforcement: report
+              max_tool_calls: 12
+              max_wall_seconds: 600
+        - id: gate
+          depends_on: [write]
+          output_format:
+            type: object
+            properties:
+              verdict: { type: string, enum: [pass, red, error] }
+              receipt: { type: string }
+            required: [verdict, receipt]
+            additionalProperties: false
+          bash: |
+            set -euo pipefail
+            uv run -q python hello.py promote "$WORKFLOW_ID" >&2
+            uv run -q python hello.py gate "$WORKFLOW_ID"
+
+  - id: commit
+    depends_on: [note]
+    bash: |
+      set -euo pipefail
+      uv run -q python hello.py commit "$WORKFLOW_ID"
+
+  - id: cleanup
+    depends_on: [commit]
+    trigger_rule: all_done
+    bash: |
+      uv run -q python jail.py cleanup || true

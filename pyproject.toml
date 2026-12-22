@@ -1,0 +1,91 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/zai_core"]
+
+# Allowlist: hatch's default sdist takes every non-ignored file in the working
+# tree, which would ship .agents/ (plans, review reports), personal notes and
+# PROJECT.md (review REV-P0-009).
+[tool.hatch.build.targets.sdist]
+only-include = [
+    "src/zai_core",
+    "tests",
+    "contracts",
+    "README.md",
+    "LICENSE",
+    "PUBLIC-API.md",
+    "pyproject.toml",
+]
+
+[project]
+name = "zai-core-python"
+version = "0.8.0"
+description = "Gated agentic workflows: a jailed author writes, checks and an LLM judge decide, trusted code commits"
+readme = "README.md"
+authors = [{ name = "Alex Zanco" }]
+requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Security",
+    "Topic :: Software Development :: Libraries",
+]
+dependencies = [
+    "httpx",
+    "markitdown",
+    "pdfminer.six",
+    "pdfplumber",
+    "playwright",
+    "playwright-stealth",
+    "py3langid",
+    "pydantic>=2",
+    "readability-lxml",
+    "selectolax",
+    "zcap-python>=0.7,<1",
+]
+
+[project.urls]
+Homepage = "https://github.com/alexzanco/zai-core"
+Documentation = "https://github.com/alexzanco/zai-core/blob/main/docs/quickstart.md"
+Changelog = "https://github.com/alexzanco/zai-core/blob/main/CHANGELOG.md"
+Issues = "https://github.com/alexzanco/zai-core/issues"
+
+[project.scripts]
+zfetch = "zai_core.zfetch.capability:main"
+stage = "zai_core.sandbox.client:main"
+zai-core = "zai_core.setup_cli:main"
+zai-core-sandbox = "zai_core.sandbox.supervisor:main"
+zai-core-gate-inventory = "zai_core.gate_governance:main"
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "ruff",
+]
+
+# Extractor-comparison candidates for scripts/compare_extractors.py only.
+# Never imported by src/zai_core; install with `uv run --group compare ...`.
+compare = [
+    "trafilatura",
+    "html-to-markdown",
+    "markdownify",
+    "html2text",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 88
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]

@@ -1,0 +1,13 @@
+# The sole maintainer owns these paths; outside pull requests request their review.
+# main requires green CI on pull requests and refuses force-pushes and deletion.
+/src/zai_core/gate.py @alexzanco
+/src/zai_core/gate_governance.py @alexzanco
+/src/zai_core/rubric.py @alexzanco
+/contracts/rubric.schema.json @alexzanco
+/src/zai_core/state/fingerprint.py @alexzanco
+/src/zai_core/state/migrations.py @alexzanco
+/contracts/stage-state.v2.sql @alexzanco
+/src/zai_core/state/runtime.py @alexzanco
+/src/zai_core/state/__init__.py @alexzanco
+/src/zai_core/sandbox/ @alexzanco
+/.github/workflows/ @alexzanco

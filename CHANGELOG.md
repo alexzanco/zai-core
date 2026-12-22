@@ -1,0 +1,160 @@
+# Changelog
+
+What changed in `zai-core` (named `zanco` before 0.8.0) and when it was proven. Release notes summarise the
+incompatible changes; [PUBLIC-API.md](PUBLIC-API.md) has the full interface
+text.
+
+## 0.8.0 — 2026-12-22
+
+Breaking: the library `zanco` is renamed `zai-core` before its first public
+release. Migration steps and the compatibility shims are in
+[PUBLIC-API.md](PUBLIC-API.md#migrating-from-zanco-07).
+
+- Distribution `zai-core`, import package `zai_core`, scripts `zai-core`,
+  `zai-core-sandbox`, `zai-core-gate-inventory` (`stage` and `zfetch`
+  unchanged). `ZancoError` is `ZaiCoreError`; provenance keys are
+  `zaiCoreVersion`, `zaiCoreCodeSha`, `zaiCoreCodeDirty`.
+- Environment variables `ZANCO_*` are `ZAI_CORE_*`; the old names are still read
+  as a fallback. Config dir `~/.config/zai-core/`; an existing
+  `~/.config/zanco/` is still used while the new one is absent.
+- Contract ids `zanco-*.vN` are `zai-*.vN`; rubrics and verdict schemas accept
+  the old ids on read. Gate-definition fingerprints are unchanged.
+- Migration 005 renames the `zanco_*` tables and indexes to `zai_*` in one
+  transaction; `contracts/stage-state.v2.sql` is regenerated (schema version 5).
+  Back up stores before upgrading; zanco 0.7 cannot open a migrated store.
+- Every fallback above is deprecated and removed at 1.0.
+
+## 0.7.1 — 2026-12-21
+
+- `zanco.sandbox.CredentialSpec` is public. A consumer's own supervisor
+  executable must accept `--credential KIND:PATH` (sent by the Archon plugin
+  under `auth: subscription-relay`) and pass
+  `CredentialSpec.parse_flag(...)` to `run_supervised(credential=...)`;
+  without the flag such a supervisor exits 2 on every relayed step.
+
+## 0.7.0 — 2026-12-21
+
+Compatible additions for the workflow-versus-single-prompt experiment
+(REV-L3-003, REV-L1-006, REV-P1-003). Migration 004 adds the nullable column
+`zanco_stage_attempts.provenance_json`; no data is rewritten.
+
+- `StageEvaluationRequest.provenance` and `StageBinding.provenance`: optional
+  string mapping stored per attempt (orchestrator run id, author model, author
+  prompt hash, code SHAs; `operatorMinutes` or any other consumer figure).
+- `zanco.provenance.collect(...)` fills git SHA and dirty flag of a repo and of
+  zanco, zanco's version, file sha256 values and the orchestrator run id
+  (`WORKFLOW_ID` by default).
+- Judge meta adds `reportedModels`, `tokenUsage` (summed over retries and every
+  sample), `engineCalls`, `usageReportedCalls` and `sampleTokenUsage`; before,
+  multi-sample checks dropped each sample's usage. The `claude` adapter reports
+  the model from `modelUsage` and `totalCostUsd` in its engine meta.
+- `StageRuntime.provenance_report(run_id=...)`: per committed artifact,
+  provenance, requested and reported judge models, judge tokens and attempt
+  counts.
+- Credential relay: a jailed Claude step (plugin-launched or a `claude` judge)
+  no longer needs to hold a model credential. The supervisor starts a host-side
+  relay per run (`zanco.sandbox.relay`); the jail gets `ANTHROPIC_BASE_URL` and
+  a per-run secret, pasta forwards that one TCP port, and the relay forwards
+  only the Anthropic API paths with the real credential injected (REV-L4-004).
+  New policy key `credential` and `zanco-sandbox run --credential KIND:PATH`;
+  `net: none|host` with a credential is refused, as is passing a real
+  credential next to it.
+- `zanco setup`: guided host checks, credential storage (0600, under
+  `~/.config/zanco/`) and Archon plugin config. API key is the default;
+  `claude-setup-token` through the relay is opt-in and flagged (terms unsettled).
+- Without `zanco setup` nothing changes: the setup token still enters the jail.
+
+## 0.6.0 — 2026-12-21
+
+Incompatible: judges need pasta and nftables; sandbox policy files with
+unknown keys are refused.
+
+- Judge jails run in the `egress` network class instead of `host`: public
+  hosts only, never the host or its networks (REV-P1-009). Missing pasta or
+  nft fails the judge with `JUDGE_EXECUTION_ERROR`, without a fallback.
+  Judge meta records `networkClass`.
+- Contracts describe the code: `verdict.schema.json` lists every judge-meta
+  key the judge writes and adds `judge.extensions` for module annotations
+  (modules that put keys such as `advisory` or `lateRound` beside the
+  framework's must move them there to validate); `rubric.schema.json` accepts
+  `advisoryCodes`, the `earnedBy` pattern and the `antigravity`/`claude`
+  provider enum; `stage-state.v2.sql` is generated from the migrations
+  (`scripts/dump_state_contract.py`). Tests validate real output against each.
+- `zanco-sandbox` policy files with unknown keys or boolean budgets are
+  refused before launch (a misspelt budget used to fall back to its default).
+- Docs: host requirements in the README; engine retries, broker built-ins,
+  agent-context schema 4, spill receipts and exit codes match the code.
+
+## 0.5.1 — 2026-12-21
+
+- Depends on `zcap-python==0.6.0` (zcap's distribution was renamed; the import
+  package is still `zcap`).
+
+## 0.5.0 — 2026-12-21 (incompatible)
+
+Fixes from the 2026-12 pre-release review.
+
+- Stages must declare `semantic_inputs` (`{}` for none); a repeated commit of
+  committed bytes returns the first commit's result instead of writing again
+  (state migration 003).
+- Every fetch path reaches only public hosts, each connection pinned to the
+  address that passed the check.
+- Jail environment values, credentials included, reach bwrap and pasta as
+  their process environment, never as world-readable `--setenv` argv.
+- `egress` jails install an nftables table that rejects private, shared,
+  link-local, loopback and host-owned destinations; `egress` now needs `nft`.
+- The `antigravity` judge is refused (`JUDGE_ENGINE_UNSAFE`) unless the rubric
+  sets `allowUnsafeJudge: true`.
+- The sdist ships an allowlist instead of the working tree.
+
+## 0.4.0 — 2026-12-21 (incompatible)
+
+- The gate reads the artifact once, refusing symlinks and non-regular files,
+  and hands checks those bytes as `ctx["artifact_bytes"]`; a judge pointed at
+  a different path is refused.
+
+## 0.3.1 — 2026-12-14
+
+- Opt-in headed-Chrome retry for bot-walled renders (`HeadedFetch`); short
+  contact pages read in full.
+
+## 0.3.0 — 2026-12-10 (incompatible)
+
+- Built on zcap 0.5.0 (agent-context schema 4).
+- Every brokered result is validated against a closed model before the author
+  sees it; `CapabilitySpec` requires a `result` model.
+- The judge authenticates from a token file seeded into its private HOME; no
+  D-Bus session bus reaches any jail. A `claude` judge adapter
+  (`ClaudeCliAdapter`, tools off) joins `antigravity`.
+- Branch protection for a sole maintainer on `main` in all four repositories.
+  Validation that day: backbone 404 passed, a consumer suite 692, zcap 506.
+
+## 0.2.0 — 2026-09-30 (incompatible)
+
+- The five provider-only broker capabilities moved to consumer
+  declarations (`CapabilitySpec`); five generic built-ins remain.
+
+## Milestones before tagged releases
+
+- **2026-11-22** — A consumer's judges and authors move to jailed Claude.
+- **2026-09-30** — A content-pipeline consumer passed acceptance on `zanco`
+  (operator-accepted): it is consumer-proven.
+- **2026-08-06** — A simplified-pipeline token rehearsal for a consumer
+  (Archon run `2f95a54b`) did not produce a comparable measurement: the judge
+  took two turns and the gate correctly returned a vendor error, and the event
+  log recorded an attempted author traversal of the consumer tree. The
+  52.2M-input-token curate baseline remains unmeasured against it.
+- **2026-07-29 to 2026-08-06** — Judge hardening (judge-01..07): one engine
+  seam, the judge inside the bwrap jail, bounded inputs, one verdict
+  validator, a headless auth preflight; probe-verified live (jailed verdict
+  in 6.5 s, typed unauthenticated refusal, severed network, two-call
+  malformed retry).
+- **2026-07-25** — Post-convergence Gate B rerun `ef36f67a` passed 4/4 nodes
+  against the zcap-based CLI, following a spill receipt: CLI convergence is
+  integration-proven. The first attempt failed only because its check
+  unwrapped the spill file twice.
+- **2026-07-24** — Gate B rerun `3aa9305a` passed 4/4 nodes (jailed agy
+  author, no-tools judge, guarded commit): the first consumer is proven.
+  It predates the CLI convergence.
+- **2026-07-22 to 2026-07-25** — Module CLIs converge on `zcap.Capability`;
+  the parallel `zanco.cli` registry is deleted.

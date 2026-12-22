@@ -1,0 +1,424 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "zai-verdict.v1",
+  "title": "zai-core gate verdict report v1",
+  "description": "The structured report produced by `<cli> gate run <stage>`. One report per gate execution. Stored in zai_verdicts.report_json and printed with --json. A verdict is 'green' iff every check has status 'pass'. Any check with status 'error' makes the verdict 'error' (infrastructure failure, typed halt) — never 'red'.",
+  "type": "object",
+  "required": [
+    "contractVersion",
+    "module",
+    "stage",
+    "runId",
+    "attempt",
+    "artifactPath",
+    "artifactHash",
+    "createdAt",
+    "verdict",
+    "checks"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "contractVersion": {
+      "enum": ["zai-verdict.v1", "zanco-verdict.v1"]
+    },
+    "module": {
+      "type": "string",
+      "description": "Module identifier, e.g. 'billing', 'docs'."
+    },
+    "stage": {
+      "type": "string",
+      "description": "Stage identifier as registered in the module's check registry."
+    },
+    "runId": {
+      "type": "string",
+      "description": "Module-supplied pipeline run id (matches zai_runs.id)."
+    },
+    "attempt": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "1-based attempt number within the stage's revision loop."
+    },
+    "artifactPath": {
+      "type": "string",
+      "description": "Repo-relative path of the judged artifact in work/."
+    },
+    "artifactHash": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "description": "Content hash of the exact bytes judged. Commit verbs must match this hash in the same transaction as the write."
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "UTC ISO-8601."
+    },
+    "reusedFromVerdictId": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Source trusted-host verdict row for a current-attempt reuse receipt."
+    },
+    "verdict": {
+      "enum": [
+        "green",
+        "red",
+        "error"
+      ],
+      "description": "green: all checks pass. red: at least one check failed, none errored. error: at least one check errored — infrastructure failure, loud halt, artifact judged incompletely."
+    },
+    "checks": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/check"
+      }
+    }
+  },
+  "$defs": {
+    "check": {
+      "type": "object",
+      "required": [
+        "id",
+        "kind",
+        "status",
+        "reasons"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "NamedCheck id, unique within the module. For llm checks this equals the rubric id."
+        },
+        "kind": {
+          "enum": [
+            "deterministic",
+            "llm"
+          ]
+        },
+        "status": {
+          "enum": [
+            "pass",
+            "fail",
+            "error",
+            "skipped"
+          ],
+          "description": "'skipped' is only valid for llm checks when a deterministic check failed in the same gate run (judges fire only on deterministic-green)."
+        },
+        "reasons": {
+          "type": "array",
+          "description": "Empty iff status is 'pass' or 'skipped'. Every fail/error carries at least one reason.",
+          "items": {
+            "$ref": "#/$defs/reason"
+          }
+        },
+        "judge": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/judgeMeta"
+            },
+            {
+              "$ref": "#/$defs/computedCheckMeta"
+            }
+          ],
+          "description": "Present on an llm check that ran (absent when skipped). judgeMeta when the check ran zai-core's judge (run_judge / judge_check); computedCheckMeta when a module's own llm check returned a JudgeOutcome without running the judge."
+        },
+        "durationMs": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "reason": {
+      "type": "object",
+      "required": [
+        "code",
+        "message"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9_]*$",
+          "description": "Stable enumerated reason code, e.g. 'SCHEMA_INVALID', 'EVIDENCE_UNSUPPORTED'. Revision skills key on codes, not prose."
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Human/agent-readable explanation. Actionable: says what is wrong and where."
+        },
+        "path": {
+          "type": "string",
+          "description": "Optional locator inside the artifact (JSON pointer, heading, line range)."
+        }
+      }
+    },
+    "judgeMeta": {
+      "type": "object",
+      "description": "Metadata written by zai-core's judge (zai_core.judge.run_judge). Closed: every framework key is listed; module annotations go under extensions. tests/test_contract_schemas.py checks this list against judge.py.",
+      "required": [
+        "provider",
+        "model",
+        "effort",
+        "rubricId",
+        "rubricHash"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "type": "string",
+          "description": "Engine adapter id named by the rubric: 'claude' or 'antigravity' (zai_core.adapters.ADAPTERS)."
+        },
+        "adapterId": {
+          "type": "string",
+          "description": "Id of the adapter instance that ran (normally equal to provider)."
+        },
+        "model": {
+          "type": "string"
+        },
+        "reportedModels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Models the engine reported running (claude: the modelUsage keys), across every call of this check; absent when the adapter exposes none. `model` is the one requested."
+        },
+        "effort": {
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "rubricId": {
+          "type": "string"
+        },
+        "rubricHash": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "Hash of the rubric file used — a verdict is reproducible only against the exact rubric that produced it."
+        },
+        "unsafeJudgeAllowed": {
+          "const": true,
+          "description": "Present when the rubric's allowUnsafeJudge let an engine run that cannot switch tools and network off."
+        },
+        "retried": {
+          "type": "boolean",
+          "description": "True if a response was malformed and the single schema retry was used."
+        },
+        "retryReason": {
+          "type": "string",
+          "description": "Why the first response failed validation."
+        },
+        "timeoutS": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Per-request engine timeout."
+        },
+        "maxTotalTimeoutS": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Upper bound on engine time for this check: timeoutS x 2 attempts x samples."
+        },
+        "upstreamDeclared": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Upstream stages the rubric declares."
+        },
+        "upstreamSupplied": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Upstream stages actually supplied to the judge."
+        },
+        "judgeDir": {
+          "type": "string",
+          "description": "Absolute path of the judge's private work directory (prompt and raw outputs)."
+        },
+        "inputManifest": {
+          "type": "object",
+          "description": "Hashes and stable identities of every immutable inline judge input."
+        },
+        "inputManifestHash": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "Hash of the canonical input manifest."
+        },
+        "inputBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "UTF-8 byte count of the complete inline input document."
+        },
+        "authChannel": {
+          "type": "string",
+          "description": "How the engine authenticates (AdapterPrereqs.channel)."
+        },
+        "authPreflight": {
+          "type": "string",
+          "description": "Result of the engine's auth preflight (AdapterPrereqs.detail)."
+        },
+        "rawOutputPath": {
+          "type": "string",
+          "description": "Last captured raw provider response, relative to judgeDir."
+        },
+        "rawOutputPaths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Every attempt's raw provider response, relative to judgeDir."
+        },
+        "durationMs": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Last provider request duration in milliseconds."
+        },
+        "returncode": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Provider subprocess return code when one was available."
+        },
+        "engineMeta": {
+          "type": "object",
+          "description": "Adapter capture metadata (bounded): return code, tool-call observation, token usage when the adapter exposes it."
+        },
+        "engineCalls": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Engine calls made for this check: retries, quota waits and every sample included."
+        },
+        "usageReportedCalls": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How many of engineCalls reported token usage (coverage of tokenUsage)."
+        },
+        "tokenUsage": {
+          "type": "object",
+          "description": "Engine token usage summed over every call of this check (all attempts and samples); numeric fields as the engine reports them (claude: input_tokens, output_tokens, cache_*)."
+        },
+        "sampleTokenUsage": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "description": "Each sample's own summed usage, in sample order (multi-sample rubrics)."
+        },
+        "toolEvidence": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "numTurns": {},
+            "toolCallBlocked": {}
+          },
+          "description": "Engine turn count and whether a tool call was observed, copied from engineMeta."
+        },
+        "isolation": {
+          "enum": [
+            "jail",
+            "none"
+          ],
+          "description": "Whether the engine ran inside the zai-core jail."
+        },
+        "networkClass": {
+          "enum": [
+            "egress"
+          ],
+          "description": "The judge jail's network class (0.6.0): egress reaches public hosts only, never the host or its networks."
+        },
+        "quotaWaits": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How many per-minute quota waits were spent."
+        },
+        "engineRetries": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Engine errors retried (at most JUDGE_ENGINE_RETRIES)."
+        },
+        "engineRetryReason": {
+          "type": "string",
+          "description": "The engine error that triggered the retry (truncated)."
+        },
+        "advisoryOnly": {
+          "const": true,
+          "description": "Present when every finding used an advisory code, so a fail became a pass."
+        },
+        "advisoryCodes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The advisory codes found when advisoryOnly is set."
+        },
+        "samplesRequested": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "samplesCompleted": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sampleRule": {
+          "enum": [
+            "all",
+            "any"
+          ]
+        },
+        "sampleStatuses": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "pass",
+              "fail"
+            ]
+          }
+        },
+        "sampleReasons": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/reason"
+            }
+          },
+          "description": "Each sample's own findings before the merge."
+        },
+        "sampleReasonCounts": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "sampleDisagreement": {
+          "const": true,
+          "description": "Every sample failed but no finding survived the merge."
+        },
+        "sampleRawOutputPaths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "extensions": {
+          "type": "object",
+          "description": "Module-owned annotations (for example an advisory flag, metrics or a late-round demotion record). zai-core never writes or reads this object; every key outside it belongs to the framework and is listed here, so a module adds its own keys under extensions, never beside the framework's."
+        }
+      }
+    },
+    "computedCheckMeta": {
+      "type": "object",
+      "description": "Metadata of a module's own llm check that returned a JudgeOutcome without running zai-core's judge. Only module annotations, under extensions.",
+      "additionalProperties": false,
+      "properties": {
+        "extensions": {
+          "type": "object",
+          "description": "Module-owned annotations (for example an advisory flag, metrics or a late-round demotion record). zai-core never writes or reads this object; every key outside it belongs to the framework and is listed here, so a module adds its own keys under extensions, never beside the framework's."
+        }
+      }
+    }
+  }
+}

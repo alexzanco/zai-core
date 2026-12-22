@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Supervisor executable (runs on the host, outside the jail). Archon's jailed
+# provider calls it as: hello-sandbox run --policy ... [--credential KIND:PATH] -- <cli>
+HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+export PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}"
+exec uv run -q --project "$HERE" python "$HERE/supervisor.py" "$@"

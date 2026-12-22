@@ -1,0 +1,252 @@
+# Supported Python interface
+
+This document defines the supported pre-v1 import surface of `zai-core` 0.8.x. The
+surface is versioned with the package: compatible additions may land in 0.8.x;
+removals or incompatible changes require a deprecation period and a minor
+version change before v1. After v1, incompatible changes require a major version.
+
+## Stable modules
+
+- `zai_core.fetch`: `FetchResult`, `FetchedResponse`, extraction and page-metadata
+  value types/functions, fetch quality vocabulary, HTTP fetch, and
+  content-addressed raw-path helpers used by consumers. `html_blocked` detects
+  block pages; `"blocked"` is an HTML `error_kind` alongside `parse_empty` and
+  `parse_thin` (a compatible 0.1.x addition). `ProbeAnswer`, `ProbeUnanswered`,
+  and `probe_url` provide a reachability probe: HEAD followed by a ranged GET
+  when needed, on the fetch transport. `ProbeUnanswered` chains the root cause.
+  `HeadedFetch` (a compatible 0.3.x addition) is the opt-in for retrying a
+  bot-walled render in headed Chrome: `fetch_url` and `render_url` take it as
+  `headed=` and use it only for the hosts it names. Without it nothing changes
+  but the render fallback's trigger, which is now HTTP 403, 405 or 503.
+  Every fetch path (`fetch_url`, `http_get`, `render_url`, `probe_url` and the
+  `zai_core.site` fetchers) reaches only public hosts (0.5.0 security fix, a
+  behavior change): each connection, redirect hops included, is checked with
+  `zai_core.netguard` and pinned to the address that passed, and environment
+  proxies are not used. A refused `http_get`/`fetch_url` raises `IoError`
+  with code `fetch-non-public-host`; a refused render fails with
+  `playwright-render-failed` (`net::ERR_BLOCKED_BY_CLIENT`).
+- `zai_core.netguard`: `public_addresses(host, port=None)` resolves a host and
+  returns its addresses only if every one is globally reachable, raising
+  `NonPublicHostError` otherwise (`OSError` if it does not resolve);
+  `is_public_address` classifies one address. The broker's URL check and every
+  fetch path share it. A consumer handler that fetches with its own client
+  should check with it and connect to the returned addresses.
+- `zai_core.site`: site discovery/inspection models and functions,
+  `cluster_balanced_urls`, `canonical_site_key`, and `SITE_USER_AGENT`.
+- `zai_core.state`: `StageRuntime` and its request/result/report types,
+  `VerdictRecord`, `SINGLETON_ITEM_KEY`, `RestrictedWriter`, and
+  `ensure_state_schema`. `StageRuntime.verdict_history` returns raw per-verdict
+  reports, newest first and optionally since a timestamp, for loop control
+  that must count repetitions `report()`'s lineage deduplicates.
+  `StageEvaluationRequest`, `StageCommitRequest` and the CLI `StageBinding`
+  require `semantic_inputs` (0.5.0, incompatible): a digest for every input
+  outside the artifact bytes the checks read, or `{}` to declare there are
+  none; leaving it out is refused (`semantic-inputs-required`) because an
+  undeclared input lets a changed upstream fact reuse an old green.
+  `StageRuntime.commit` is idempotent per stage instance and artifact bytes
+  (0.5.0): a repeated commit of already-committed bytes does not run the domain
+  write again and returns the first commit's result as decoded JSON (tuples
+  come back as lists); if that result was not JSON it is refused
+  (`already-committed`). State
+  connections must set `conn.row_factory = sqlite3.Row`; custom row factories
+  are not supported.
+  Experiment provenance (0.7.0, compatible): `StageEvaluationRequest` and the
+  CLI `StageBinding` take an optional `provenance: Mapping[str, str]`, stored as
+  JSON on the attempt (`zai_stage_attempts.provenance_json`, migration 004;
+  at most 64 keys, values at most 1024 characters, anything else is refused with
+  `invalid-provenance`). Conventional keys: `orchestratorRunId` (the Archon run
+  id), `authorProvider`, `authorModel`, `authorPromptSha256`, `codeSha`,
+  `codeDirty`, `zaiCoreCodeSha`, `zaiCoreCodeDirty`, `zaiCoreVersion`. The consumer
+  may add any other key, for example `operatorMinutes` (zai-core has no timer; the
+  consumer records the figure it measures) or author token counts.
+  `StageRuntime.provenance_report(run_id=..., module=None)` returns one entry
+  per committed artifact of the run: `stage`, `itemKey`, `artifactPath`,
+  `artifactHash`, `committedAt`, `provenance` (from the attempt that produced
+  the artifact; `{}` for older attempts), `attempts` (`total`, `authoritative`,
+  `feedback`), `judges` (per llm check of the admitting verdict: `checkId`,
+  `provider`, `requestedModel`, `reportedModels`, `tokenUsage`, `engineCalls`,
+  `usageReportedCalls`, `samples`), `judgeTokens`, `judgeTokensAllVerdicts`
+  (every original judge evaluation of the stage instance, rejected drafts
+  included) and `tokenCoverage`. A feedback attempt runs deterministic checks
+  only, so it spends no judge tokens.
+- `zai_core.provenance` (0.7.0): `collect(repo=, files=, author_provider=,
+  author_model=, orchestrator_run_id=, run_id_env="WORKFLOW_ID", extra=)`
+  returns a provenance mapping filled from what the machine knows: zai-core's
+  version and git SHA/dirty flag, the consumer repo's `codeSha`/`codeDirty`,
+  `<name>Sha256` for each file in `files`, and the orchestrator run id (the
+  argument, else the environment variable `run_id_env`; Archon substitutes
+  `$WORKFLOW_ID` in bash nodes but a workflow must export it or pass it as
+  an argument). `git_state` and `file_sha256` are its parts.
+- `zai_core.gate`: `NamedCheck`, `CheckOutcome`, `judge_check`, `judge_named_check`,
+  and `run_gate`.
+  Every check receives the artifact bytes the verdict hash covers as
+  `ctx["artifact_bytes"]` (0.4.0, incompatible): the gate reads the artifact
+  once, refusing symlinks and non-regular files, and checks must not re-read
+  `ctx["artifact_path"]`. A wrapper that hands a judge a transformed view sets
+  `ctx["artifact_bytes"]`; pointing the judge at a different `artifact_path`
+  is refused (`judge-artifact-path-overridden`). The judge writes its prompt
+  and raw outputs to a private directory recorded as `judgeMeta.judgeDir`.
+  `contracts/verdict.schema.json` lists every judge-meta key the framework
+  writes and is closed: a module that annotates a judge result (or returns
+  its own `JudgeOutcome` from an llm check) puts its keys under
+  `judge.extensions`, never beside the framework's.
+  `run_gate` is a compatibility seam for non-runtime callers; new stage code
+  uses `StageRuntime`.
+- `zai_core.gate_governance`: `GovernanceFinding`, `inventory_findings`, and
+  `validate_inventory`.
+- `zai_core.judge`: `JudgeOutcome`, `JudgeSourceDoc`, `judge_output_schema`, and
+  `run_judge`. Judge meta (0.7.0) records `reportedModels` (what the engine says it
+  ran; `claude` names it, `antigravity` exposes none) next to the requested
+  `model`, and `tokenUsage` summed over every engine call of the check, retries
+  and every sample included, with `engineCalls`, `usageReportedCalls` and, for
+  multi-sample rubrics, `sampleTokenUsage`. Every judge jail, whatever its engine, runs in
+  `network_class="egress"` (it was `host`): the engine reaches public internet
+  hosts, its model API included, but no host-loopback service, host-owned
+  address, LAN host or host abstract unix socket. Judging therefore needs pasta
+  and nft like any egress jail; without them the outcome is an error with code
+  `JUDGE_EXECUTION_ERROR` naming the `PolicyError`, never a run on the host
+  network. `judgeMeta.networkClass` records the class (incompatible,
+  unreleased: hosts without passt/nftables can no longer judge).
+- `zai_core.rubric`: `Rubric` and `load_rubric`. `allowUnsafeJudge: true` in
+  rubric frontmatter (`Rubric.allow_unsafe_judge`) is the opt-in for a judge
+  engine whose adapter declares `safe_for_untrusted_input = False`; without it
+  `run_judge` returns an error outcome with code `JUDGE_ENGINE_UNSAFE` before
+  the engine runs (incompatible, unreleased: `antigravity` rubrics must opt in).
+- `zai_core.cli`: `ModuleCapability`, `StageAdapter`, and `StageBinding` are the
+  complete module-CLI surface. `ModuleCapability` declares the framework
+  `red` (1) exit code; `not_found` (3) is reserved by zcap and is not
+  redeclared. A `ZaiCoreError` raised inside a gate operation is translated by
+  its `exit_code` attribute, which is not the process exit code:
+  `GateRefusedError` (1) maps to a `red` outcome (process exit 1); 3 maps to a
+  `not_found` `ZcapError` (exit 3); 4 (`IoError`, `ResourceLimitError`) maps to
+  `VendorError` (`vendor_error`, process exit 9, as does an `error` verdict);
+  any other undeclared code maps to `ConfigError` (`invalid_input`, exit 2).
+  Domain outcomes such
+  as `FetchQualityError` (5) map to their matching outcome status but must be
+  declared by the consumer with `exit_codes` (for example,
+  `{"fetch_quality": 5}`). The former `Registry`, `flag`, `positional`,
+  `EXIT_CODES`, and standard JSON/no-spill/compact flag exports were removed
+  after the `prov` migration; module CLIs declare operations through zcap.
+- `zai_core.sandbox`: broker, jail, policy, supervisor, and `run_supervised`
+  primitives exported by that package. `Arg` and `CapabilitySpec` let consumers
+  provide typed capability contracts through `CapabilityBroker(declarations=...)`;
+  this was a compatible 0.1.x addition. The built-in broker capabilities are
+  `source.fetch`, `source.get-slice`, `gate.run-deterministic`, `gate.run`, and
+  `gate.report`. In 0.2.0, provider-only broker names moved to consumer
+  declarations. In 0.3.0 (incompatible), every brokered result is validated
+  against a closed model before it reaches the author: `CapabilitySpec` requires
+  a keyword `result` model, the built-ins use `SourceFetchResult`, `SourceSlice`,
+  `GateFeedback` and `GateReportFeedback`, and `gate_feedback` /
+  `report_feedback` project verdict and stage reports onto the gate models.
+  `BrokerResult` is a closed base class for consumer models. For AGY `--print` with a private capture
+  root, `run_supervised` watches a completed final transcript response and allows
+  `turn_exit_grace_s` (default 20 seconds) for normal exit. A stalled process is
+  reaped and returns `SupervisorResult.status == "AUTHOR_TURN_EXIT_STALLED"` with
+  a short reason. Probe failures return `SANDBOX_FAIL_CLOSED`. Broker failure and
+  external abort retain precedence. `zai-core-sandbox` exits 125 for a turn exit
+  stall; consumers should map the typed status to a distinct nonzero exit code.
+  `JailRunner.argv` no longer carries the jail environment (no `--clearenv` or
+  `--setenv`); run it with `env=JailRunner.env(policy)`, as `JailRunner.run`
+  does (incompatible, unreleased). `network_class="egress"` requires pasta and
+  nft and rejects private and host-owned destinations
+  (`contracts/agent-execution-policy.md`).
+- `zai_core.adapters`, `zai_core.atomic`, and `zai_core.errors`: the `ADAPTERS`
+  registry with its two judge engine adapters, `AntigravityAdapter`
+  (`antigravity`) and `ClaudeCliAdapter` (`claude`, a compatible 0.2.x
+  addition), plus `EngineAdapter`, `EngineRequest`, `EngineResult` and
+  `AdapterPrereqs`; atomic file writes; and the public error taxonomy
+  demonstrated by consumers. A rubric selects its engine by its `provider`
+  frontmatter key. `EngineAdapter.safe_for_untrusted_input` says whether the
+  engine runs with tools and network off; `AntigravityAdapter` declares
+  `False` (agy has no tools-off switch and runs with
+  `--dangerously-skip-permissions`), `ClaudeCliAdapter` declares `True`
+  (`--tools ""`). An adapter without the attribute is treated as safe.
+
+The console commands `zfetch`, `stage`, `zai-core`, `zai-core-sandbox`, and
+`zai-core-gate-inventory` are supported package entry points. `zai-core setup` is the
+guided setup (host checks, credential, Archon plugin config; `--non-interactive`
+for scripts). The supervisor policy file has an optional `credential` key and
+`zai-core-sandbox run` an optional `--credential KIND:PATH` flag: the host-side
+credential relay in `contracts/agent-execution-policy.md`. A consumer's own
+supervisor executable must accept the same `--credential KIND:PATH` flag
+(the plugin passes it when `auth: subscription-relay`): parse it with
+`zai_core.sandbox.CredentialSpec.parse_flag` and pass the result to
+`run_supervised(..., credential=...)`. `AdapterPrereqs`
+gained an optional `credential` field; `AgentExecutionPolicy` an optional
+`relay_port`.
+
+## Compatibility and internal paths
+
+Consumer code imports the package modules above, not implementation paths such
+as `zai_core.fetch.extract`, `zai_core.fetch.http`, `zai_core.fetch.rawstore`,
+`zai_core.site.models`, `zai_core.site.url`, or `zai_core.sandbox.supervisor`.
+`zai_core.state.migrations`, `zai_core.state._ledger`, and framework SQL are internal.
+
+The raw lifecycle functions currently re-exported by `zai_core.state`
+(`open_run`, `finish_run`, attempt/artifact/verdict helpers, and
+`commit_guard`) are deprecated compatibility exports for tests and consumers
+that predate `StageRuntime`. They remain through the consumer adoption wave and
+emit `DeprecationWarning` only when called directly. Framework-internal use is
+warning-free, and the supported `run_gate` compatibility seam remains silent.
+They will be removed after the consumer adoption wave without a further
+compatibility extension.
+
+zcap 0.6.0 (distribution `zcap-python`; the import package stays `zcap`) is the
+implementation of record for capability declarations, introspection, process
+envelopes, exit-code mapping, and bounded JSON output.
+zai-core module CLIs subclass its capability facade rather than maintaining a
+parallel registry.
+
+## Migrating from zanco 0.7
+
+zai-core 0.8.0 is the library formerly named `zanco`. The rename is a clean
+break for imports and commands; stored data and configuration keep working
+through the deprecated shims below, which are removed at 1.0.
+
+Breaking, no shim:
+
+- Distribution `zanco` is now `zai-core`; import package `zanco` is now
+  `zai_core` (`from zai_core.state import StageRuntime`). There is no `zanco`
+  alias package.
+- Console scripts: `zanco` is `zai-core`, `zanco-sandbox` is `zai-core-sandbox`,
+  `zanco-gate-inventory` is `zai-core-gate-inventory`. `stage` and `zfetch` keep
+  their names. A consumer's `supervisorBin` must point at `zai-core-sandbox`.
+- `ZancoError` is `ZaiCoreError`.
+- Provenance keys written by `zai_core.provenance.collect` are `zaiCoreVersion`,
+  `zaiCoreCodeSha` and `zaiCoreCodeDirty` (were `zanco*`).
+- The framework tables are `zai_*` (see migration 005). Consumer SQL that reads
+  `zanco_runs`, `zanco_verdicts` and the other framework tables must use the new
+  names.
+- The jail's runtime paths are `/run/zai-core` and `<runtime dir>/zai-core`.
+
+Compatibility shims (deprecated, removed at 1.0):
+
+- Environment variables `ZANCO_*` are now `ZAI_CORE_*` (`BROKER_SOCKET`,
+  `BROKER_TIMEOUT_S`, `CONFIG_DIR`, `CONSUMER_REPOS`, `FETCH_CHROME_PROFILE`,
+  `HOST_SENTINEL`, `LIVE_ENGINE`, `NFT_BIN`, `PASTA_BIN`). Every reader takes the
+  new name first and falls back to the old one (`zai_core._env.getenv`, and a
+  stdlib copy in the jailed `stage` client). The supervisor sets only the new
+  `ZAI_CORE_BROKER_SOCKET` for the jail.
+- Config directory: `~/.config/zai-core/` is the default. While it does not
+  exist and `~/.config/zanco/` does, zai-core keeps using the old directory;
+  credential files are never moved or copied. `zai-core setup` on a fresh
+  install writes the new directory. The same rule applies to the headed-Chrome
+  profile (`$XDG_STATE_HOME/zai-core/chrome-profile`, else the old `zanco`
+  one).
+- Contract ids `zanco-<name>.vN` are now `zai-<name>.vN`. New reports, judge
+  inputs and docs write the new id. `load_rubric` accepts a rubric whose
+  `contractVersion` is `zai-rubric.v1` or `zanco-rubric.v1`, and
+  `rubric.schema.json` and `verdict.schema.json` accept both ids, so stored
+  verdict JSON still validates.
+- Gate-definition fingerprints are unchanged: the internal revision tags
+  `zanco-verdict.v1` and `zanco-gate.v2` are still hashed, so verdicts already
+  stored are still reused instead of being re-judged.
+- Migration 005 renames every `zanco_*` table and index to `zai_*` (tables
+  `schema_version`, `runs`, `stage_instances`, `stage_attempts`, `artifacts`,
+  `verdicts`; the four indexes), in one transaction. `ensure_state_schema` reads
+  the schema version from `zai_schema_version`, or from `zanco_schema_version`
+  when the store has not been migrated yet, so a store at any version 1 to 4
+  upgrades in place on first use and a store at 5 is left alone. A failure
+  leaves the old schema untouched. Migrations 001 to 004 still create the old
+  names; a fresh store runs all five. Back up a production store before the
+  first run: once migrated, zanco 0.7 can no longer open it.

@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap passt nftables dbus
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo sh -c 'printf "#!/bin/sh\nexit 0\n" > /usr/local/bin/agy'
+          sudo chmod +x /usr/local/bin/agy
+          sudo rm -f /etc/resolv.conf
+          printf "nameserver 8.8.8.8\nnameserver 1.1.1.1\n" | sudo tee /etc/resolv.conf
+      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          enable-cache: true
+          python-version: ${{ matrix.python-version }}
+      - name: Sync locked development environment
+        run: uv sync --locked
+      - name: Ruff
+        run: uv run ruff check .
+      - name: Build wheel and sdist
+        run: uv build
+      - name: Test
+        run: dbus-run-session -- uv run pytest -q -rs
+
+  live-workflow-proof:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Paid live workflow proofs require an operator-run environment and are not release proof when absent."

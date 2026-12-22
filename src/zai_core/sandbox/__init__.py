@@ -1,0 +1,57 @@
+"""Constrained execution primitives for untrusted author sessions."""
+
+from zai_core.sandbox.broker import (
+    Arg,
+    BrokerContext,
+    BrokerDenied,
+    CapabilityBroker,
+    CapabilitySpec,
+)
+from zai_core.sandbox.broker_results import (
+    BrokerResult,
+    FailingCheck,
+    GateFeedback,
+    GateReason,
+    GateReportFeedback,
+    LineageEntry,
+    SourceFetchResult,
+    SourceSlice,
+    gate_feedback,
+    report_feedback,
+)
+from zai_core.sandbox.broker_server import BrokerServer
+from zai_core.sandbox.jail import AgentExecutionPolicy, JailRunner, PolicyError
+from zai_core.sandbox.relay import CredentialSpec
+from zai_core.sandbox.supervisor import (
+    SupervisorError,
+    SupervisorPolicy,
+    SupervisorResult,
+    run_supervised,
+)
+
+__all__ = [
+    "AgentExecutionPolicy",
+    "Arg",
+    "BrokerContext",
+    "BrokerDenied",
+    "BrokerResult",
+    "BrokerServer",
+    "CapabilityBroker",
+    "CapabilitySpec",
+    "CredentialSpec",
+    "FailingCheck",
+    "GateFeedback",
+    "GateReason",
+    "GateReportFeedback",
+    "JailRunner",
+    "LineageEntry",
+    "PolicyError",
+    "SourceFetchResult",
+    "SourceSlice",
+    "SupervisorError",
+    "SupervisorPolicy",
+    "SupervisorResult",
+    "gate_feedback",
+    "report_feedback",
+    "run_supervised",
+]

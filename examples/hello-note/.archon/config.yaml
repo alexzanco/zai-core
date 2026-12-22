@@ -1,0 +1,5 @@
+assistant: claude-cli
+assistants:
+  claude-cli:
+    model: claude-haiku-5-5
+    effort: low

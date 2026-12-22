@@ -1,0 +1,14 @@
+[project]
+name = "hello-note-example"
+version = "0.0.0"
+description = "Smallest gated workflow on zai-core: one jailed author, one check, one judge."
+requires-python = ">=3.12"
+dependencies = ["zai-core-python"]
+
+[tool.uv]
+package = false
+
+# Runs against the zai-core checkout this example lives in. In your own
+# project, drop this and depend on zai-core from PyPI.
+[tool.uv.sources]
+zai-core-python = { path = "../..", editable = true }

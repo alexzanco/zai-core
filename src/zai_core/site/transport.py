@@ -1,0 +1,164 @@
+"""Injectable synchronous text transport for site discovery."""
+
+from __future__ import annotations
+
+import sys
+import zlib
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from urllib.parse import urlparse
+
+from zai_core.errors import IoError
+from zai_core.fetch.quality import BLOCK_PAGE_SCRIPTS, BLOCK_PAGE_TITLES
+
+# See the 2026-07-18 transport decision: Wix serves sitemap XML to this UA.
+SITE_USER_AGENT = (
+    "Mozilla/5.0 AppleWebKit/537.36 "
+    "(KHTML, like Gecko; compatible; Googlebot/2.1; "
+    "+http://www.google.com/bot.html) "
+    "Chrome/131.0.0.0 Safari/537.36"
+)
+MAX_RESPONSE_BYTES = 20_000_000
+
+CHALLENGE_HOSTS: dict[str, str] = {
+    "validate.perfdrive.com": "imperva",
+    "geo.captcha-delivery.com": "datadome",
+    "ct.captcha-delivery.com": "datadome",
+    "challenges.cloudflare.com": "cloudflare-challenge",
+}
+
+
+@dataclass(frozen=True)
+class FetchedText:
+    status_code: int
+    text: str | None
+    blocked: bool
+
+
+TextFetcher = Callable[[str], FetchedText]
+XmlFetcher = Callable[[str], tuple[int, str | None]]
+UrlResolver = Callable[[str], tuple[str, str | None]]
+
+
+def classify_challenge_host(host: str) -> str | None:
+    return CHALLENGE_HOSTS.get(host.lower().strip())
+
+
+def looks_blocked(body: str) -> bool:
+    return any(marker in body for marker in BLOCK_PAGE_TITLES + BLOCK_PAGE_SCRIPTS)
+
+
+def default_fetch_text(
+    url: str,
+    *,
+    user_agent: str = SITE_USER_AGENT,
+    timeout: float = 15.0,
+) -> FetchedText:
+    try:
+        import httpx
+    except ModuleNotFoundError as exc:
+        raise IoError(
+            "fetch-dependency-missing",
+            "httpx is required for zai_core.site. Run `uv sync` first.",
+        ) from exc
+
+    from zai_core.fetch.public_transport import PublicOnlyTransport
+
+    try:
+        with httpx.Client(
+            headers={"User-Agent": user_agent},
+            follow_redirects=True,
+            timeout=timeout,
+            transport=PublicOnlyTransport(),
+        ) as client:
+            with client.stream("GET", url) as response:
+                status = response.status_code
+                declared = _declared_length(response.headers.get("content-length"))
+                if declared is not None and declared > MAX_RESPONSE_BYTES:
+                    return FetchedText(status, None, False)
+                content = _read_capped(response.iter_bytes())
+                if content is None:
+                    return FetchedText(status, None, False)
+                content_type = response.headers.get("content-type", "").lower()
+                encoding = response.encoding
+    except httpx.HTTPError:
+        return FetchedText(0, None, False)
+    if url.lower().endswith(".gz") or "gzip" in content_type:
+        content = _gunzip_capped(content)
+        if content is None:
+            return FetchedText(status, None, False)
+    text = content.decode(encoding or "utf-8", errors="replace")
+    blocked = status == 403 or looks_blocked(text)
+    if status != 200:
+        return FetchedText(status, None, blocked)
+    return FetchedText(status, text, blocked)
+
+
+def _declared_length(value: str | None) -> int | None:
+    try:
+        length = int(value) if value is not None else None
+    except ValueError:
+        return None
+    return length if length is not None and length >= 0 else None
+
+
+def _read_capped(chunks: Iterable[bytes]) -> bytes | None:
+    """Read at most MAX_RESPONSE_BYTES; None means the body was larger."""
+    buffer = bytearray()
+    for chunk in chunks:
+        buffer.extend(chunk)
+        if len(buffer) > MAX_RESPONSE_BYTES:
+            return None
+    return bytes(buffer)
+
+
+def _gunzip_capped(content: bytes) -> bytes | None:
+    """Decompress gzip without letting a small bomb expand past the cap."""
+    decompressor = zlib.decompressobj(wbits=16 + zlib.MAX_WBITS)
+    try:
+        output = decompressor.decompress(content, MAX_RESPONSE_BYTES + 1)
+    except zlib.error:
+        return None
+    if len(output) > MAX_RESPONSE_BYTES or decompressor.unconsumed_tail:
+        return None
+    return output
+
+
+def default_xml_fetcher(url: str) -> tuple[int, str | None]:
+    from zai_core.fetch.playwright_provider import fetch_xml
+
+    try:
+        return fetch_xml(url)
+    except IoError as exc:
+        if exc.code == "playwright-unavailable":
+            print(f"warning: {exc.message}", file=sys.stderr)
+            return 0, None
+        raise
+
+
+def default_resolve_base_url(url: str) -> tuple[str, str | None]:
+    """Resolve redirects with HEAD then GET, returning any challenge signal."""
+    try:
+        import httpx
+    except ModuleNotFoundError as exc:
+        raise IoError(
+            "fetch-dependency-missing",
+            "httpx is required for zai_core.site. Run `uv sync` first.",
+        ) from exc
+    from zai_core.fetch.public_transport import PublicOnlyTransport
+
+    with httpx.Client(
+        timeout=10.0, follow_redirects=True, transport=PublicOnlyTransport()
+    ) as client:
+        try:
+            response = client.head(url)
+        except httpx.HTTPError:
+            try:
+                response = client.get(url)
+            except httpx.HTTPError:
+                return url, None
+    parsed = urlparse(str(response.url))
+    resolved = f"{parsed.scheme or 'https'}://{parsed.netloc or parsed.path}".rstrip(
+        "/"
+    )
+    return resolved, classify_challenge_host(parsed.netloc.lower())

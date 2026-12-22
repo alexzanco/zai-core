@@ -1,0 +1,110 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "zai-rubric.v1",
+  "title": "zai-core rubric frontmatter v1",
+  "description": "Schema for the YAML frontmatter of a rubric file (rubrics/<id>.md in a module repo). The markdown body below the frontmatter is the rubric itself: what the judge reads, what it must verify, what counts as a failure, with domain examples. One rubric = one llm NamedCheck; the rubric id is the check id. The frontmatter is a flat list of `key: value` lines (zai_core.rubric.load_rubric does not run a YAML parser): scalars, quoted strings and `[a, b]` lists. tests/test_contract_schemas.py checks this schema against load_rubric.",
+  "type": "object",
+  "required": [
+    "contractVersion",
+    "id",
+    "description",
+    "provider",
+    "model",
+    "effort",
+    "codes",
+    "earnedBy"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "contractVersion": {
+      "enum": ["zai-rubric.v1", "zanco-rubric.v1"]
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "description": "Kebab-case, unique within the module. Equals the check id in verdicts and the filename stem."
+    },
+    "description": {
+      "type": "string",
+      "description": "One line: what this rubric catches. Shown in gate reports and registries.",
+      "minLength": 1
+    },
+    "provider": {
+      "enum": [
+        "antigravity",
+        "claude"
+      ],
+      "description": "Engine adapter id from zai_core.adapters.ADAPTERS. 'claude' runs with tools and network off; 'antigravity' cannot and needs allowUnsafeJudge: true. Playbook default: cross-family from the module's authoring provider."
+    },
+    "model": {
+      "type": "string",
+      "description": "Model identifier passed to the adapter. Small/fast for mechanical rubrics, strongest for deep-reading rubrics.",
+      "minLength": 1
+    },
+    "effort": {
+      "enum": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "description": "Reasoning effort passed to the adapter."
+    },
+    "samples": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 5,
+      "description": "Optional independent judge samples (default 1). How their findings merge is sampleRule. Any sample error makes the judge outcome error."
+    },
+    "sampleRule": {
+      "enum": [
+        "all",
+        "any"
+      ],
+      "default": "all",
+      "description": "How sampled findings merge. 'all': keep findings every sample shares (same quoted artifact phrase); red only on a shared blocking finding. 'any': keep every sample's findings, deduplicated by quoted artifact phrase; red when any sample reports a blocking finding."
+    },
+    "codes": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Z][A-Z0-9_]*$"
+      },
+      "description": "Finite, canonical UPPER_SNAKE_CASE vocabulary for this rubric's failure reasons."
+    },
+    "advisoryCodes": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Z][A-Z0-9_]*$"
+      },
+      "default": [],
+      "description": "Codes whose findings are recorded but never block on their own: a fail whose every finding is advisory becomes a pass (judgeMeta.advisoryOnly). Every entry must also appear in codes, and at least one code must stay blocking (load_rubric refuses both mistakes; JSON Schema cannot express them)."
+    },
+    "scope": {
+      "type": "string",
+      "description": "Optional single concern covered by this rubric.",
+      "minLength": 1
+    },
+    "upstream": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "Stage names whose committed artifacts the judge receives read-only, in addition to the judged artifact. Empty/omitted = artifact only.",
+      "default": []
+    },
+    "allowUnsafeJudge": {
+      "type": "boolean",
+      "default": false,
+      "description": "Accept a judge engine that cannot run with tools and network off (adapter safe_for_untrusted_input = false; today 'antigravity'). Without it the judge refuses such an engine with JUDGE_ENGINE_UNSAFE. With it, a prompt-injected artifact may make the engine act (agy runs with --dangerously-skip-permissions and host network) and exfiltrate the engine's own credential. Set only for artifacts you trust, or accept that risk."
+    },
+    "earnedBy": {
+      "type": "string",
+      "pattern": "^(?:[^#\\s]+/)?DECISIONS\\.md#\\d{4}-\\d{2}-\\d{2}(?:-[a-z0-9-]+)?$",
+      "description": "Reference to the DECISIONS.md entry that logged the miss which earned this rubric: DECISIONS.md#YYYY-MM-DD[-slug], optionally with a repo-relative directory prefix (docs/DECISIONS.md#...). An issue id alone is refused."
+    }
+  }
+}
