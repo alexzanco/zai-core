@@ -38,7 +38,7 @@ jobs:
           printf "nameserver 8.8.8.8\nnameserver 1.1.1.1\n" | sudo tee /etc/resolv.conf
       - name: Test
         run: |
-          uv sync --locked
+          uv sync --locked --all-extras
           uv run ruff check .
           uv build
           dbus-run-session -- uv run pytest -q
@@ -65,3 +65,6 @@ jobs:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          # A rerun after a partial upload should pass, not fail on "file exists".
+          skip-existing: true
