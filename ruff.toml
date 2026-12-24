@@ -4,3 +4,9 @@ src = ["src", "tests"]
 
 [lint]
 select = ["E", "F", "I", "UP"]
+
+[lint.per-file-ignores]
+# These two packages check their extra is installed before importing it, so the
+# ImportError names `zai-core-python[fetch]` instead of a bare ModuleNotFoundError.
+"src/zai_core/fetch/__init__.py" = ["E402"]
+"src/zai_core/site/__init__.py" = ["E402"]

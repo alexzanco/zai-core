@@ -84,3 +84,29 @@ def test_chunked_or_false_length_response_stops_at_limit_plus_one(
 
     assert raised.value.payload["observed_bytes"] == 6
     assert raised.value.payload["allowed_bytes"] == 5
+
+
+def test_the_response_carries_the_url_it_ended_on_after_redirects(
+    monkeypatch,
+) -> None:
+    hop = _Response(headers={"location": "/moved"}, chunks=[])
+    hop.status_code = 302
+    hop.is_redirect = True
+    final = _Response(
+        headers={"content-type": "text/html; charset=utf-8"}, chunks=[b"ok"]
+    )
+    responses = iter([hop, final])
+    requested: list[str] = []
+
+    class _Sequence(_Client):
+        def stream(self, _method, url):
+            requested.append(url)
+            return next(responses)
+
+    monkeypatch.setattr("httpx.Client", lambda **kwargs: _Sequence(final, **kwargs))
+
+    fetched = http_get("https://example.test/start")
+
+    assert requested == ["https://example.test/start", "https://example.test/moved"]
+    assert fetched.final_url == "https://example.test/moved"
+    assert fetched.content_type == "text/html"

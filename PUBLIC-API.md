@@ -1,13 +1,30 @@
 # Supported Python interface
 
-This document defines the supported pre-v1 import surface of `zai-core` 0.8.x. The
-surface is versioned with the package: compatible additions may land in 0.8.x;
+This document defines the supported pre-v1 import surface of `zai-core` 0.9.x. The
+surface is versioned with the package: compatible additions may land in 0.9.x;
 removals or incompatible changes require a deprecation period and a minor
 version change before v1. After v1, incompatible changes require a major version.
 
+## Install and extras (0.9.0)
+
+`pip install zai-core-python` installs only the light core: `httpx`, `pydantic` and
+`zcap-python` (`>=0.7,<1`). `import zai_core`, `zai_core.sandbox`,
+`zai_core.state`, `zai_core.gate`, `zai_core.judge` and `zai_core.netguard`
+import none of the heavy packages below.
+
+| Extra | Needed by | Installs |
+|---|---|---|
+| `fetch` | `zai_core.fetch`, `zai_core.site`, `zai_core.zfetch`, the `zfetch` script | `playwright`, `playwright-stealth`, `markitdown`, `pdfminer.six`, `pdfplumber`, `readability-lxml`, `selectolax`, `py3langid` |
+| `sandbox` | `zai_core.sandbox` | nothing: the jail needs only the standard library plus the system tools `bwrap`, `passt` and `nft`. The extra is declared empty so `zai-core-python[fetch,sandbox]` is a stable spec. |
+
+Importing `zai_core.fetch` or `zai_core.site` without the `fetch` extra raises
+`ImportError` that names `pip install 'zai-core-python[fetch]'`. A consumer that used
+fetch before 0.9.0 changes its dependency to `zai-core-python[fetch]` (add `sandbox`
+if it uses the jail).
+
 ## Stable modules
 
-- `zai_core.fetch`: `FetchResult`, `FetchedResponse`, extraction and page-metadata
+- `zai_core.fetch` (needs the `fetch` extra): `FetchResult`, `FetchedResponse`, extraction and page-metadata
   value types/functions, fetch quality vocabulary, HTTP fetch, and
   content-addressed raw-path helpers used by consumers. `html_blocked` detects
   block pages; `"blocked"` is an HTML `error_kind` alongside `parse_empty` and
@@ -25,6 +42,13 @@ version change before v1. After v1, incompatible changes require a major version
   proxies are not used. A refused `http_get`/`fetch_url` raises `IoError`
   with code `fetch-non-public-host`; a refused render fails with
   `playwright-render-failed` (`net::ERR_BLOCKED_BY_CLIENT`).
+  0.9.0 compatible additions: `FetchResult` has `final_url` (the URL after
+  redirects; the request URL when the transport reports none), `rendered`
+  (`True` only when the kept bytes came from a Playwright render, never when the
+  render was unavailable and `fetch_url` fell back to HTTP) and `content_type`
+  (the response media type without parameters, or `None`). `FetchedResponse`
+  has `final_url`. The `IoError` that `fetch_url` raises for a non-2xx status
+  (`fetch-non-2xx`) now carries `payload={"status_code": ..., "url": ...}`.
 - `zai_core.netguard`: `public_addresses(host, port=None)` resolves a host and
   returns its addresses only if every one is globally reachable, raising
   `NonPublicHostError` otherwise (`OSError` if it does not resolve);
@@ -191,7 +215,7 @@ warning-free, and the supported `run_gate` compatibility seam remains silent.
 They will be removed after the consumer adoption wave without a further
 compatibility extension.
 
-zcap 0.6.0 (distribution `zcap-python`; the import package stays `zcap`) is the
+zcap 0.6 and 0.7 (distribution `zcap-python`; the import package stays `zcap`) is the
 implementation of record for capability declarations, introspection, process
 envelopes, exit-code mapping, and bounded JSON output.
 zai-core module CLIs subclass its capability facade rather than maintaining a

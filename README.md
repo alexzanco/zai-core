@@ -61,6 +61,22 @@ Your own code, a "consumer project", holds the domain database, the stage
 functions and the rubrics. See [examples/hello-note](examples/hello-note) for
 the smallest one.
 
+## Install
+
+The PyPI package is `zai-core-python`: a light core plus extras:
+
+```bash
+pip install zai-core-python            # core: state machine, gates, judges, jail
+pip install 'zai-core-python[fetch]'   # + zai_core.fetch, zai_core.site, zfetch (Playwright, markitdown, ...)
+pip install 'zai-core-python[fetch,sandbox]'   # everything a consumer of 0.8 had
+```
+
+`sandbox` adds no Python package (the jail needs only the system tools below);
+it is declared so the spec stays stable. Importing `zai_core.fetch` without the
+`fetch` extra raises an `ImportError` that names the fix. After installing
+`fetch`, run `playwright install chromium` for the render fallback.
+See [PUBLIC-API.md](PUBLIC-API.md#install-and-extras-090).
+
 ## Requirements
 
 The library imports anywhere Python 3.12+ runs. The author jail and the jailed

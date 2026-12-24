@@ -49,6 +49,10 @@ class FetchResult:
     error_kind: str | None
     fetched_at: str
     status_code: int
+    # Added in 0.9.0, all compatible defaults.
+    final_url: str | None = None  # URL after redirects (the request URL if none)
+    rendered: bool = False  # True only when the content came from a Playwright render
+    content_type: str | None = None  # response media type, parameters stripped
 
 
 def _render_via_playwright(
@@ -78,6 +82,16 @@ def _render_via_playwright(
             raise
         print(f"warning: {exc.message}", file=sys.stderr)
         return rendered
+
+
+def _response_from_render(rendered: RenderedPage, url: str) -> FetchedResponse:
+    return FetchedResponse(
+        content=rendered.html.encode("utf-8"),
+        status_code=rendered.status_code,
+        encoding="utf-8",
+        content_type="text/html",
+        final_url=rendered.final_url or url,
+    )
 
 
 def render_url(
@@ -116,17 +130,17 @@ def fetch_url(
     hosts it names (see `zai_core.fetch.headed`). It is off unless passed.
     """
     fetched: FetchedResponse | None = None
+    # Set only when the bytes we keep came from a Playwright render. A render that
+    # is unavailable (no Playwright, no Chromium) leaves it False, so the result
+    # never claims a render that did not happen.
+    was_rendered = False
     if render:
         rendered = _render_via_playwright(
             url, max_bytes=FETCH_MAX_BYTES, scroll=True, headed=headed
         )
         if rendered is not None and 200 <= rendered.status_code <= 299:
-            fetched = FetchedResponse(
-                content=rendered.html.encode("utf-8"),
-                status_code=rendered.status_code,
-                encoding="utf-8",
-                content_type="text/html",
-            )
+            fetched = _response_from_render(rendered, url)
+            was_rendered = True
             # Already the rendered DOM; the word-count fallback below would only
             # render the same page a second time.
             render_fallback = False
@@ -137,16 +151,15 @@ def fetch_url(
             url, max_bytes=FETCH_MAX_BYTES - len(fetched.content), headed=headed
         )
         if rendered is not None and 200 <= rendered.status_code <= 299:
-            fetched = FetchedResponse(
-                content=rendered.html.encode("utf-8"),
-                status_code=rendered.status_code,
-                encoding="utf-8",
-                content_type="text/html",
-            )
+            fetched = _response_from_render(rendered, url)
+            was_rendered = True
     if not 200 <= fetched.status_code <= 299:
         raise IoError(
             "fetch-non-2xx",
             f"Fetch failed for {url}: HTTP {fetched.status_code}.",
+            # Added in 0.9.0 so a caller can tell a 404 from a 500 without
+            # parsing the message.
+            {"status_code": fetched.status_code, "url": url},
         )
 
     content_hash = hashlib.sha256(fetched.content).hexdigest()
@@ -168,12 +181,8 @@ def fetch_url(
                 headed=headed,
             )
             if rendered is not None and 200 <= rendered.status_code <= 299:
-                fetched = FetchedResponse(
-                    content=rendered.html.encode("utf-8"),
-                    status_code=rendered.status_code,
-                    encoding="utf-8",
-                    content_type="text/html",
-                )
+                fetched = _response_from_render(rendered, url)
+                was_rendered = True
                 html = decode_html_bytes(fetched.content, fetched.encoding)
                 extracted = extract_html(html)
                 content_hash = hashlib.sha256(fetched.content).hexdigest()
@@ -216,4 +225,7 @@ def fetch_url(
         error_kind=error_kind,
         fetched_at=datetime.now(UTC).isoformat(),
         status_code=fetched.status_code,
+        final_url=fetched.final_url or url,
+        rendered=was_rendered,
+        content_type=fetched.content_type,
     )

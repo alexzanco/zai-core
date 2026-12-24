@@ -25,6 +25,9 @@ class FetchedResponse:
     status_code: int
     encoding: str | None = None
     content_type: str | None = None
+    # URL of the last hop, after redirects. None when a caller built the response
+    # without one (for example a test double).
+    final_url: str | None = None
 
 
 def http_get(
@@ -83,6 +86,7 @@ def http_get(
                         status_code=response.status_code,
                         encoding=response.encoding,
                         content_type=content_type,
+                        final_url=request_url,
                     )
     except ResourceLimitError:
         raise

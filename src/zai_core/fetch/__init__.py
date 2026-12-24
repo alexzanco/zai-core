@@ -1,4 +1,20 @@
-"""Public fetch seam."""
+"""Public fetch seam. Needs the `fetch` extra: `zai-core-python[fetch]`."""
+
+from zai_core._extras import require_extra
+
+require_extra(
+    "fetch",
+    (
+        "markitdown",
+        "pdfminer",
+        "pdfplumber",
+        "playwright",
+        "playwright_stealth",
+        "py3langid",
+        "readability",
+        "selectolax",
+    ),
+)
 
 from zai_core.fetch.core import FetchResult, fetch_url, render_url
 from zai_core.fetch.extract import (

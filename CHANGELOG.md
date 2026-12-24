@@ -4,6 +4,35 @@ What changed in `zai-core` (named `zanco` before 0.8.0) and when it was proven. 
 incompatible changes; [PUBLIC-API.md](PUBLIC-API.md) has the full interface
 text.
 
+## 0.9.1 — 2026-12-25
+
+First PyPI release of the 0.9 line (0.9.0 was tagged but never published).
+
+- The `fetch` extra bounds `selectolax>=0.4,<1`: selectolax 1.0 dropped the `selectolax.parser`
+  backend that `zai_core.fetch` and `zai_core.site` import, so a fresh install of 0.9.0 failed on
+  `import zai_core.fetch`.
+
+## 0.9.0 — 2026-12-22
+
+Breaking install change (pre-1.0, so a minor bump): the heavy packages move to
+extras. Compatible API additions otherwise.
+
+- `pip install zai-core-python` is now light: `httpx`, `pydantic`, `zcap-python`.
+  `playwright`, `playwright-stealth`, `markitdown`, `pdfminer.six`,
+  `pdfplumber`, `readability-lxml`, `selectolax` and `py3langid` are the
+  `fetch` extra. `zai_core.fetch`, `zai_core.site`, `zai_core.zfetch` and the
+  `zfetch` script need it. `sandbox` is declared as an empty extra.
+  **Migration:** depend on `zai-core-python[fetch]` (and `[sandbox]` for the jail). Use
+  `zai-core-python[fetch,sandbox]` for the old behaviour.
+- Without the `fetch` extra, `import zai_core.fetch` (and `zai_core.site`)
+  raises `ImportError` naming `zai-core-python[fetch]`; `import zai_core` and
+  `zai_core.sandbox` never import a fetch package
+  (`tests/test_light_install.py` proves it in a fresh venv).
+- `FetchResult.final_url`, `.rendered` and `.content_type`; `FetchedResponse.final_url`.
+  `rendered` is `True` only when a Playwright render supplied the content.
+- `fetch_url`'s `fetch-non-2xx` `IoError` carries `payload={"status_code", "url"}`.
+- CI installs with `--all-extras`.
+
 ## 0.8.0 — 2026-12-22
 
 Breaking: the library `zanco` is renamed `zai-core` before its first public

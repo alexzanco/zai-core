@@ -1,4 +1,11 @@
-"""Deterministic site inventory and signals; skills decide which URLs matter."""
+"""Deterministic site inventory and signals; skills decide which URLs matter.
+
+Needs the `fetch` extra: `pip install 'zai-core-python[fetch]'`.
+"""
+
+from zai_core._extras import require_extra
+
+require_extra("fetch", ("selectolax", "markitdown", "playwright"))
 
 from zai_core.site.inspect import discover_site, inspect_site
 from zai_core.site.links import extract_link_candidates

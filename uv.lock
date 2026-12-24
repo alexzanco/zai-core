@@ -1511,20 +1511,24 @@ wheels = [
 
 [[package]]
 name = "zai-core-python"
-version = "0.8.0"
+version = "0.9.1"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },
+    { name = "pydantic" },
+    { name = "zcap-python" },
+]
+
+[package.optional-dependencies]
+fetch = [
     { name = "markitdown" },
     { name = "pdfminer-six" },
     { name = "pdfplumber" },
     { name = "playwright" },
     { name = "playwright-stealth" },
     { name = "py3langid" },
-    { name = "pydantic" },
     { name = "readability-lxml" },
     { name = "selectolax" },
-    { name = "zcap-python" },
 ]
 
 [package.dev-dependencies]
@@ -1542,17 +1546,18 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "httpx" },
-    { name = "markitdown" },
-    { name = "pdfminer-six" },
-    { name = "pdfplumber" },
-    { name = "playwright" },
-    { name = "playwright-stealth" },
-    { name = "py3langid" },
+    { name = "markitdown", marker = "extra == 'fetch'" },
+    { name = "pdfminer-six", marker = "extra == 'fetch'" },
+    { name = "pdfplumber", marker = "extra == 'fetch'" },
+    { name = "playwright", marker = "extra == 'fetch'" },
+    { name = "playwright-stealth", marker = "extra == 'fetch'" },
+    { name = "py3langid", marker = "extra == 'fetch'" },
     { name = "pydantic", specifier = ">=2" },
-    { name = "readability-lxml" },
-    { name = "selectolax" },
+    { name = "readability-lxml", marker = "extra == 'fetch'" },
+    { name = "selectolax", marker = "extra == 'fetch'", specifier = ">=0.4,<1" },
     { name = "zcap-python", specifier = ">=0.7,<1" },
 ]
+provides-extras = ["fetch", "sandbox"]
 
 [package.metadata.requires-dev]
 compare = [
