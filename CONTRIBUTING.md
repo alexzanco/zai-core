@@ -10,7 +10,7 @@ You need Python 3.12 or newer and [uv](https://docs.astral.sh/uv/).
 ```bash
 git clone https://github.com/alexzanco/zai-core.git
 cd zai-core
-uv sync
+uv sync --all-extras   # the tests need the `fetch` extra
 ```
 
 ## Checks

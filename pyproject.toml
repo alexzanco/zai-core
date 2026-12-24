@@ -21,7 +21,7 @@ only-include = [
 
 [project]
 name = "zai-core-python"
-version = "0.8.0"
+version = "0.9.1"
 description = "Gated agentic workflows: a jailed author writes, checks and an LLM judge decide, trusted code commits"
 readme = "README.md"
 authors = [{ name = "Alex Zanco" }]
@@ -39,17 +39,30 @@ classifiers = [
 ]
 dependencies = [
     "httpx",
+    "pydantic>=2",
+    "zcap-python>=0.7,<1",
+]
+
+# Heavy, optional packages. `import zai_core` and `zai_core.sandbox` stay light;
+# `zai_core.fetch`, `zai_core.site` and the `zfetch` CLI need the `fetch` extra
+# and raise an ImportError naming it when it is missing (see zai_core._extras).
+[project.optional-dependencies]
+fetch = [
     "markitdown",
     "pdfminer.six",
     "pdfplumber",
     "playwright",
     "playwright-stealth",
     "py3langid",
-    "pydantic>=2",
     "readability-lxml",
-    "selectolax",
-    "zcap-python>=0.7,<1",
+    # selectolax 1.0 removed `selectolax.parser`, which zai_core.fetch and zai_core.site import.
+    # The lock pins 0.4.x, so only a fresh resolve (a consumer) sees 1.0.
+    "selectolax>=0.4,<1",
 ]
+# The jailed sandbox needs only the standard library plus the system tools
+# bwrap, passt and nft. The extra is declared empty so consumers can already
+# spell `zai-core-python[fetch,sandbox]` and keep that spec if a package ever joins it.
+sandbox = []
 
 [project.urls]
 Homepage = "https://github.com/alexzanco/zai-core"

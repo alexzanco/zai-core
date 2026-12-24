@@ -31,12 +31,14 @@ jobs:
         with:
           enable-cache: true
           python-version: ${{ matrix.python-version }}
-      - name: Sync locked development environment
-        run: uv sync --locked
+      - name: Sync locked development environment (all extras)
+        run: uv sync --locked --all-extras
       - name: Ruff
         run: uv run ruff check .
       - name: Build wheel and sdist
         run: uv build
+      # tests/test_light_install.py builds the wheel and installs it without
+      # extras in a fresh venv, so it runs here with everything else.
       - name: Test
         run: dbus-run-session -- uv run pytest -q -rs
 

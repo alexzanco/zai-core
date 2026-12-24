@@ -249,3 +249,107 @@ def test_a_short_contact_block_on_a_large_page_is_read_in_full() -> None:
         "parse_thin"
     )
     assert html_error_kind(words, html=page) == "parse_thin"
+
+
+def test_result_carries_final_url_content_type_and_is_not_rendered(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        core,
+        "http_get",
+        lambda _url, **_kwargs: FetchedResponse(
+            _article(), 200, "utf-8", "text/html", "https://example.com/final"
+        ),
+    )
+
+    result = core.fetch_url("https://example.com/start")
+
+    assert result.final_url == "https://example.com/final"
+    assert result.content_type == "text/html"
+    assert result.rendered is False
+
+
+def test_final_url_is_the_request_url_when_the_transport_gives_none(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        core,
+        "http_get",
+        lambda _url, **_kwargs: FetchedResponse(_article(), 200, "utf-8", "text/html"),
+    )
+
+    assert core.fetch_url("https://example.com/a").final_url == "https://example.com/a"
+
+
+def test_forced_render_is_marked_rendered_with_the_rendered_final_url(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        core,
+        "_render_via_playwright",
+        lambda _url, **_kwargs: RenderedPage(
+            _article("dom").decode(), 200, "https://example.com/landed"
+        ),
+    )
+
+    result = core.fetch_url("https://example.com/a", render=True)
+
+    assert result.rendered is True
+    assert result.final_url == "https://example.com/landed"
+    assert result.content_type == "text/html"
+
+
+def test_fallback_render_is_marked_rendered(monkeypatch) -> None:
+    monkeypatch.setattr(
+        core,
+        "http_get",
+        lambda _url, **_kwargs: FetchedResponse(
+            b"<html><body><div id='app'>thin</div><script src='a.js'></script>"
+            b"</body></html>",
+            200,
+            "utf-8",
+            "text/html",
+        ),
+    )
+    monkeypatch.setattr(
+        core,
+        "_render_via_playwright",
+        lambda _url, **_kwargs: RenderedPage(_article("filled").decode(), 200),
+    )
+
+    result = core.fetch_url("https://example.com/a")
+
+    assert result.rendered is True
+    assert result.final_url == "https://example.com/a"
+
+
+def test_a_render_that_is_unavailable_is_never_claimed(monkeypatch) -> None:
+    """Playwright missing: `render=True` falls back to HTTP and says so."""
+    monkeypatch.setattr(core, "_render_via_playwright", lambda _url, **_kwargs: None)
+    monkeypatch.setattr(
+        core,
+        "http_get",
+        lambda _url, **_kwargs: FetchedResponse(_article(), 200, "utf-8", "text/html"),
+    )
+
+    result = core.fetch_url("https://example.com/a", render=True)
+
+    assert result.rendered is False
+    assert result.error_kind is None
+
+
+def test_non_2xx_error_carries_the_status_in_its_payload(monkeypatch) -> None:
+    monkeypatch.setattr(
+        core,
+        "http_get",
+        lambda _url, **_kwargs: FetchedResponse(b"gone", 404, None, "text/plain"),
+    )
+
+    with pytest.raises(IoError) as raised:
+        core.fetch_url("https://example.com/missing")
+
+    assert raised.value.code == "fetch-non-2xx"
+    assert raised.value.payload == {
+        "status_code": 404,
+        "url": "https://example.com/missing",
+    }
