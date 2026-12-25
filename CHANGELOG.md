@@ -4,6 +4,46 @@ What changed in `zai-core` (named `zanco` before 0.8.0) and when it was proven. 
 incompatible changes; [PUBLIC-API.md](PUBLIC-API.md) has the full interface
 text.
 
+## 0.12.0 — unreleased
+
+### Sandbox and setup
+
+Breaking changes:
+
+- **Breaking:** `run_id`, `stage` and `item_key` of a sandbox policy must be plain
+  path segments (no slash, backslash or control character, not `.` or `..`).
+- **Breaking:** `rw_output` must lie strictly below the packet's folder, or below
+  the new policy key `output_root`.
+- **Breaking:** an author's output path may not be `/`, a system folder, the home
+  folder or one above it, a login or settings folder in the home, or the root of
+  a git work tree.
+- **Breaking:** `host` networking needs `allow_host_network`, in the policy file
+  and on `AgentExecutionPolicy`, besides the class name.
+- **Breaking:** a `config.json` of the credential setup that exists but cannot be
+  read or names no `auth` is a `PolicyError`. Before, it silently turned the relay
+  off and the real token entered the jail.
+- **Breaking:** an agy transcript or token database in an unrecognised format is
+  an error. Before, stall detection stayed silent and token totals were zero.
+
+Fixes:
+
+- The jail dies when pasta dies alone or the supervisor is killed; before, the
+  author kept running without any limit.
+- A networked jail gets its own `/etc/hosts`; it no longer reads the host's.
+- Seeded login files are removed after every run, agy's renamed copies included,
+  and copied in again when the capture root is reused.
+- A run that fails during setup leaves no runtime folder behind.
+- `zai-core-sandbox` answers a bad policy or capture root with
+  `SANDBOX_FAIL_CLOSED` and exit code 2, not a traceback.
+- A policy can name its `engine` (`agy`, `claude`, `other`); agy stall detection
+  no longer depends on the executable's name when it does.
+- `zai-core setup` uses the config file's own indentation (with 4 spaces it
+  nested the other assistants under `claude-cli`), leaves a layout it cannot be
+  sure of unchanged, gives its backup the original file's mode, and no longer
+  writes `supervisorBin: zai-core-sandbox`, which refuses every run.
+- `provenance.collect` records `zaiCoreCodeSha` only when git tracks the module,
+  not the commit of a project that holds it in `.venv`, and ignores `GIT_DIR`.
+
 ## 0.11.1 — 2026-12-25
 
 - The `fetch` extra stays below `readability-lxml` 0.9, which drops contact details,

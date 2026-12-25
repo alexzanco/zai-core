@@ -36,7 +36,9 @@ What the design guarantees:
   or has the `credential` key in its policy; the Archon plugin sends it once
   `zai-core setup` has been run.
 - Network classes are explicit: `none`, `egress` (private network namespace, with
-  nftables rules that block private, loopback and host addresses) and `host`.
+  nftables rules that block private, loopback and host addresses) and `host`,
+  which needs a second opt-in (`allow_host_network`) because it exposes host
+  loopback services and abstract unix sockets to the jail.
   Missing tooling is an error before launch, not a fallback to the host network.
 - Fetching (`zai_core.fetch`, `zai_core.site`) connects only to public addresses,
   checked per connection, redirects and browser traffic included. The browser
