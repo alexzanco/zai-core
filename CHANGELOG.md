@@ -10,6 +10,10 @@ text.
   makes are read-only. A step could create files in them, though never on the
   host. Scratch files go in HOME, `/tmp` or `/dev/shm`. A caller of
   `JailRunner` that sets no HOME can no longer write below `/`.
+- A supervisor killed with SIGKILL no longer leaves the staged inputs in
+  `/tmp/zai-core-jail-*`. A janitor process removes the folder. See
+  [the contract](contracts/agent-execution-policy.md#run-limits-and-teardown)
+  for the cases where it stays.
 
 ## 1.0.0rc1 — 2026-12-25
 

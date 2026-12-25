@@ -104,7 +104,7 @@ A policy or capture root that is refused makes `zai-core-sandbox` print a
 Files seeded with `--seed-file` (and the copies agy makes of its login) are in
 the capture root only while a run is in progress. The host remembers their
 sources in the runtime folder, outside every jail, and copies them in again when
-the root is reused. A run that is itself killed with SIGKILL removes nothing.
+the root is reused. A run that is itself killed with SIGKILL removes none of them.
 
 `rw_output` itself must not be a symlink. The supervisor keeps broker sockets in
 `zai-core` under the user runtime directory, or in `/tmp/zai-core-<uid>` without
@@ -119,6 +119,15 @@ group, so killing that group ends it too. An `egress` jail runs below a small
 reaper process, so it also ends when pasta dies alone, only the supervisor is
 killed, or the group gets a SIGTERM. The runner keeps the last 32 MiB of
 each of stdout and stderr and marks a cut stream on its first line.
+
+The jail's copies of the inputs and of the stdin file are in a
+`zai-core-jail-*` folder in the host's temporary folder. A small janitor
+process, in a session of its own, removes it when the supervisor is killed,
+SIGKILL to the whole process group included. The folder stays when the janitor
+is killed too (for example when a whole cgroup or container is killed, or by the
+out-of-memory killer), or when the machine loses power. If the supervisor dies
+in the instant before the janitor starts, an empty folder stays. A process that
+the caller forked without `exec` during a run delays the removal until it exits.
 
 ## What the author can write
 

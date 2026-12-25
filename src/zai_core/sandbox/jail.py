@@ -15,7 +15,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
@@ -794,14 +794,14 @@ class JailRunner:
         output_path.mkdir(parents=True, exist_ok=True)
         if output_path.is_symlink() or not output_path.is_dir():
             raise PolicyError("policy output path must be a non-symlink directory")
-        with tempfile.TemporaryDirectory(prefix="zai-core-jail-") as temporary:
-            staged_inputs = Path(temporary) / "inputs"
+        with _staging_folder() as temporary:
+            staged_inputs = temporary / "inputs"
             staged_inputs.mkdir()
             self._stage_inputs(input_paths, staged_inputs)
             with (
                 contextlib.nullcontext(subprocess.DEVNULL)
                 if stdin_path is None
-                else _open_stdin_copy(stdin_path, Path(temporary) / "stdin")
+                else _open_stdin_copy(stdin_path, temporary / "stdin")
             ) as stdin:
                 argv = self.argv(
                     command,
@@ -833,6 +833,35 @@ class JailRunner:
                 # leave the jail running.
                 if process.returncode is None:
                     _stop_jail(capture)
+
+
+@contextlib.contextmanager
+def _staging_folder() -> Iterator[Path]:
+    """A private folder for one run's copies, removed even if this process is killed.
+
+    `_janitor.py` is started while the folder is still empty and stopped after
+    the folder is gone.
+    """
+    janitor: subprocess.Popen[bytes] | None = None
+    try:
+        with tempfile.TemporaryDirectory(prefix="zai-core-jail-") as temporary:
+            script = str(Path(__file__).with_name("_janitor.py"))
+            janitor = subprocess.Popen(
+                [sys.executable, "-I", "-S", script, os.path.abspath(temporary)],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                cwd="/",
+                env={},
+                start_new_session=True,
+            )
+            yield Path(temporary)
+    finally:
+        if janitor is not None:
+            janitor.kill()
+            janitor.wait()
+            if janitor.stdin is not None:
+                janitor.stdin.close()
 
 
 def _reaper_prefix() -> list[str]:

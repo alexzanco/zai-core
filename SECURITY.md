@@ -52,7 +52,7 @@ What the design guarantees:
   list of variables, by name.
 - Files seeded into the author's HOME are there only while a run is in progress,
   but the author can make its own copy of anything it can read. A run that is
-  killed with SIGKILL removes nothing.
+  killed with SIGKILL removes none of them.
 - Network classes are explicit:
   - `none`: no network.
   - `egress`: a private network namespace. nftables rules refuse private,
