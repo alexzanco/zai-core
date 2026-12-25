@@ -277,7 +277,7 @@ def _parent(pid: int) -> int:
 
 
 @_needs_egress
-@pytest.mark.parametrize("victim", ["supervisor", "pasta"])
+@pytest.mark.parametrize("victim", ["supervisor", "pasta", "group"])
 def test_the_jail_dies_with_pasta_or_the_supervisor(
     tmp_path: Path, victim: str
 ) -> None:
@@ -303,6 +303,8 @@ JailRunner().run({command!r}, input_paths=(packet,), policy=policy)
             time.sleep(0.05)
         if victim == "supervisor":
             process.kill()
+        elif victim == "group":
+            os.killpg(process.pid, signal.SIGTERM)
         else:
             pasta = [
                 pid

@@ -109,8 +109,8 @@ with no group or other access.
 Stopping a run (wall-clock budget, abort, turn stall, probe failure) kills every
 process of the jail, not only pasta. The jail stays in the caller's process
 group, so killing that group ends it too. An `egress` jail runs below a small
-reaper process, so it also ends when pasta dies alone or only the supervisor is
-killed. The runner keeps the last 32 MiB of
+reaper process, so it also ends when pasta dies alone, only the supervisor is
+killed, or the group gets a SIGTERM. The runner keeps the last 32 MiB of
 each of stdout and stderr and marks a cut stream on its first line.
 
 ## Strict posture: `network_class: none`

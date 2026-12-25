@@ -6,7 +6,9 @@ pasta wraps bwrap, and nothing ties their lifetimes to each other or to the
 supervisor: the parent-death signal does not survive pasta (its AppArmor profile
 blocks it on Ubuntu). This process is a child subreaper, so whatever is orphaned
 below it stays its descendant. It kills all of them when the command ends (pasta
-dying alone) or when the supervisor is gone (SIGKILL included).
+dying alone), when the supervisor is gone (SIGKILL included), or when it is
+signalled itself: a SIGTERM to the process group ends pasta, but not the author,
+who is in a session of its own.
 
 Standalone: standard library only, run by path without ``site``.
 """
@@ -20,6 +22,7 @@ import time
 
 _PR_SET_CHILD_SUBREAPER = 36
 _INTERVAL_S = 0.05
+_ENDING_SIGNALS = (signal.SIGHUP, signal.SIGINT, signal.SIGQUIT, signal.SIGTERM)
 
 
 def _processes() -> dict[int, tuple[int, bytes]]:
@@ -81,14 +84,21 @@ def main(argv: list[str]) -> int:
         env = dict(
             item.split(b"=", 1) for item in handle.read().split(b"\0") if b"=" in item
         )
+    received: list[int] = []
+    for signum in _ENDING_SIGNALS:
+        # One the caller ignores stays ignored, for the jail as well.
+        if signal.getsignal(signum) is not signal.SIG_IGN:
+            signal.signal(signum, lambda number, _frame: received.append(number))
     if os.getppid() != supervisor:
         return 1
     child = subprocess.Popen(command, env=env)
     code = None
-    while code is None and os.getppid() == supervisor:
+    while code is None and not received and os.getppid() == supervisor:
         time.sleep(_INTERVAL_S)
         code = child.poll()
     _kill_all()
+    if received:
+        code = -received[0]
     if code is None:
         return 1
     if code < 0:

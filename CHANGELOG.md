@@ -27,8 +27,9 @@ Breaking changes:
 
 Fixes:
 
-- The jail dies when pasta dies alone or the supervisor is killed; before, the
-  author kept running without any limit.
+- The jail dies when pasta dies alone, when the supervisor is killed, or when a
+  SIGTERM reaches the process group; before, the author kept running without any
+  limit.
 - A networked jail gets its own `/etc/hosts`; it no longer reads the host's.
 - Seeded login files are removed after every run, agy's renamed copies included,
   and copied in again when the capture root is reused.
