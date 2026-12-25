@@ -569,6 +569,44 @@ def _sum_usage(
     return total
 
 
+_MODEL_FAMILIES = ("sonnet", "opus", "haiku", "fable")
+# Aliases that stand for whatever the account or plan picks: nothing to compare.
+_OPEN_ALIASES = ("default", "best")
+
+
+def _bare_model(name: str) -> str:
+    """A model id without the context-window suffix, date stamp or `-latest`."""
+    name = name.strip().casefold().removesuffix("[1m]")
+    return re.sub(r"(?:[-@]\d{8}|-latest)$", "", name)
+
+
+def _model_matches(requested: str, reported: str) -> bool:
+    """Is `reported` what `requested` names? `claude` accepts family aliases."""
+    wanted, got = _bare_model(requested), _bare_model(reported)
+    if wanted == got or wanted in _OPEN_ALIASES:
+        return True
+    families = ("opus", "sonnet") if wanted == "opusplan" else (wanted,)
+    return any(
+        family in _MODEL_FAMILIES and family in got.split("-") for family in families
+    )
+
+
+def _flag_model_mismatch(meta: dict[str, object], reported: Sequence[str]) -> None:
+    """Mark a verdict when a call ran without the requested model.
+
+    One matching name is enough: an engine may also list a helper model.
+    """
+    requested = str(meta.get("model") or "")
+    if not reported or any(_model_matches(requested, name) for name in reported):
+        return
+    earlier = meta.get("modelMismatch")
+    seen = set(earlier["reported"]) if isinstance(earlier, Mapping) else set()
+    meta["modelMismatch"] = {
+        "requested": requested,
+        "reported": sorted(seen | set(reported)),
+    }
+
+
 def _record_engine_call(meta: dict[str, object], engine_meta: Mapping[str, object]):
     """Accumulate usage and the reported model of one engine call (retries too)."""
     meta["engineCalls"] = int(meta.get("engineCalls", 0)) + 1
@@ -581,6 +619,7 @@ def _record_engine_call(meta: dict[str, object], engine_meta: Mapping[str, objec
         meta["reportedModels"] = sorted(
             set(meta.get("reportedModels") or []) | {str(item) for item in reported}
         )
+        _flag_model_mismatch(meta, [str(item) for item in reported])
 
 
 def _merge_sample_usage(
@@ -599,6 +638,8 @@ def _merge_sample_usage(
             meta["tokenUsage"] = _sum_usage(
                 meta.get("tokenUsage") or {}, item["tokenUsage"]
             )
+        if isinstance(mismatch := item.get("modelMismatch"), Mapping):
+            _flag_model_mismatch(meta, mismatch["reported"])
         if item.get("reportedModels"):
             meta["reportedModels"] = sorted(
                 set(meta.get("reportedModels") or []) | set(item["reportedModels"])

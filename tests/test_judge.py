@@ -1575,3 +1575,74 @@ def test_sample_rule_all_advisory_only_disagreement_passes(tmp_path) -> None:
     )
 
     assert outcome.status == "pass"
+
+
+@pytest.mark.parametrize(
+    ("requested", "reported"),
+    [
+        ("sonnet", ["claude-sonnet-5-6"]),
+        ("opus[1m]", ["claude-opus-5-6"]),
+        ("haiku", ["claude-haiku-4-5-20251001"]),
+        ("haiku", ["claude-3-5-haiku-20241022"]),
+        ("fable", ["claude-fable-5-2"]),
+        ("opusplan", ["claude-sonnet-5-6"]),
+        ("best", ["claude-opus-5-6"]),
+        ("default", ["claude-opus-5-6"]),
+        ("claude-haiku-4-5", ["claude-haiku-4-5-20251001"]),
+        ("claude-haiku-4-5-20251001", ["claude-haiku-4-5"]),
+        ("claude-3-5-haiku-latest", ["claude-3-5-haiku-20241022"]),
+        ("claude-opus-5-5[1m]", ["claude-opus-5-5"]),
+        ("claude-opus-5-5", ["claude-opus-5-5[1m]"]),
+        ("claude-opus-5-5", ["claude-haiku-4-5", "claude-opus-5-5"]),
+        ("gemini-4-hydrogen", []),
+    ],
+)
+def test_the_requested_model_is_not_flagged(tmp_path, requested, reported) -> None:
+    meta = _judged_meta(tmp_path, requested, reported)
+    assert "modelMismatch" not in meta
+
+
+@pytest.mark.parametrize(
+    ("requested", "reported"),
+    [
+        ("claude-sonnet-5", ["claude-sonnet-5-5"]),
+        ("claude-opus-5-5", ["claude-opus-5-6"]),
+        ("sonnet", ["claude-opus-5-6"]),
+        ("opus[1m]", ["claude-sonnet-5-6"]),
+        ("claude-haiku-4-5", ["claude-haiku-5-5-20260101"]),
+    ],
+)
+def test_another_reported_model_is_flagged(tmp_path, requested, reported) -> None:
+    meta = _judged_meta(tmp_path, requested, reported)
+    assert meta["modelMismatch"] == {"requested": requested, "reported": reported}
+
+
+def test_one_sample_on_another_model_flags_the_verdict(tmp_path) -> None:
+    artifact = tmp_path / "artifact.md"
+    artifact.write_text("draft")
+    rubric = replace(_rubric(tmp_path), model="claude-opus-5-5", samples=2)
+    green = {"status": "pass", "reasons": []}
+    adapter = FakeAdapter(
+        [
+            ("ok", green, {"reportedModels": ["claude-opus-5-5"]}),
+            ("ok", green, {"reportedModels": ["claude-sonnet-5-5"]}),
+        ]
+    )
+    outcome = run_judge(rubric, artifact, [], tmp_path / "work", {"fake": adapter})
+    assert outcome.status == "pass"
+    assert outcome.judge_meta["modelMismatch"] == {
+        "requested": "claude-opus-5-5",
+        "reported": ["claude-sonnet-5-5"],
+    }
+
+
+def _judged_meta(tmp_path, requested: str, reported: list[str]) -> dict[str, object]:
+    artifact = tmp_path / "artifact.md"
+    artifact.write_text("draft")
+    adapter = FakeAdapter(
+        [("ok", {"status": "pass", "reasons": []}, {"reportedModels": reported})]
+    )
+    rubric = replace(_rubric(tmp_path), model=requested)
+    return run_judge(
+        rubric, artifact, [], tmp_path / "work", {"fake": adapter}
+    ).judge_meta
