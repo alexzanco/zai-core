@@ -4,6 +4,11 @@ What changed in `zai-core` (named `zanco` before 0.8.0) and when it was proven. 
 incompatible changes; [PUBLIC-API.md](PUBLIC-API.md) has the full interface
 text.
 
+## 0.11.1 — 2026-12-25
+
+- The `fetch` extra stays below `readability-lxml` 0.9, which drops contact details,
+  lists and prices from many pages. A fresh install of 0.11.0 or earlier could get it.
+
 ## 0.11.0 — 2026-12-25
 
 Fetching keeps a page's content or names what went wrong.

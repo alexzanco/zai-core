@@ -21,7 +21,7 @@ only-include = [
 
 [project]
 name = "zai-core-python"
-version = "0.11.0"
+version = "0.11.1"
 description = "Gated agentic workflows: a jailed author writes, checks and an LLM judge decide, trusted code commits"
 readme = "README.md"
 authors = [{ name = "Alex Zanco" }]
@@ -56,7 +56,8 @@ fetch = [
     "playwright",
     "playwright-stealth",
     "py3langid",
-    "readability-lxml",
+    # 0.9 drops contact details, lists and prices from about one real page in ten.
+    "readability-lxml<0.9",
     # selectolax 1.0 removed `selectolax.parser`, which zai_core.fetch and zai_core.site import.
     # The lock pins 0.4.x, so only a fresh resolve (a consumer) sees 1.0.
     "selectolax>=0.4,<1",
