@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import httpx
 import pytest
 
 from zai_core.errors import ResourceLimitError
@@ -14,6 +15,7 @@ class _Response:
         self.encoding = None
         self.is_redirect = False
         self.url = "https://example.test/"
+        self.next_request = None
 
     def __enter__(self):
         return self
@@ -21,7 +23,7 @@ class _Response:
     def __exit__(self, *_args):
         return False
 
-    def iter_bytes(self):
+    def iter_raw(self):
         yield from self.chunks
 
 
@@ -35,7 +37,7 @@ class _Client:
     def __exit__(self, *_args):
         return False
 
-    def stream(self, *_args):
+    def stream(self, *_args, **_kwargs):
         return self.response
 
 
@@ -92,6 +94,7 @@ def test_the_response_carries_the_url_it_ended_on_after_redirects(
     hop = _Response(headers={"location": "/moved"}, chunks=[])
     hop.status_code = 302
     hop.is_redirect = True
+    hop.next_request = httpx.Request("GET", "https://example.test/moved")
     final = _Response(
         headers={"content-type": "text/html; charset=utf-8"}, chunks=[b"ok"]
     )
@@ -99,7 +102,7 @@ def test_the_response_carries_the_url_it_ended_on_after_redirects(
     requested: list[str] = []
 
     class _Sequence(_Client):
-        def stream(self, _method, url):
+        def stream(self, _method, url, **_kwargs):
             requested.append(url)
             return next(responses)
 

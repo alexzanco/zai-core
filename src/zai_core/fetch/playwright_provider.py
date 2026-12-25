@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 from zai_core.errors import IoError, ResourceLimitError
+from zai_core.fetch.browser_proxy import BrowserProxy
 from zai_core.fetch.quality import JS_REQUIRED_WORD_FLOOR
 from zai_core.netguard import NonPublicHostError, public_addresses
 
@@ -51,18 +53,77 @@ def visitor_user_agent(default_user_agent: str) -> str:
     return default_user_agent.replace(_HEADLESS_UA_TOKEN, _VISITOR_UA_TOKEN)
 
 
-def _launch(playwright):
-    return playwright.chromium.launch(headless=True, args=list(_LAUNCH_ARGS))
+# The browser sees only what it needs to run, never the host's secrets.
+_BROWSER_ENV_KEYS = (
+    "PATH",
+    "HOME",
+    "TMPDIR",
+    "LANG",
+    "LANGUAGE",
+    "LC_ALL",
+    "TZ",
+    "XAUTHORITY",
+    "XDG_RUNTIME_DIR",
+    "XDG_CONFIG_HOME",
+    "XDG_CACHE_HOME",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "FONTCONFIG_PATH",
+)
+_SANDBOX_ENV = "ZAI_CORE_FETCH_CHROMIUM_SANDBOX"
+_SANDBOX_FAILURES = ("sandboxing failed", "no usable sandbox")
+
+
+def browser_env() -> dict[str, str]:
+    return {key: os.environ[key] for key in _BROWSER_ENV_KEYS if key in os.environ}
+
+
+def sandbox_enabled() -> bool:
+    """Chromium's own sandbox is on unless the operator switched it off."""
+    return os.environ.get(_SANDBOX_ENV, "").strip().lower() != "off"
+
+
+def raise_if_sandbox_failed(exc: Exception) -> None:
+    """Turn Chromium's sandbox start-up failure into an error that says what to do.
+
+    Not one of the "unavailable" codes callers fall back from: running hostile
+    pages without the sandbox, or not rendering at all, is the operator's choice.
+    """
+    if any(marker in str(exc).lower() for marker in _SANDBOX_FAILURES):
+        raise IoError(
+            "browser-sandbox-unavailable",
+            "Chromium could not start its sandbox on this host. Allow it (see "
+            '"Browser sandbox" in the zai-core README), or accept running web '
+            f"pages without it by setting {_SANDBOX_ENV}=off.",
+        ) from exc
+
+
+def _launch(playwright, proxy: BrowserProxy):
+    try:
+        return playwright.chromium.launch(
+            headless=True,
+            args=[*_LAUNCH_ARGS, *proxy.chromium_args],
+            chromium_sandbox=sandbox_enabled(),
+            env=browser_env(),
+        )
+    except Exception as exc:
+        raise_if_sandbox_failed(exc)
+        raise
+
+
+def refused_note(proxy: BrowserProxy) -> str:
+    """Name the non-public hosts the proxy refused, for a failed render."""
+    if not proxy.refused:
+        return ""
+    return f" (refused, not a public host: {', '.join(proxy.refused[:5])})"
 
 
 def guard_public_hosts(context) -> None:
-    """Abort every request the browser makes to a host that is not public.
+    """Abort requests to a host that is not public, before they are sent.
 
-    The same check as the HTTP transport, applied to the navigation, each
-    redirect hop and every subresource. Chromium resolves the name again
-    itself, so unlike the HTTP transport this cannot pin the checked address,
-    and WebSocket and WebRTC traffic is not routed through it. Service workers
-    are blocked by the caller so their requests cannot skip the route.
+    This gives a clear early error, but it is not the boundary: Playwright calls
+    it only for the first URL of a redirect chain and not for WebSockets. The
+    boundary is `BrowserProxy`, which every connection goes through. Service
+    workers are blocked by the caller so their requests cannot skip the route.
     """
     verdicts: dict[tuple[str, int | None], bool] = {}
 
@@ -198,61 +259,62 @@ def render(
     except ModuleNotFoundError as exc:
         raise _unavailable_error(str(exc)) from exc
 
-    playwright = None
-    browser = None
-    page = None
-    try:
-        playwright = sync_playwright().start()
-        browser = _launch(playwright)
-        page = _new_visitor_page(browser, Stealth())
-        response = page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
+    with BrowserProxy() as proxy:
+        playwright = None
+        browser = None
+        page = None
         try:
-            page.wait_for_load_state("load", timeout=min(timeout_ms, 10_000))
-        except Exception:
-            pass
-        html = _content_after_navigation(
-            page, PlaywrightError, timeout_ms=min(timeout_ms, 10_000)
-        )
-        html = _settle_thin_page(
-            page, PlaywrightError, html=html, timeout_ms=_THIN_PAGE_SETTLE_MS
-        )
-        if scroll:
-            _scroll_to_bottom(page, steps=scroll_steps, pause_ms=scroll_pause_ms)
+            playwright = sync_playwright().start()
+            browser = _launch(playwright, proxy)
+            page = _new_visitor_page(browser, Stealth())
+            response = page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
+            try:
+                page.wait_for_load_state("load", timeout=min(timeout_ms, 10_000))
+            except Exception:
+                pass
             html = _content_after_navigation(
                 page, PlaywrightError, timeout_ms=min(timeout_ms, 10_000)
             )
-        observed_bytes = len(html.encode("utf-8"))
-        if max_bytes is not None and observed_bytes > max_bytes:
-            raise ResourceLimitError(
-                "fetch-byte-limit-exceeded",
-                f"Rendered fetch for {url} exceeded the {max_bytes}-byte limit "
-                f"({observed_bytes} bytes observed).",
-                {
-                    "url": url,
-                    "observed_bytes": observed_bytes,
-                    "allowed_bytes": max_bytes,
-                },
+            html = _settle_thin_page(
+                page, PlaywrightError, html=html, timeout_ms=_THIN_PAGE_SETTLE_MS
             )
-        return RenderedPage(
-            html=html,
-            status_code=response.status if response is not None else 0,
-            final_url=page.url,
-        )
-    except PlaywrightError as exc:
-        message = str(exc)
-        if "Executable doesn't exist" in message or "playwright install" in message:
-            raise _unavailable_error(message) from exc
-        raise IoError(
-            "playwright-render-failed",
-            f"Could not render {url}: {exc}",
-        ) from exc
-    finally:
-        if page is not None:
-            page.close()
-        if browser is not None:
-            browser.close()
-        if playwright is not None:
-            playwright.stop()
+            if scroll:
+                _scroll_to_bottom(page, steps=scroll_steps, pause_ms=scroll_pause_ms)
+                html = _content_after_navigation(
+                    page, PlaywrightError, timeout_ms=min(timeout_ms, 10_000)
+                )
+            observed_bytes = len(html.encode("utf-8"))
+            if max_bytes is not None and observed_bytes > max_bytes:
+                raise ResourceLimitError(
+                    "fetch-byte-limit-exceeded",
+                    f"Rendered fetch for {url} exceeded the {max_bytes}-byte limit "
+                    f"({observed_bytes} bytes observed).",
+                    {
+                        "url": url,
+                        "observed_bytes": observed_bytes,
+                        "allowed_bytes": max_bytes,
+                    },
+                )
+            return RenderedPage(
+                html=html,
+                status_code=response.status if response is not None else 0,
+                final_url=page.url,
+            )
+        except PlaywrightError as exc:
+            message = str(exc)
+            if "Executable doesn't exist" in message or "playwright install" in message:
+                raise _unavailable_error(message) from exc
+            raise IoError(
+                "playwright-render-failed",
+                f"Could not render {url}: {exc}{refused_note(proxy)}",
+            ) from exc
+        finally:
+            if page is not None:
+                page.close()
+            if browser is not None:
+                browser.close()
+            if playwright is not None:
+                playwright.stop()
 
 
 def _looks_like_xml(body: bytes) -> bool:
@@ -298,36 +360,37 @@ def fetch_xml(url: str, *, timeout_ms: int = 30_000) -> tuple[int, str | None]:
     except ModuleNotFoundError as exc:
         raise _unavailable_error(str(exc)) from exc
 
-    playwright = None
-    browser = None
-    page = None
-    try:
-        playwright = sync_playwright().start()
-        browser = _launch(playwright)
-        page = _new_visitor_page(browser, Stealth())
-        response = page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
-        response = _settle_document_response(
-            page, response, timeout_ms=_THIN_PAGE_SETTLE_MS
-        )
-        status_code = response.status if response is not None else 0
-        # Chromium may transform XML into its XSLT viewer after this point.
-        body = response.body() if response is not None else None
-        return (
-            status_code,
-            body.decode("utf-8", errors="replace") if body else None,
-        )
-    except PlaywrightError as exc:
-        message = str(exc)
-        if "Executable doesn't exist" in message or "playwright install" in message:
-            raise _unavailable_error(message) from exc
-        raise IoError(
-            "playwright-xml-fetch-failed",
-            f"Could not fetch raw XML from {url}: {exc}",
-        ) from exc
-    finally:
-        if page is not None:
-            page.close()
-        if browser is not None:
-            browser.close()
-        if playwright is not None:
-            playwright.stop()
+    with BrowserProxy() as proxy:
+        playwright = None
+        browser = None
+        page = None
+        try:
+            playwright = sync_playwright().start()
+            browser = _launch(playwright, proxy)
+            page = _new_visitor_page(browser, Stealth())
+            response = page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
+            response = _settle_document_response(
+                page, response, timeout_ms=_THIN_PAGE_SETTLE_MS
+            )
+            status_code = response.status if response is not None else 0
+            # Chromium may transform XML into its XSLT viewer after this point.
+            body = response.body() if response is not None else None
+            return (
+                status_code,
+                body.decode("utf-8", errors="replace") if body else None,
+            )
+        except PlaywrightError as exc:
+            message = str(exc)
+            if "Executable doesn't exist" in message or "playwright install" in message:
+                raise _unavailable_error(message) from exc
+            raise IoError(
+                "playwright-xml-fetch-failed",
+                f"Could not fetch raw XML from {url}: {exc}{refused_note(proxy)}",
+            ) from exc
+        finally:
+            if page is not None:
+                page.close()
+            if browser is not None:
+                browser.close()
+            if playwright is not None:
+                playwright.stop()

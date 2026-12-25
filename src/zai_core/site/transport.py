@@ -4,12 +4,18 @@ from __future__ import annotations
 
 import sys
 import zlib
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
 from zai_core.errors import IoError
 from zai_core.fetch.quality import BLOCK_PAGE_SCRIPTS, BLOCK_PAGE_TITLES
+from zai_core.fetch.reader import (
+    ACCEPT_ENCODING,
+    BodyTooLarge,
+    open_url,
+    read_body,
+)
 
 # See the 2026-07-18 transport decision: Wix serves sitemap XML to this UA.
 SITE_USER_AGENT = (
@@ -66,18 +72,19 @@ def default_fetch_text(
 
     try:
         with httpx.Client(
-            headers={"User-Agent": user_agent},
-            follow_redirects=True,
+            headers={"User-Agent": user_agent, "Accept-Encoding": ACCEPT_ENCODING},
+            follow_redirects=False,
             timeout=timeout,
             transport=PublicOnlyTransport(),
         ) as client:
-            with client.stream("GET", url) as response:
+            with open_url(client, "GET", url) as (_, response):
                 status = response.status_code
                 declared = _declared_length(response.headers.get("content-length"))
                 if declared is not None and declared > MAX_RESPONSE_BYTES:
                     return FetchedText(status, None, False)
-                content = _read_capped(response.iter_bytes())
-                if content is None:
+                try:
+                    content = read_body(response, MAX_RESPONSE_BYTES)
+                except BodyTooLarge:
                     return FetchedText(status, None, False)
                 content_type = response.headers.get("content-type", "").lower()
                 encoding = response.encoding
@@ -100,16 +107,6 @@ def _declared_length(value: str | None) -> int | None:
     except ValueError:
         return None
     return length if length is not None and length >= 0 else None
-
-
-def _read_capped(chunks: Iterable[bytes]) -> bytes | None:
-    """Read at most MAX_RESPONSE_BYTES; None means the body was larger."""
-    buffer = bytearray()
-    for chunk in chunks:
-        buffer.extend(chunk)
-        if len(buffer) > MAX_RESPONSE_BYTES:
-            return None
-    return bytes(buffer)
 
 
 def _gunzip_capped(content: bytes) -> bytes | None:
@@ -148,16 +145,22 @@ def default_resolve_base_url(url: str) -> tuple[str, str | None]:
     from zai_core.fetch.public_transport import PublicOnlyTransport
 
     with httpx.Client(
-        timeout=10.0, follow_redirects=True, transport=PublicOnlyTransport()
+        headers={"Accept-Encoding": ACCEPT_ENCODING},
+        timeout=10.0,
+        follow_redirects=False,
+        transport=PublicOnlyTransport(),
     ) as client:
+        # Only where the redirects end matters, so no body is read.
         try:
-            response = client.head(url)
+            with open_url(client, "HEAD", url) as (_, response):
+                final_url = str(response.url)
         except httpx.HTTPError:
             try:
-                response = client.get(url)
+                with open_url(client, "GET", url) as (_, response):
+                    final_url = str(response.url)
             except httpx.HTTPError:
                 return url, None
-    parsed = urlparse(str(response.url))
+    parsed = urlparse(final_url)
     resolved = f"{parsed.scheme or 'https'}://{parsed.netloc or parsed.path}".rstrip(
         "/"
     )

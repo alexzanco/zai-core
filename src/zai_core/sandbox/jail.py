@@ -704,6 +704,61 @@ def _watch(
     turn_exit_grace_s: float,
 ) -> subprocess.CompletedProcess[str]:
     """Wait for the jail to finish, stopping it on abort, stall or budget."""
+    observer = _TurnObserver(turn_complete) if turn_complete is not None else None
+    try:
+        return _watch_until_done(
+            capture,
+            timeout=timeout,
+            abort_event=abort_event,
+            observer=observer,
+            turn_exit_grace_s=turn_exit_grace_s,
+        )
+    finally:
+        if observer is not None:
+            observer.stop()
+
+
+class _TurnObserver:
+    """Run the final-turn probe on its own thread.
+
+    The probe reads files the author controls. The loop that enforces the wall
+    clock and abort only looks at the latest answer, so it never waits for them.
+    """
+
+    _INTERVAL_S = 1.0
+
+    def __init__(self, probe: Callable[[], bool]) -> None:
+        self._probe = probe
+        self._stop = threading.Event()
+        self.complete = False
+        self.error: Exception | None = None
+        self._thread = threading.Thread(
+            target=self._run, name="zai-core-turn-probe", daemon=True
+        )
+        self._thread.start()
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            try:
+                self.complete = bool(self._probe())
+            except Exception as exc:  # noqa: BLE001
+                self.error = exc
+                return
+            self._stop.wait(self._INTERVAL_S)
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._thread.join(timeout=1)
+
+
+def _watch_until_done(
+    capture: BoundedCapture,
+    *,
+    timeout: float,
+    abort_event: threading.Event | None,
+    observer: _TurnObserver | None,
+    turn_exit_grace_s: float,
+) -> subprocess.CompletedProcess[str]:
     process = capture.process
     deadline = time.monotonic() + timeout
     turn_deadline: float | None = None
@@ -719,18 +774,16 @@ def _watch(
                 return subprocess.CompletedProcess(
                     process.args, process.returncode, stdout, stderr
                 )
-            if turn_complete is not None:
-                try:
-                    if turn_complete():
-                        if turn_deadline is None:
-                            turn_deadline = time.monotonic() + turn_exit_grace_s
-                    else:
-                        turn_deadline = None
-                except Exception as exc:  # noqa: BLE001
+            if observer is not None:
+                if observer.error is not None:
                     _stop_jail(capture)
                     raise CompletionProbeError(
                         "final-turn observation failed"
-                    ) from exc
+                    ) from observer.error
+                if not observer.complete:
+                    turn_deadline = None
+                elif turn_deadline is None:
+                    turn_deadline = time.monotonic() + turn_exit_grace_s
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise subprocess.TimeoutExpired(process.args, timeout)

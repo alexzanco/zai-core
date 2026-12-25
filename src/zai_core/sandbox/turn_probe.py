@@ -17,8 +17,8 @@ class AgyTurnProbe:
 
     _MAX_ROW = 1024 * 1024
     _MAX_CONVERSATIONS = 128
-    _TASK_TERMINAL = re.compile(
-        r'\bTask id "([^"/\r\n]+)/task-([0-9]+)"[^\r\n]*? with result\b'
+    _TASK_TOKEN = re.compile(
+        r'\bTask id "([^"/\r\n]+)/task-([0-9]{1,18})"|( with result\b)|[\r\n]'
     )
 
     def __init__(
@@ -113,10 +113,9 @@ class AgyTurnProbe:
                 and isinstance(row.get("content"), str)
             ):
                 conversation_id = transcript.parents[2].name
-                for match in self._TASK_TERMINAL.finditer(row["content"]):
-                    if match.group(1) != conversation_id:
+                for owner, task_index in self._finished_tasks(row["content"]):
+                    if owner != conversation_id:
                         continue
-                    task_index = int(match.group(2))
                     if task_index in self._running_steps:
                         self._running_steps.remove(task_index)
                         self._complete = False
@@ -135,6 +134,22 @@ class AgyTurnProbe:
             and not self._unidentified_running
         )
 
+    @classmethod
+    def _finished_tasks(cls, content: str) -> Iterator[tuple[str, int]]:
+        """Yield each `Task id "<conversation>/task-<n>" ... with result` of a line.
+
+        One pass over the tokens: the author writes this text, and a pattern that
+        spans from the id to the result rescans the line from every id.
+        """
+        task: tuple[str, int] | None = None
+        for token in cls._TASK_TOKEN.finditer(content):
+            if token.group(1) is not None:
+                task = task or (token.group(1), int(token.group(2)))
+            else:
+                if token.group(3) is not None and task is not None:
+                    yield task
+                task = None
+
     @contextmanager
     def _open_transcript(self, transcript: Path) -> Iterator[BinaryIO]:
         with ExitStack() as stack:
@@ -146,9 +161,11 @@ class AgyTurnProbe:
             for part in transcript.relative_to(self._root).parts[:-1]:
                 parent_fd = os.open(part, directory_flags, dir_fd=parent_fd)
                 stack.callback(os.close, parent_fd)
+            # The author can swap in a FIFO after the check above; a blocking open
+            # would then wait for a writer that never comes.
             file_fd = os.open(
                 transcript.name,
-                os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0),
+                os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0),
                 dir_fd=parent_fd,
             )
             stream = stack.enter_context(os.fdopen(file_fd, "rb"))

@@ -4,6 +4,33 @@ What changed in `zai-core` (named `zanco` before 0.8.0) and when it was proven. 
 incompatible changes; [PUBLIC-API.md](PUBLIC-API.md) has the full interface
 text.
 
+## 0.10.1 — 2026-12-25
+
+Security fixes. Upgrade if you fetch URLs you do not control.
+
+- The browser render followed redirects into private hosts and returned the page:
+  `render_url`, `fetch_url` (also its automatic fallback) and the site XML
+  fallback. It also resolved names a second time, so a changing DNS answer had the
+  same effect. All browser traffic now goes through a local proxy that checks
+  every connection; WebRTC cannot go around it.
+- Chromium and headed Chrome run in Chromium's own sandbox, and the headless one no
+  longer inherits the host's environment.
+- `http_get`, `fetch_url`, `probe_url` and the site fetchers hold their byte limits
+  in memory: a small compressed body or a redirect body could use gigabytes.
+- A jailed `agy` author could outlast its wall-clock limit and abort, by swapping
+  its transcript for a named pipe or writing one crafted line.
+- The contact check on thin pages is linear; one long word could hang a fetch.
+
+Behaviour changes:
+
+- **Where Chromium's sandbox cannot start, a render now fails** with
+  `browser-sandbox-unavailable`. This is the default on Ubuntu 23.10 and later and
+  in most containers. "Browser sandbox" in the README has the fix and the
+  `ZAI_CORE_FETCH_CHROMIUM_SANDBOX=off` opt-out.
+- A truncated or corrupt compressed body is an error instead of a partial document.
+  More than one `Content-Encoding`, or one other than gzip or deflate, is refused.
+- `http_get` follows only 301, 302, 303, 307 and 308; another 3xx is returned.
+
 ## 0.10.0 — 2026-12-25
 
 Security and correctness fixes. A minor release because some verdicts and
