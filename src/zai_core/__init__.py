@@ -16,15 +16,19 @@ from zai_core.rubric import load_rubric
 if TYPE_CHECKING:
     from zai_core.adapters import ADAPTERS
     from zai_core.light import Attempt, Draft, Reason, Result, check, run
+    from zai_core.targets import CallbackTarget, FileTarget, SqliteTarget
 
 __all__ = [
     "ADAPTERS",
     "Attempt",
+    "CallbackTarget",
     "Draft",
     "FetchQualityError",
+    "FileTarget",
     "IoError",
     "Reason",
     "Result",
+    "SqliteTarget",
     "ValidationError",
     "ZaiCoreError",
     "check",
@@ -35,10 +39,17 @@ __all__ = [
 ]
 
 # Names that live in a module which is loaded on first use.
-_LAZY = {"ADAPTERS": "zai_core.adapters"} | {
-    name: "zai_core.light"
-    for name in ("Attempt", "Draft", "Reason", "Result", "check", "run")
-}
+_LAZY = (
+    {"ADAPTERS": "zai_core.adapters"}
+    | {
+        name: "zai_core.light"
+        for name in ("Attempt", "Draft", "Reason", "Result", "check", "run")
+    }
+    | {
+        name: "zai_core.targets"
+        for name in ("CallbackTarget", "FileTarget", "SqliteTarget")
+    }
+)
 # Submodules reachable as `zai_core.<name>` after a plain `import zai_core`.
 _SUBMODULES = frozenset(
     {
@@ -50,6 +61,7 @@ _SUBMODULES = frozenset(
         "provenance",
         "sandbox",
         "state",
+        "targets",
     }
 )
 

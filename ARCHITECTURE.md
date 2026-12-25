@@ -91,6 +91,7 @@ paths can change in any release. A test
 | `zai_core.atomic` | public | Atomic file writes. |
 | `zai_core.adapters` | public | Engine adapters for `claude` and `agy`, and the `ADAPTERS` registry. |
 | `zai_core.light` | public | `run` and `check`: the draft loop, draft store and resume. Experimental. |
+| `zai_core.targets` | public | Where a passed draft is saved: file, store database or callback. Experimental. |
 | `zai_core.netguard` | public | Resolves a host and accepts it only if every address is public. |
 | `zai_core.provenance` | public | Collects experiment provenance for an evaluation. |
 | `zai_core.rubric` | public | Loads and validates a rubric file. |
@@ -200,7 +201,8 @@ cli    -> state
 zfetch -> site -> fetch
                   fetch -> netguard, _tunnel, errors
 
-light         -> gate, state
+light         -> gate, state, targets
+targets       -> state
 state.runtime -> state._ledger, state.fingerprint
 state._ledger -> state.migrations
 gate          -> state._ledger, state.fingerprint

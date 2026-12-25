@@ -23,9 +23,21 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Literal
 
-from zai_core.errors import ValidationError
+from zai_core.errors import (
+    GateRefusedError,
+    IoError,
+    ValidationError,
+    ZaiCoreError,
+)
 from zai_core.gate import NamedCheck
-from zai_core.state import StageEvaluationRequest, StageRuntime, ensure_state_schema
+from zai_core.state import (
+    RestrictedWriter,
+    StageCommitRequest,
+    StageEvaluationRequest,
+    StageRuntime,
+    ensure_state_schema,
+)
+from zai_core.targets import Conflict, FileTarget, Target
 
 Status = Literal["passed", "rejected", "error", "waiting", "conflict"]
 
@@ -105,7 +117,10 @@ class Result:
             when = f" in round {self.round}{of}" if of else ""
             where = f"saved {self.saved}" if self.saved else "not saved (no save_to)"
             return f"passed{when}, {where}{digest}"
-        if self.status == "rejected":
+        if any(reason.code == "SAVE_FAILED" for reason in self.reasons):
+            # A save can have happened before its record failed.
+            head = "error, not recorded as saved (run again to finish)"
+        elif self.status == "rejected":
             after = f" after {self.round}{of} rounds" if of else ""
             head = f"rejected{after}, nothing saved"
         elif self.status == "waiting":
@@ -234,6 +249,7 @@ class _Job:
         key: str,
         inputs: Mapping[str, str | bytes] | None,
         checks: Sequence[Check],
+        save_to: str | os.PathLike[str] | Target | None,
     ) -> None:
         if not isinstance(key, str) or not key:
             raise ValidationError("invalid-key", "key must be a non-empty string.")
@@ -259,6 +275,12 @@ class _Job:
             raise ValidationError(
                 "checks-required", "Without a check or a judge nothing is gated."
             )
+        if save_to is None or isinstance(save_to, Target):
+            self.target = save_to
+        else:
+            self.target = FileTarget(save_to)
+        # The destination's state and folder when this job first saw it.
+        self.before = self.parent = ""
         self.store = ""
         self.conn: sqlite3.Connection
         self.max_rounds: int | None = None
@@ -266,10 +288,13 @@ class _Job:
     # -- the store ----------------------------------------------------------
 
     def latest_draft(self) -> _StoredDraft | None:
+        return self._draft("", ())
+
+    def _draft(self, where: str, values: tuple[str, ...]) -> _StoredDraft | None:
         row = self.conn.execute(
             "SELECT round, content_hash, data FROM zai_drafts "
-            "WHERE run_id = ? ORDER BY round DESC LIMIT 1",
-            (self.run_id,),
+            f"WHERE run_id = ? {where} ORDER BY round DESC LIMIT 1",
+            (self.run_id, *values),
         ).fetchone()
         if row is None:
             return None
@@ -292,6 +317,62 @@ class _Job:
                 (self.run_id, self.key, number, digest, data, _now()),
             )
         return _StoredDraft(int(number), digest, data)
+
+    def saved_job(self, data: bytes | None) -> Result | None:
+        """How a job that already saved stands: it is never written again."""
+        row = self.conn.execute(
+            "SELECT target, saved_hash FROM zai_saves "
+            "WHERE run_id = ? AND saved_hash IS NOT NULL",
+            (self.run_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        draft = self._draft("AND content_hash = ?", (row["saved_hash"],))
+        if draft is None:
+            raise _Unreadable("the saved draft is missing")
+        where = str(row["target"]).partition(":")[2]
+        if self.target and self.target.identity != row["target"]:
+            other = f"this job already saved to {where}; use a new key"
+            return self.result("error", reasons=[Reason("ALREADY_SAVED", other)])
+        if data is not None and data != draft.data:
+            other = "this job already saved other bytes; use a new key"
+            return self.result("error", reasons=[Reason("ALREADY_SAVED", other)])
+        if self.target:
+            where = self.target.shown
+            problem = self.target.lost(draft.hash)
+            if problem:
+                reason = Reason("DESTINATION_CHANGED", problem)
+                return self.result("conflict", draft, [reason])
+        return self.result("passed", draft, saved=where)
+
+    def prepare_target(self) -> None:
+        """Record the destination's state before anything is paid for."""
+        if self.target is None:
+            return
+        state = self.target.prepare(Path(self.store))
+        with self.conn:
+            self.conn.execute(
+                "INSERT OR IGNORE INTO zai_saves "
+                "(run_id, target, before_state, parent) VALUES (?, ?, ?, ?)",
+                (self.run_id, self.target.identity, *state),
+            )
+        row = self.conn.execute(
+            "SELECT before_state, parent FROM zai_saves "
+            "WHERE run_id = ? AND target = ?",
+            (self.run_id, self.target.identity),
+        ).fetchone()
+        self.before, self.parent = str(row["before_state"]), str(row["parent"])
+
+    def conflict(self, draft: _StoredDraft | None) -> Result | None:
+        """A conflict already visible, so that nothing more is paid for."""
+        if self.target is None:
+            return None
+        digest = draft.hash if draft else None
+        problem = self.target.changed(self.before, self.parent, digest)
+        if problem is None:
+            return None
+        reason = Reason("DESTINATION_CHANGED", problem)
+        return self.result("conflict", draft, [reason])
 
     # -- one round ----------------------------------------------------------
 
@@ -367,7 +448,83 @@ class _Job:
         status: Status = {"green": "passed", "red": "rejected"}.get(
             outcome.verdict, "error"
         )
+        if status == "passed" and self.target is not None:
+            return self.save(draft, named)
         return self.result(status, draft, reasons)
+
+    # -- saving -------------------------------------------------------------
+
+    def save(self, draft: _StoredDraft, named: Sequence[NamedCheck]) -> Result:
+        """Write the judged bytes inside `StageRuntime`'s guarded commit."""
+        target = self.target
+        assert target is not None
+        wrote = False
+
+        def write(writer: RestrictedWriter, data: bytes) -> None:
+            nonlocal wrote
+            self.require_readable_verdict(writer, draft.hash)
+            target.write(writer, data, draft.hash, self.before, self.parent)
+            writer.execute(
+                "UPDATE zai_saves SET saved_hash = ?, saved_at = ? "
+                "WHERE run_id = ? AND target = ?",
+                (draft.hash, _now(), self.run_id, target.identity),
+            )
+            wrote = True
+
+        def failed(status: Status, code: str, message: str) -> Result:
+            return self.result(status, draft, [Reason(code, message)])
+
+        try:
+            StageRuntime(self.conn).commit(
+                StageCommitRequest(
+                    module=_MODULE,
+                    run_id=self.run_id,
+                    stage=_STAGE,
+                    item_key=self.key,
+                    artifact_path=Path(f"draft-{draft.round}"),
+                    artifact_bytes=draft.data,
+                    checks=named,
+                    semantic_inputs=self.input_hashes,
+                    domain_write=write,
+                )
+            )
+        except Conflict as exc:
+            return failed("conflict", "DESTINATION_CHANGED", str(exc))
+        except GateRefusedError as exc:
+            row = self.newest_verdict(self.conn)
+            red = row is not None and row["verdict"] == "red"
+            return failed("rejected" if red else "error", "SAVE_REFUSED", exc.message)
+        except _Unreadable:
+            raise
+        except ZaiCoreError as exc:
+            return failed("error", "SAVE_FAILED", f"{exc.code}: {exc.message}")
+        except Exception as exc:
+            return failed("error", "SAVE_FAILED", f"{type(exc).__name__}: {exc}")
+        if not wrote:
+            return failed("error", "STORE_UNREADABLE", "a commit without its record")
+        return self.result("passed", draft, saved=target.shown)
+
+    def newest_verdict(
+        self, conn: sqlite3.Connection | RestrictedWriter
+    ) -> sqlite3.Row | None:
+        return conn.execute(
+            "SELECT v.verdict, v.report_json FROM zai_verdicts v "
+            "JOIN zai_stage_instances i ON i.id = v.stage_instance_id "
+            "WHERE i.run_id = ? AND i.stage = ? AND i.item_key = ? "
+            "ORDER BY v.id DESC LIMIT 1",
+            (self.run_id, _STAGE, self.key),
+        ).fetchone()
+
+    def require_readable_verdict(self, writer: RestrictedWriter, digest: str) -> None:
+        """The guard reads the verdict column; the report must agree with it."""
+        row = self.newest_verdict(writer)
+        try:
+            report = json.loads(row["report_json"])
+            agrees = report["verdict"] == "green" and report["artifactHash"] == digest
+        except (TypeError, ValueError, KeyError):
+            agrees = False
+        if not agrees:
+            raise _Unreadable("the stored verdict report does not match the draft")
 
 
 def _replay(
@@ -395,6 +552,9 @@ def _in_store(
             job.conn = conn
             try:
                 return work()
+            except IoError as exc:
+                reason = Reason("TARGET_REFUSED", f"{exc.code}: {exc.message}")
+                return job.result("error", reasons=[reason])
             except _Unreadable as exc:
                 return job.result(
                     "error", reasons=[Reason("STORE_UNREADABLE", str(exc))]
@@ -411,6 +571,7 @@ def run(
     store: str | os.PathLike[str],
     inputs: Mapping[str, str | bytes] | None = None,
     checks: Sequence[Check] = (),
+    save_to: str | os.PathLike[str] | Target | None = None,
     max_rounds: int = 3,
 ) -> Result:
     """Produce, check and repeat with the reasons until a draft passes.
@@ -420,10 +581,14 @@ def run(
     """
     if type(max_rounds) is not int or max_rounds < 1:
         raise ValidationError("invalid-max-rounds", "max_rounds must be at least 1.")
-    job = _Job(key=key, inputs=inputs, checks=checks)
+    job = _Job(key=key, inputs=inputs, checks=checks, save_to=save_to)
     job.max_rounds = max_rounds
 
     def work() -> Result:
+        saved = job.saved_job(None)
+        if saved:
+            return saved
+        job.prepare_target()
         draft = job.latest_draft()
         reasons: tuple[Reason, ...] = ()
         while True:
@@ -432,6 +597,9 @@ def run(
                 if result.status != "rejected" or draft.round >= max_rounds:
                     return result
                 reasons = result.reasons
+            blocked = job.conflict(draft)
+            if blocked:
+                return blocked
             attempt = Attempt(
                 (draft.round if draft else 0) + 1,
                 "\n".join(map(str, reasons)),
@@ -454,15 +622,20 @@ def check(
     store: str | os.PathLike[str],
     inputs: Mapping[str, str | bytes] | None = None,
     checks: Sequence[Check] = (),
+    save_to: str | os.PathLike[str] | Target | None = None,
 ) -> Result:
     """One round on a draft you already have, when something else owns the loop."""
     try:
         data = _as_bytes(data, "data")
     except TypeError as exc:
         raise ValidationError("invalid-data", str(exc)) from exc
-    job = _Job(key=key, inputs=inputs, checks=checks)
+    job = _Job(key=key, inputs=inputs, checks=checks, save_to=save_to)
 
     def work() -> Result:
+        saved = job.saved_job(data)
+        if saved:
+            return saved
+        job.prepare_target()
         draft = job.latest_draft()
         if draft is None or draft.data != data:
             draft = job.add_draft(data)

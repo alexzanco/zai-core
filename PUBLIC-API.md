@@ -52,9 +52,10 @@ names.
 
 ### `zai_core`
 
-`ADAPTERS`, `Attempt`, `Draft`, `FetchQualityError`, `IoError`, `Reason`,
-`Result`, `ValidationError`, `ZaiCoreError`, `check`, `judge_check`,
-`judge_named_check`, `load_rubric`, `run`
+`ADAPTERS`, `Attempt`, `CallbackTarget`, `Draft`, `FetchQualityError`,
+`FileTarget`, `IoError`, `Reason`, `Result`, `SqliteTarget`, `ValidationError`,
+`ZaiCoreError`, `check`, `judge_check`, `judge_named_check`, `load_rubric`,
+`run`
 
 ### `zai_core.adapters`
 
@@ -141,6 +142,10 @@ names.
 `RestrictedWriter`, `SINGLETON_ITEM_KEY`, `StageCommitRequest`,
 `StageEvaluationRequest`, `StageEvaluationResult`, `StageReport`,
 `StageRuntime`, `VerdictRecord`, `ensure_state_schema`
+
+### `zai_core.targets` (experimental)
+
+`CallbackTarget`, `FileTarget`, `SqliteTarget`
 
 ### `zai_core.token_accounting` (experimental)
 

@@ -239,6 +239,50 @@ def test_a_killed_job_repeats_no_finished_paid_call(tmp_path: Path, point: str) 
 
     assert done.stdout.startswith("passed"), done.stderr
     assert _calls(tmp_path, "producer") == 1
+    assert (tmp_path / "out.txt").read_text() == "good draft"
+    assert sorted(p.name for p in tmp_path.glob(".out.txt*")) == []
+
+
+@pytest.mark.parametrize("point", ["before-replace", "after-replace"])
+def test_a_killed_replace_is_finished_by_the_next_run(
+    tmp_path: Path, point: str
+) -> None:
+    (tmp_path / "out.txt").write_text("older")
+    (tmp_path / "out.txt").chmod(0o640)
+
+    assert _job(tmp_path, KILL_AT=point).returncode == -signal.SIGKILL
+    assert (tmp_path / "out.txt").read_text() in ("older", "good draft")
+    done = _job(tmp_path)
+
+    assert done.stdout.startswith("passed"), done.stdout + done.stderr
+    assert (tmp_path / "out.txt").read_text() == "good draft"
+    assert (tmp_path / "out.txt").stat().st_mode & 0o777 == 0o640
+    assert _calls(tmp_path, "producer") == 1
+
+
+@pytest.mark.parametrize("point", ["before-save", "in-write"])
+def test_a_killed_database_save_writes_once(tmp_path: Path, point: str) -> None:
+    assert _job(tmp_path, TARGET="sqlite", KILL_AT=point).returncode == -signal.SIGKILL
+
+    for _ in range(2):
+        assert _job(tmp_path, TARGET="sqlite").stdout.startswith("passed")
+
+    with sqlite3.connect(tmp_path / "gate.db") as conn:
+        assert conn.execute("SELECT body FROM notes").fetchall() == [(b"good draft",)]
+    assert _calls(tmp_path, "producer") == 1
+
+
+def test_a_killed_callback_is_called_again_but_nothing_is_paid(
+    tmp_path: Path,
+) -> None:
+    killed = _job(tmp_path, TARGET="callback", KILL_AT="after-callback")
+    assert killed.returncode == -signal.SIGKILL
+
+    for _ in range(2):
+        assert _job(tmp_path, TARGET="callback").stdout.startswith("passed")
+
+    assert _calls(tmp_path, "delivery") == 2
+    assert _calls(tmp_path, "producer") == 1
 
 
 def test_a_producer_killed_before_it_returns_is_called_again(tmp_path: Path) -> None:

@@ -43,14 +43,59 @@ def passes(_draft: zc.Draft) -> list[str]:
     return []
 
 
+def rows(writer: zc.state.RestrictedWriter, data: bytes) -> None:
+    writer.execute("CREATE TABLE IF NOT EXISTS notes (body BLOB)")
+    writer.execute("INSERT INTO notes VALUES (?)", (data,))
+    die("in-write")
+
+
+def deliver(data: bytes, digest: str) -> None:
+    count("delivery")
+    die("after-callback")
+
+
+def arm() -> None:
+    """Patch the library so that it dies at one step of the save."""
+    commit = zc.state.StageRuntime.commit
+
+    def committing(self, request):
+        die("before-save")
+        return commit(self, request)
+
+    zc.state.StageRuntime.commit = committing
+    for name in ("link", "replace", "fsync"):
+        original = getattr(os, name)
+
+        def patched(*args, _name=name, _original=original):
+            if _name != "fsync":
+                die(f"before-{_name}")
+                _original(*args)
+                die(f"after-{_name}")
+            else:
+                die("before-fsync")
+                _original(*args)
+
+        setattr(os, name, patched)
+
+
 def main() -> None:
+    kind = os.environ.get("TARGET", "file")
+    store = FOLDER / "gate.db"
+    target = {
+        "file": FOLDER / "out.txt",
+        "sqlite": zc.SqliteTarget(store, rows),
+        "callback": zc.CallbackTarget(deliver),
+    }[kind]
+    if KILL_AT:
+        arm()
     print(
         zc.run(
             produce,
             key="job",
             inputs={"page": "text"},
             checks=[passes],
-            store=FOLDER / "gate.db",
+            save_to=target,
+            store=store,
         )
     )
 
