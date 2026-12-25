@@ -10,7 +10,8 @@ The interface is cut for 1.0. [PUBLIC-API.md](PUBLIC-API.md) lists every
 supported name, the stability promise for 1.x and one table of exit codes.
 
 - New: `zai_core.judge.merge_samples`, `quoted_phrases` and `artifact_headings`;
-  `zai_core.sandbox.supervisor_exit_code`; `EARNED_BY_PATTERN` in
+  `zai_core.sandbox.supervisor_exit_code`, `CAPABILITY_ARGUMENTS`,
+  `CAPABILITY_COMMANDS` and `BROKER_CLIENT_TIMEOUT_S` in `zai_core.sandbox`; `EARNED_BY_PATTERN` in
   `zai_core.rubric`.
 - zfetch, token accounting and gate governance are experimental: they may change
   in a minor release.

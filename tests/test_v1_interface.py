@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import importlib
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -193,3 +194,27 @@ def test_experimental_modules_say_so(module: str) -> None:
 def test_rubric_does_not_import_an_experimental_module() -> None:
     source = (Path(zai_core.__file__).parent / "rubric.py").read_text()
     assert "gate_governance" not in source
+
+
+def test_the_sandbox_exports_what_consumer_tests_need() -> None:
+    from zai_core.sandbox import broker, client
+
+    assert sandbox.CAPABILITY_ARGUMENTS is broker.CAPABILITY_ARGUMENTS
+    assert sandbox.CAPABILITY_COMMANDS is broker.CAPABILITY_COMMANDS
+    assert sandbox.BROKER_CLIENT_TIMEOUT_S == client.BROKER_CLIENT_TIMEOUT_S
+
+
+def test_the_stage_client_stays_standard_library_only() -> None:
+    """It runs inside the jail with no zai_core on the path."""
+    source = (Path(zai_core.__file__).parent / "sandbox/client.py").read_text()
+    imported = {
+        name.split(".")[0]
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, (ast.Import, ast.ImportFrom))
+        for name in (
+            [node.module]
+            if isinstance(node, ast.ImportFrom)
+            else [alias.name for alias in node.names]
+        )
+    }
+    assert imported <= sys.stdlib_module_names

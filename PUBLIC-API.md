@@ -113,6 +113,7 @@ names.
 
 ### `zai_core.sandbox`
 
+`BROKER_CLIENT_TIMEOUT_S`, `CAPABILITY_ARGUMENTS`, `CAPABILITY_COMMANDS`,
 `AgentExecutionPolicy`, `Arg`, `BrokerContext`, `BrokerDenied`,
 `BrokerResult`, `BrokerServer`, `CapabilityBroker`, `CapabilitySpec`,
 `CredentialSpec`, `FailingCheck`, `GateFeedback`, `GateReason`,
@@ -444,6 +445,10 @@ you declined), 2 (it cannot run as asked) or 130 (cancelled).
   after the `prov` migration; module CLIs declare operations through zcap.
 - `zai_core.sandbox`: broker, jail, policy, supervisor, and `run_supervised`
   primitives.
+  `CAPABILITY_ARGUMENTS` (each built-in capability's arguments) and
+  `CAPABILITY_COMMANDS` (its verb in the `stage` client, where it differs) are
+  for reading, for example in a consumer's tests. `BROKER_CLIENT_TIMEOUT_S` is
+  how long that client waits for one answer, in seconds.
   The broker budget is `max_broker_calls`, in the policy file and on
   `AgentExecutionPolicy`. It counts the author's calls to the broker only. The
   `budget: max_tool_calls` of an Archon workflow node is a different setting: the
