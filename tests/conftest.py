@@ -59,3 +59,9 @@ def _isolated_zai_core_config(monkeypatch, tmp_path_factory) -> None:
     monkeypatch.setenv(
         "ZAI_CORE_CONFIG_DIR", str(tmp_path_factory.mktemp("zai-core-config") / "none")
     )
+
+
+@pytest.fixture(autouse=True)
+def keep_real_judge_folders(monkeypatch) -> None:
+    """No test run removes the developer's own old judge folders."""
+    monkeypatch.setattr("zai_core.judge.JUDGE_WORKDIR_RETENTION_S", 10**10)

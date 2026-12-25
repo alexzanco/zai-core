@@ -1670,6 +1670,7 @@ def test_judge_folders_ignore_tmpdir(tmp_path, monkeypatch, runtime_dir) -> None
     policy = adapter.requests[0].execution_policy
     allowed = runtime_bind_parents()
     for bind in policy.runtime_rw_binds:
+        assert not bind.is_relative_to(elsewhere), bind
         assert any(bind.resolve().is_relative_to(parent) for parent in allowed), bind
 
 
@@ -1687,6 +1688,9 @@ def test_old_judge_work_folders_are_removed_by_age(tmp_path, monkeypatch) -> Non
     (victim / "keep").write_text("keep")
     link = base / "zai-core-judge-link"
     link.symlink_to(victim)
+    monkeypatch.setattr(
+        "zai_core.judge.JUDGE_WORKDIR_RETENTION_S", JUDGE_WORKDIR_RETENTION_S
+    )
     past = time.time() - JUDGE_WORKDIR_RETENTION_S - 60
     for folder in (old, other, victim):
         os.utime(folder, (past, past))
