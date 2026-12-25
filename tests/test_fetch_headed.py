@@ -86,13 +86,14 @@ def test_the_human_wait_is_bounded(seconds: int) -> None:
         HeadedFetch(frozenset({"x.test"}), human_captcha_seconds=seconds)
 
 
-def test_for_url_allows_exactly_that_host() -> None:
+def test_for_url_names_the_host_of_the_url() -> None:
     policy = HeadedFetch.for_url(
         "https://www.captcha.example/a", human_captcha_seconds=90
     )
     assert policy.hosts == frozenset({"www.captcha.example"})
     assert policy.human_captcha_seconds == 90
-    assert not policy.allows("https://captcha.example/a")
+    assert policy.allows("https://captcha.example/a")
+    assert not policy.allows("https://other.captcha.example/a")
 
 
 def test_a_malformed_url_is_a_typed_error_and_never_allowed() -> None:
