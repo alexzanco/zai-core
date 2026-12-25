@@ -150,11 +150,11 @@ cannot change the table. Missing pasta or nft is a `PolicyError` before launch,
 never a fallback to the host namespace.
 
 Judges use this posture too: `zai_core.judge` runs every judge jail, `claude`
-and `antigravity` alike, with `network_class: egress` (REV-P1-009; it was
-`host` before). A judge needs DNS and HTTPS to its vendor's API and nothing
-on the host: `claude` talks to `api.anthropic.com`, and agy authenticates from
-the token file seeded into its private HOME and talks to Google's public
-endpoints, with no loopback auth helper and no session bus.
+and `antigravity` alike, with `network_class: egress`. A judge needs DNS and
+HTTPS to its vendor's API and nothing on the host: `claude` talks to
+`api.anthropic.com`, and agy authenticates from the token file seeded into its
+private HOME and talks to Google's public endpoints, with no loopback auth
+helper and no session bus.
 
 Residual risk, by design: the author reaches **any public internet host**. An
 author that holds its model credential directly (passed by env or seeded into

@@ -116,7 +116,7 @@ The Antigravity judge no longer receives the D-Bus session bus.
 `prerequisites()` checks the host AGY token file (channel `token-file`), and the
 judge runtime seeds a copy into the jail's private HOME.
 
-## Erratum — 2026-12-21 unsafe judge engines (REV-P1-017)
+## Erratum — 2026-12-21 unsafe judge engines
 
 "The adapter ... must invoke the engine with tools disabled" is not true of
 `antigravity`: agy has no switch that turns tools off, runs headless only with
@@ -133,7 +133,7 @@ model reads the prompt). The judge refuses an unsafe engine with
 its judge metadata. Use `provider: claude` for artifacts an untrusted author
 wrote.
 
-## Erratum — 2026-12-21 judge network class (REV-P1-009)
+## Erratum — 2026-12-21 judge network class
 
 Judge jails no longer share the host network namespace. `judge_check` builds
 every judge policy with `network_class: egress` (`judge.JUDGE_NETWORK_CLASS`):

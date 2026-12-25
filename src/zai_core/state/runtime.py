@@ -43,7 +43,7 @@ EvaluationMode = Literal["authoritative", "feedback"]
 def _declared_inputs(
     semantic_inputs: Mapping[str, str] | None, stage: str
 ) -> Mapping[str, str]:
-    """Refuse a silent empty evaluation identity (REV-P1-016).
+    """Refuse a silent empty evaluation identity.
 
     A verdict is reused for unchanged bytes and identical inputs. When the
     inputs a check reads are left undeclared, a changed upstream fact reuses the
@@ -103,7 +103,7 @@ class StageEvaluationRequest:
     force: bool = False
     mode: EvaluationMode = "authoritative"
     input_projection_revision: str = "v1"
-    # Optional experiment provenance stored with the attempt (0.7.0): string
+    # Optional experiment provenance stored with the attempt: string
     # keys and values such as orchestratorRunId, authorModel, authorPromptSha256,
     # codeSha, codeDirty, operatorMinutes. Build it with zai_core.provenance.collect.
     provenance: Mapping[str, str] | None = None

@@ -62,7 +62,7 @@ class Rubric:
     advisory_codes: tuple[str, ...] = ()
     samples: int = 1
     # How sampled findings merge: "all" keeps findings every sample shares
-    # (issue 081: a lone reader cannot block); "any" keeps every sample's
+    # (a lone reader cannot block); "any" keeps every sample's
     # findings, so one reader's blocking finding blocks.
     sample_rule: str = "all"
     # Opt-in to a judge engine that cannot be run without tools and network

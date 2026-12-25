@@ -37,21 +37,19 @@ MAX_PATH_CHARS = 1_024
 # The prompt reaches agy as one argv string, which Linux caps at MAX_ARG_STRLEN
 # (32 pages = 131,072 B including the terminating NUL). The inline document gets
 # 124 KiB and the prompt wrapper (scope, instructions, code list) the rest.
-# Raised from 64 KiB when a 65.7 KB topic map could not be judged.
 MAX_PROMPT_BYTES = 128 * 1024 - 1
 MAX_INLINE_INPUT_BYTES = 124 * 1024
-# A high-effort language judge on a long pillar took 85–111 s and then ran past
-# 120 s (2026-10-03); the gate failed with no verdict.
-# After agy 1.4.11 (2026-10-30) the same judge thinks ~40k tokens and takes
-# ~280 s; a call cut at the print deadline returns no structured output.
+# A high-effort judge on a long document can think for tens of thousands of
+# tokens and take several minutes, and a call cut at the print deadline returns
+# no structured output, so the limit is generous.
 JUDGE_TIMEOUT_S = 480
 JUDGE_JAIL_WALL_TIME_S = 485
 # Every judge jail, whatever its engine, runs in the "egress" network class: a
 # private network namespace (pasta) whose nftables table rejects loopback,
 # private, link-local and host-owned destinations, so the engine reaches its
-# model API over the public internet and nothing on the host or LAN. It used to
-# be "host", which handed a judge every host-loopback service, every LAN host
-# and the host's abstract unix sockets (REV-P1-009). Neither engine needs more:
+# model API over the public internet and nothing on the host or LAN. The "host"
+# class would hand a judge every host-loopback service, every LAN host and the
+# host's abstract unix sockets. Neither engine needs more:
 # `claude` talks to api.anthropic.com, and agy authenticates from the token file
 # seeded into its private HOME (no loopback auth helper, no session bus) and
 # talks to Google's public endpoints -- the same posture agy authors already run
@@ -62,7 +60,7 @@ JUDGE_NETWORK_CLASS = "egress"
 # A spent per-minute engine quota is waited out this many times per judge call.
 JUDGE_QUOTA_RETRIES = 3
 # Any other engine error is retried once: agy occasionally rejects a valid
-# model/effort pair it accepts on every other call (2026-10-01).
+# model/effort pair it accepts on every other call.
 JUDGE_ENGINE_RETRIES = 1
 JUDGE_ENGINE_RETRY_WAIT_S = 5.0
 _sleep = time.sleep
@@ -700,7 +698,7 @@ def _run_attempts(
         relay_port: int | None = None
         if prereq.credential is not None:
             # One relay per judge call, host-side: the jail gets only a base URL
-            # and a per-run secret, never the credential (REV-L4-004).
+            # and a per-run secret, never the credential.
             try:
                 relay_port, relay_secret = relays.enter_context(
                     credential_relay(prereq.credential)
@@ -775,7 +773,7 @@ def _run_attempts(
                 waits = int(meta.get("quotaWaits", 0))
                 if wait is not None and waits < JUDGE_QUOTA_RETRIES:
                     # A spent per-minute quota is not a verdict; wait it out and
-                    # ask again rather than failing the gate (observed in a live run).
+                    # ask again rather than failing the gate.
                     meta["quotaWaits"] = waits + 1
                     _sleep(wait)
                     continue
@@ -929,9 +927,8 @@ def _same_finding(
 
     With the judged artifact (`searchable`, see `_searchable`), only quotes of
     the artifact itself count: a claim reason also quotes its source, and two
-    findings on different sentences citing one source passage are two findings
-    (an opening once merged into a KeyTakeaways finding through
-    «wenn hieran ein berechtigtes Interesse besteht»). Quotes are compared
+    findings on different sentences citing one source passage are two findings.
+    Quotes are compared
     without list markers and `[[span:N]]` anchors («- Skill building…» and
     «Skill building… [[span:7]]» are one quote). A finding with draft quotes
     never matches one that quotes only other text; when neither quotes the
@@ -974,17 +971,15 @@ def merge_samples(
     `all` (default): keep every finding all samples share; block on shared ones,
     taking the blocking version where one sample filed it as advisory. When every
     sample failed and no blocking finding is shared, fail with all of their
-    blocking findings. Issue 081 keeps a lone reader's finding from blocking when
-    another sample passed. The 2026-10-01 news
-    runs showed the old exact code/path match hid most shared findings: both
-    readers quoted 5–14 of the same phrases while the author saw 1–4, so each
-    revision fixed a few and the next verdict "found" ones it had seen before.
-    Every agreed finding now reaches the author in one receipt.
+    blocking findings. A lone reader's finding does not block when another
+    sample passed. Findings are matched by quoted phrase and not by code or path,
+    because readers file one phrase under different codes. Every agreed finding
+    reaches the author in one receipt, so one revision can fix them all.
 
     `any`: keep every sample's findings, one per quoted phrase in the earliest
     sample's wording, and block when any sample reported a blocking finding: a
-    blocking finding replaces an earlier advisory one on the same phrase. Requiring
-    agreement also dropped correct legal findings one reader caught.
+    blocking finding replaces an earlier advisory one on the same phrase. Use it
+    where one reader's correct finding must not be lost for lack of agreement.
     """
     headings = artifact_headings(artifact_text)
     searchable = _searchable(artifact_text)

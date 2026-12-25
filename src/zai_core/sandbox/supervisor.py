@@ -471,12 +471,10 @@ def _supervise(
             )
         else:
             # Confinement held and the jailed process ran to completion; a
-            # nonzero code is the *author's* failure, not the sandbox's. Reusing
-            # SANDBOX_FAIL_CLOSED here made the two indistinguishable: on
-            # 2026-08-06 a discovery author that could not reach its model API
-            # exited 1 and was read as a containment refusal, sending the
-            # investigation at the jail for hours. SANDBOX_FAIL_CLOSED now means
-            # only that confinement itself could not be established or kept.
+            # nonzero code is the *author's* failure, not the sandbox's. An
+            # author that cannot reach its model API must not read as a
+            # containment refusal: SANDBOX_FAIL_CLOSED means only that
+            # confinement itself could not be established or kept.
             result = SupervisorResult(
                 "ok" if completed.returncode == 0 else "AUTHOR_EXIT_NONZERO",
                 completed.returncode,
@@ -851,11 +849,10 @@ def _resolve_templates(raw: Mapping[str, object]) -> dict[str, object]:
 def _network_class(net: object) -> str:
     """Resolve a policy's `net` field to a jail network class.
 
-    `net: true` grants outbound connectivity only. It used to mean the host's own
-    network namespace, which also handed the author every service on host
-    loopback; a policy asking for "network" is asking to reach the internet, not
-    to reach the host. Sharing the host namespace is still available, but a
-    policy must now name it outright.
+    `net: true` grants outbound connectivity only. A policy asking for "network"
+    is asking to reach the internet, not the host: the host's network namespace
+    would also hand the author every service on host loopback. Sharing it is
+    still available, but a policy must name it outright.
 
     `net: {"allow": ["api.example.com", "*.example.com"]}` grants those hosts only.
     """

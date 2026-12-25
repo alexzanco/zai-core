@@ -116,10 +116,8 @@ def _deny_non_public_host(hostname: str | None) -> None:
     """Refuse loopback, link-local, and private targets for a brokered fetch.
 
     The broker runs host-side and trusted, so a URL argument is a request for the
-    host to make a connection on the author's behalf. Without this the author can
-    reach anything the host can — a 2026-08-06 rehearsal author enumerated the
-    listening ports and then asked the broker to fetch `http://127.0.0.1:8000/`.
-    Only the invalid `--kind` in its command stopped that from succeeding.
+    host to make a connection on the author's behalf. Without this check the
+    author can reach anything the host can, loopback services included.
 
     The name is resolved and every address must be public (`zai_core.netguard`).
     This refuses early; the connection itself is pinned by the fetcher, which

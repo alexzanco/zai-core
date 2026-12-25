@@ -87,7 +87,7 @@ deferred, rule 9). Utility skills (not tied to a stage) omit them.
    (the full history is provided exactly so A stays fixed while B gets
    fixed). Reason codes, not prose, are the work list.
 
-## Style (extracted from `blog-brief`, the house's best skill)
+## Style
 
 - **Tagged sections** structure the body: `<what-to-do>` first, then named
   discipline sections (`<scope-discipline>`, `<splitting-rules>`, …).
