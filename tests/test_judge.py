@@ -1713,3 +1713,53 @@ def test_old_judge_work_folders_are_removed_by_age(tmp_path, monkeypatch) -> Non
     assert (victim / "keep").exists()
     created = set(base.glob("zai-core-judge-honesty-*")) - {fresh}
     assert len(created) == 1
+
+
+@pytest.mark.parametrize(
+    ("reason", "defect"),
+    [
+        ("text", "reason is not an object"),
+        ({"code": "FALSE_CLAIM", "message": "m", "line": 1}, "unknown reason key"),
+        ({"code": "OTHER", "message": "m"}, "unknown code"),
+        ({"code": "FALSE_CLAIM", "message": ""}, "empty message"),
+        ({"code": "FALSE_CLAIM"}, "empty message"),
+        ({"code": "FALSE_CLAIM", "message": "m" * 2001}, "message too long"),
+        ({"code": "FALSE_CLAIM", "message": "m", "path": 1}, "path is not a string"),
+        ({"code": "FALSE_CLAIM", "message": "m", "path": "p" * 1025}, "path too long"),
+    ],
+)
+def test_the_retry_names_the_defect_of_a_refused_verdict(
+    tmp_path, reason, defect
+) -> None:
+    artifact = tmp_path / "artifact.md"
+    artifact.write_text("draft")
+    adapter = FakeAdapter(
+        [
+            ("ok", {"status": "fail", "reasons": [reason]}),
+            ("ok", {"status": "pass", "reasons": []}),
+        ]
+    )
+    outcome = run_judge(
+        _rubric(tmp_path), artifact, [], tmp_path / "work", {"fake": adapter}
+    )
+    assert outcome.judge_meta["retryReason"] == defect
+    retry = adapter.requests[1].prompt_path.read_text(encoding="utf-8")
+    assert f"failed validation ({defect})" in retry
+
+
+def test_an_auth_failure_names_the_credential_in_use(tmp_path) -> None:
+    artifact = tmp_path / "artifact.md"
+    artifact.write_text("draft")
+
+    class TokenAdapter(FakeAdapter):
+        def prerequisites(self):
+            return AdapterPrereqs("oauth-token", "ok")
+
+    error = ("error", None, {"stderr": "Authentication required"})
+    outcome = run_judge(
+        _rubric(tmp_path), artifact, [], tmp_path / "w", {"fake": TokenAdapter([error])}
+    )
+    assert outcome.reasons[0] == {
+        "code": "JUDGE_ENGINE_UNAUTHENTICATED",
+        "message": "Judge engine authentication failed (credential: oauth-token).",
+    }

@@ -1,4 +1,4 @@
-"""Headless agent-CLI adapters for rubric judges."""
+"""Headless agent-CLI adapters, used by rubric judges and by consumers' engine calls."""
 
 from __future__ import annotations
 

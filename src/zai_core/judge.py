@@ -387,6 +387,27 @@ def _apply_advisory_codes(outcome: JudgeOutcome, rubric: Rubric) -> JudgeOutcome
     return JudgeOutcome("pass", outcome.reasons, meta)
 
 
+def _reason_defect(reason: object, rubric: Rubric) -> str | None:
+    """What is wrong with one reason, named for the retry prompt."""
+    if not isinstance(reason, dict):
+        return "reason is not an object"
+    if set(reason) - {"code", "message", "path"}:
+        return "unknown reason key"
+    if reason.get("code") not in rubric.codes:
+        return "unknown code"
+    message = reason.get("message")
+    if not isinstance(message, str) or not message:
+        return "empty message"
+    if len(message) > MAX_MESSAGE_CHARS:
+        return "message too long"
+    if "path" in reason:
+        if not isinstance(reason["path"], str):
+            return "path is not a string"
+        if len(reason["path"]) > MAX_PATH_CHARS:
+            return "path too long"
+    return None
+
+
 def _valid_verdict(output: object, rubric: Rubric) -> str | None:
     """Return the category for an invalid judge verdict, else ``None``.
 
@@ -402,23 +423,9 @@ def _valid_verdict(output: object, rubric: Rubric) -> str | None:
         return "unparseable reasons"
     if len(reasons) > MAX_REASONS:
         return "too many reasons"
-    if any(
-        not isinstance(reason, dict)
-        or set(reason) - {"code", "message", "path"}
-        or reason.get("code") not in rubric.codes
-        or not isinstance(reason.get("message"), str)
-        or not reason["message"]
-        or len(reason["message"]) > MAX_MESSAGE_CHARS
-        or (
-            "path" in reason
-            and (
-                not isinstance(reason["path"], str)
-                or len(reason["path"]) > MAX_PATH_CHARS
-            )
-        )
-        for reason in reasons
-    ):
-        return "unknown code"
+    for reason in reasons:
+        if defect := _reason_defect(reason, rubric):
+            return defect
     status = output.get("status")
     if status not in {"pass", "fail"}:
         return "invalid verdict shape"
@@ -796,7 +803,8 @@ def _run_attempts(
                 if adapter.is_auth_failure(engine_meta):
                     raise _JudgeRefusal(
                         "JUDGE_ENGINE_UNAUTHENTICATED",
-                        "Judge engine authentication failed through the session bus.",
+                        "Judge engine authentication failed "
+                        f"(credential: {prereq.channel}).",
                     )
                 if wait is not None:
                     raise _JudgeRefusal(
@@ -1041,7 +1049,10 @@ def run_judge(
     *,
     artifact_bytes: bytes | None = None,
 ) -> JudgeOutcome:
-    """Execute a rubric, retrying exactly once after malformed output.
+    """Execute a rubric: run its samples and merge them into one outcome.
+
+    Each sample is retried once after malformed output and once after a plain
+    engine error, and waits out a per-minute quota a bounded number of times.
 
     Gate callers pass ``artifact_bytes``: the exact bytes the verdict is bound
     to. Without them the artifact is read once, refusing symlinks.
@@ -1096,8 +1107,8 @@ def run_judge(
         if prompt_bytes > MAX_PROMPT_BYTES:
             raise _JudgeRefusal(
                 "JUDGE_INPUT_TOO_LARGE",
-                f"Prompt is {prompt_bytes:,} B; one argv string holds at most "
-                f"{MAX_PROMPT_BYTES:,} B.",
+                f"Prompt is {prompt_bytes:,} B; the judge limit is "
+                f"{MAX_PROMPT_BYTES:,} B (one argv string).",
             )
         prereq = adapter.prerequisites()
         meta["authChannel"] = prereq.channel

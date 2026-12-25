@@ -271,7 +271,11 @@ def run_gate(
     semantic_inputs: Mapping[str, str] | None = None,
     input_projection_revision: str = "v1",
 ) -> tuple[str, dict[str, object]]:
-    """Run every deterministic check and persist a zai-verdict.v1 report."""
+    """Run the checks on one artifact and persist a zai-verdict.v1 report.
+
+    Deterministic checks all run; llm checks run only when none of those failed.
+    A settled verdict of the same identity is reused unless `force` is set.
+    """
     if attempt < 1:
         raise ValidationError("invalid-attempt", "Attempt must be at least 1.")
     if not checks:
