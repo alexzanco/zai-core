@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'win32'",
@@ -1613,7 +1613,7 @@ wheels = [
 
 [[package]]
 name = "zai-core-python"
-version = "0.12.0"
+version = "1.0.0rc1"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },
@@ -1648,31 +1648,31 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "httpx" },
-    { name = "idna", marker = "extra == 'fetch'" },
-    { name = "markitdown", extras = ["docx"], marker = "extra == 'fetch'" },
-    { name = "pdfminer-six", marker = "extra == 'fetch'" },
-    { name = "pdfplumber", marker = "extra == 'fetch'" },
-    { name = "playwright", marker = "extra == 'fetch'" },
-    { name = "playwright-stealth", marker = "extra == 'fetch'" },
-    { name = "py3langid", marker = "extra == 'fetch'" },
-    { name = "pydantic", specifier = ">=2" },
-    { name = "readability-lxml", marker = "extra == 'fetch'", specifier = "<0.9" },
+    { name = "httpx", specifier = ">=0.27" },
+    { name = "idna", marker = "extra == 'fetch'", specifier = ">=3.7" },
+    { name = "markitdown", extras = ["docx"], marker = "extra == 'fetch'", specifier = ">=0.1.10" },
+    { name = "pdfminer-six", marker = "extra == 'fetch'", specifier = ">=20231228" },
+    { name = "pdfplumber", marker = "extra == 'fetch'", specifier = ">=0.11.0" },
+    { name = "playwright", marker = "extra == 'fetch'", specifier = ">=1.45" },
+    { name = "playwright-stealth", marker = "extra == 'fetch'", specifier = ">=2.0.3" },
+    { name = "py3langid", marker = "extra == 'fetch'", specifier = ">=0.2.2" },
+    { name = "pydantic", specifier = ">=2.9" },
+    { name = "readability-lxml", marker = "extra == 'fetch'", specifier = ">=0.8.4.1,<0.9" },
     { name = "selectolax", marker = "extra == 'fetch'", specifier = ">=0.4,<1" },
-    { name = "zcap-python", specifier = ">=0.7,<1" },
+    { name = "zcap-python", specifier = ">=0.7,<2" },
 ]
 provides-extras = ["fetch", "sandbox"]
 
 [package.metadata.requires-dev]
 compare = [
-    { name = "html-to-markdown" },
-    { name = "html2text" },
-    { name = "markdownify" },
-    { name = "trafilatura" },
+    { name = "html-to-markdown", specifier = ">=2" },
+    { name = "html2text", specifier = ">=2024.2.26" },
+    { name = "markdownify", specifier = ">=1" },
+    { name = "trafilatura", specifier = ">=2" },
 ]
 dev = [
-    { name = "pytest" },
-    { name = "ruff" },
+    { name = "pytest", specifier = ">=8.4" },
+    { name = "ruff", specifier = ">=0.13" },
 ]
 
 [[package]]

@@ -31,7 +31,7 @@ the framework's SQL. Private things may change in any release.
 ## Install and extras (0.9.0)
 
 `pip install zai-core-python` installs only the light core: `httpx`, `pydantic` and
-`zcap-python` (`>=0.7,<1`). `import zai_core`, `zai_core.sandbox`,
+`zcap-python` (`>=0.7,<2`). `import zai_core`, `zai_core.sandbox`,
 `zai_core.state`, `zai_core.gate`, `zai_core.judge` and `zai_core.netguard`
 import none of the heavy packages below.
 

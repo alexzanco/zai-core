@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -8,6 +9,16 @@ import pytest
 from zai_core.adapters import ADAPTERS, AntigravityAdapter, EngineRequest
 from zai_core.judge import JUDGE_JAIL_WALL_TIME_S, JUDGE_TIMEOUT_S
 from zai_core.sandbox.jail import PolicyError
+
+
+@pytest.fixture(autouse=True)
+def stub_agy(monkeypatch, tmp_path) -> None:
+    """These tests read the argv only, so a host without `agy` can run them."""
+    stub = tmp_path / "bin" / "agy"
+    stub.parent.mkdir()
+    stub.write_text("#!/bin/sh\n")
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{stub.parent}{os.pathsep}{os.environ['PATH']}")
 
 
 def _request(

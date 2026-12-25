@@ -13,7 +13,7 @@ commit path are the most useful.
 
 ## Supported versions
 
-zai-core is pre-1.0. Only the latest 0.x release receives security fixes.
+Only the latest release receives security fixes.
 
 ## Threat model in brief
 

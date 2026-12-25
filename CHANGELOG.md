@@ -4,15 +4,16 @@ What changed in `zai-core` (named `zanco` before 0.8.0) and when it was proven. 
 incompatible changes; [PUBLIC-API.md](PUBLIC-API.md) has the full interface
 text.
 
-## Unreleased
+## 1.0.0rc1 — 2026-12-25
 
 The interface is cut for 1.0. [PUBLIC-API.md](PUBLIC-API.md) lists every
 supported name, the stability promise for 1.x and one table of exit codes.
 
-- New: `zai_core.judge.merge_samples`, `quoted_phrases` and `artifact_headings`;
-  `zai_core.sandbox.supervisor_exit_code`, `CAPABILITY_ARGUMENTS`,
-  `CAPABILITY_COMMANDS` and `BROKER_CLIENT_TIMEOUT_S` in `zai_core.sandbox`; `EARNED_BY_PATTERN` in
-  `zai_core.rubric`.
+- New in `zai_core.judge`: `merge_samples`, `quoted_phrases`, `artifact_headings`.
+- New in `zai_core.sandbox`: `supervisor_exit_code`, `CAPABILITY_ARGUMENTS`,
+  `CAPABILITY_COMMANDS`, `BROKER_CLIENT_TIMEOUT_S`.
+- New in `zai_core.rubric`: `EARNED_BY_PATTERN`.
+- zai-core allows zcap-python 1.x.
 - zfetch, token accounting and gate governance are experimental: they may change
   in a minor release.
 
@@ -62,6 +63,21 @@ store version still migrates, and stored verdicts are read and reused.
   artifact's hash; it does not run the checks again.
 - Tests check the module map, the tests the playbook cites, and every relative
   Markdown link and anchor.
+
+### First run and operations
+
+- `zai-core setup --supervisor PATH` writes your supervisor as `supervisorBin`.
+  The Archon plugin runs only a supervisor its config trusts, and setup's output
+  now says so.
+- The quickstart runs as written. It names the supervisor trust step, runs from
+  the example's folder, and CI runs its commands from the built wheel with a stub
+  model.
+- New [docs/jailed-node.md](docs/jailed-node.md) (packet, supervisor, workflow)
+  and [docs/operations.md](docs/operations.md) (logs, failed runs, resume,
+  backups, quota).
+- Every direct dependency has a lower bound, tested in CI with
+  `uv sync --resolution lowest-direct`.
+- `uv run pytest` works in a fresh clone without `uv build` first.
 
 ## 0.12.0 — 2026-12-25
 

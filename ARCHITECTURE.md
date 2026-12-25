@@ -99,7 +99,6 @@ paths can change in any release. A test
 | `zai_core.setup_cli` | internal | The `zai-core setup` command. |
 | `zai_core.token_accounting` | internal | Reads token counts from an agy conversation database. |
 | `zai_core._agy` | private | The only owner of agy's file formats. |
-| `zai_core._env` | private | Environment lookup with the deprecated variable names. |
 | `zai_core._extras` | private | The error for a missing optional extra. |
 | `zai_core._tunnel` | private | Loopback proxy plumbing shared by the browser proxy and the host proxy. |
 
@@ -205,10 +204,10 @@ gate          -> adapters, state._ledger, state.fingerprint
 judge         -> gate, rubric, adapters, sandbox.jail, sandbox.relay,
                  state._ledger, _agy
 adapters      -> claude_auth, sandbox.jail, sandbox.relay, sandbox._capture, _agy
-claude_auth   -> sandbox.jail, sandbox.relay, _env
+claude_auth   -> sandbox.jail, sandbox.relay
 setup_cli     -> claude_auth, sandbox.jail
-rubric        -> gate_governance
-sandbox       -> netguard, _tunnel, _agy, _env
+gate_governance -> rubric
+sandbox       -> netguard, _tunnel, _agy
 ```
 
 `zai_core.errors` is below everything and is left out of most lines.
