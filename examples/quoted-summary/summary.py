@@ -29,7 +29,7 @@ judge.identity = "stub-judge-1"
 
 def main() -> None:
     folder = Path(sys.argv[1] if len(sys.argv) > 1 else ".")
-    notes = (HERE / "notes.md").read_text(encoding="utf-8")
+    notes = (HERE / "meeting.md").read_text(encoding="utf-8")
     ask = zc.command(MODEL)
 
     def write(attempt: zc.Attempt) -> bytes:
