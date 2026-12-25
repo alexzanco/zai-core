@@ -89,7 +89,13 @@ def html_read_in_full(html: str, word_count: int) -> bool:
 
 # A German postal address ("10367 Berlin") or an email address. A shell the
 # extractor could not read never yields one; an Impressum always does.
-_CONTACT_FACT = re.compile(r"\b\d{5}\s+[A-ZÄÖÜ][\w.-]+|[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+# The lookbehind starts an email address only at the start of its token. It
+# changes no answer (a match from mid-token also matches from the start) and
+# keeps the search linear: without it every position of a long token rescans
+# the rest of it, and 60 KB took ten seconds.
+_CONTACT_FACT = re.compile(
+    r"\b\d{5}\s+[A-ZÄÖÜ][\w.-]+|(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+"
+)
 
 
 def text_carries_contact(text: str | None) -> bool:
