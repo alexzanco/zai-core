@@ -14,6 +14,7 @@ from zai_core.fetch import ProbeAnswer, ProbeUnanswered, probe_url
 class _Response:
     status_code: int
     url: str = "https://example.test/final"
+    next_request = None
 
     def __enter__(self):
         return self
@@ -36,18 +37,14 @@ class _Client:
     def __exit__(self, *_args):
         return False
 
-    def head(self, _url: str):
-        self.methods.append("HEAD")
-        if isinstance(self.head_result, Exception):
-            raise self.head_result
-        return self.head_result
-
-    def stream(self, method: str, _url: str, *, headers: dict[str, str]):
+    def stream(self, method: str, _url: str, *, headers, follow_redirects: bool):
         self.methods.append(method)
-        self.range_header = headers.get("Range")
-        if isinstance(self.get_result, Exception):
-            raise self.get_result
-        return self.get_result
+        if method == "GET":
+            self.range_header = headers.get("Range")
+        result = self.head_result if method == "HEAD" else self.get_result
+        if isinstance(result, Exception):
+            raise result
+        return result
 
 
 def _install(monkeypatch, client: _Client) -> None:
@@ -72,7 +69,7 @@ def test_head_answer_does_not_get(monkeypatch, status: int) -> None:
 
     assert answer == ProbeAnswer(status, "https://example.test/final")
     assert client.methods == ["HEAD"]
-    assert client.options["follow_redirects"] is True
+    assert client.options["follow_redirects"] is False
 
 
 def test_declined_head_uses_ranged_get(monkeypatch) -> None:

@@ -5,7 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from zai_core.errors import IoError
-from zai_core.fetch.http import MAX_REDIRECTS, UA
+from zai_core.fetch.http import UA
+from zai_core.fetch.reader import ACCEPT_ENCODING, open_url
 
 
 @dataclass(frozen=True)
@@ -50,14 +51,15 @@ def probe_url(url: str, *, timeout: float = 8.0, user_agent: str = UA) -> ProbeA
 
     try:
         with httpx.Client(
-            headers={"User-Agent": user_agent},
+            headers={"User-Agent": user_agent, "Accept-Encoding": ACCEPT_ENCODING},
             timeout=timeout,
-            follow_redirects=True,
-            max_redirects=MAX_REDIRECTS,
+            follow_redirects=False,
             transport=PublicOnlyTransport(),
         ) as client:
             try:
-                response = client.head(url)
+                with open_url(client, "HEAD", url) as (_, response):
+                    if response.status_code not in (405, 501):
+                        return ProbeAnswer(response.status_code, str(response.url))
             except httpx.HTTPError as exc:
                 root = _root_cause(exc)
                 reset_after_connect = isinstance(exc, httpx.RemoteProtocolError) or (
@@ -66,11 +68,9 @@ def probe_url(url: str, *, timeout: float = 8.0, user_agent: str = UA) -> ProbeA
                 )
                 if not reset_after_connect:
                     raise
-            else:
-                if response.status_code not in (405, 501):
-                    return ProbeAnswer(response.status_code, str(response.url))
 
-            with client.stream("GET", url, headers={"Range": "bytes=0-0"}) as response:
+            ranged = {"Range": "bytes=0-0"}
+            with open_url(client, "GET", url, headers=ranged) as (_, response):
                 return ProbeAnswer(response.status_code, str(response.url))
     except httpx.HTTPError as exc:
         root = _root_cause(exc)

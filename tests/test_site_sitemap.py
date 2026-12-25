@@ -163,7 +163,17 @@ def _serve(monkeypatch, handler) -> list[str]:
 
     def recording(request: httpx.Request) -> httpx.Response:
         seen.append(str(request.url))
-        return handler(request)
+        response = handler(request)
+        if response.is_stream_consumed:
+            # `content=` responses arrive pre-read; the reader takes raw bytes,
+            # so hand it an unread stream as a socket would.
+            body = response.content
+            return httpx.Response(
+                response.status_code,
+                headers=response.headers,
+                stream=_Iter(lambda: iter([body])),
+            )
+        return response
 
     def client(**kwargs):
         kwargs.pop("transport", None)
