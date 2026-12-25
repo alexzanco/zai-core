@@ -4,6 +4,46 @@ What changed in `zai-core` (named `zanco` before 0.8.0) and when it was proven. 
 incompatible changes; [PUBLIC-API.md](PUBLIC-API.md) has the full interface
 text.
 
+## 0.10.0 — 2026-12-25
+
+Security and correctness fixes. A minor release because some verdicts and
+refusals change.
+
+Behaviour changes:
+
+- A judge status other than `pass`, `fail` or `error` is recorded as `error`;
+  `PASS`, `skipped` or an empty status used to go green.
+- `sampleRule: all`: when every sample fails and no blocking finding is shared,
+  the result is `fail` with every sample's blocking findings (it was `pass`), so
+  expect more red verdicts. A shared finding that any sample filed as blocking
+  now blocks whatever the sample order. One passing sample still clears a lone
+  finding.
+- A symlinked output path (`rw_output`, `output_path`) is refused. So is a
+  runtime folder that is not a private directory of this user; without a user
+  runtime directory it is now `/tmp/zai-core-<uid>`.
+- The author's stdout and stderr are bounded: the last 32 MiB of each is kept and
+  a cut stream says so on its first line. A jailed judge whose output was cut is
+  an error. Output that is not UTF-8 is replaced rather than raising.
+- A networked jail gets a generated `resolv.conf` without `search` or `domain`.
+- `verdict_history(since=...)` requires a UTC offset. Verdicts are ordered by
+  recording order, not by clock time, including for commit.
+
+Fixes:
+
+- Stopping an `egress` run (wall-clock budget, abort, turn stall, probe failure)
+  now kills the author; before, only pasta stopped and the jail kept running.
+- AGY token accounting no longer skips steps whose usage message is 128 bytes or
+  longer.
+
+Project:
+
+- Python 3.14 is tested. 3.15 does not work yet with `[fetch]`.
+- Locked dependencies upgraded past their advisories; CI runs pip-audit, actions
+  are pinned to commits.
+- Docs corrected on model credentials, revision loops, the supervisor command and
+  the credential relay; a short personal-data section.
+- Real site names removed from examples and tests.
+
 ## 0.9.1 — 2026-12-25
 
 First PyPI release of the 0.9 line (0.9.0 was tagged but never published).
