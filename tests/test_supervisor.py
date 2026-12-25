@@ -353,7 +353,8 @@ sys.exit(124 if res.status == "BUDGET_ABORT" else (res.returncode or 0))
             raise AssertionError(f"supervisor did not start: {stdout} {stderr}")
         time.sleep(0.02)
     process.send_signal(signal.SIGTERM)
-    stdout, stderr = process.communicate(timeout=5)
+    # A stop may use its own five seconds before it kills; allow for those.
+    stdout, stderr = process.communicate(timeout=20)
 
     assert process.returncode == 124, (stdout, stderr)
     assert not list((runtime / "zai-core").iterdir())

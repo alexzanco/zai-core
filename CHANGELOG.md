@@ -85,6 +85,8 @@ Limits and long prompts:
   takes `max_pages` and `max_chars`. Behaviour change: a limit, markitdown's own
   included, raises `ResourceLimitError`; before, `extract_via_markitdown` returned
   empty text for a PDF over markitdown's character budget.
+- A jail stopped while it was starting could, rarely, leave a process running and
+  took five seconds longer to stop. The wrapper is now held before its children.
 - Deeply nested HTML no longer costs the square of its depth (REV2-R3-008).
 
 ## 0.10.2 — 2026-12-25

@@ -875,11 +875,16 @@ def _kill_descendants(root: int) -> None:
     cannot be used instead: the jail must stay in the caller's group, which the
     workflow engine kills to cancel a turn.
 
-    Each process is stopped as it is found, so it cannot fork behind the walk,
-    and the walk repeats until it finds nothing new. Parent and start time are
+    Each process is stopped as it is found, `root` first, so it cannot fork
+    behind the walk, and the walk repeats until it finds nothing new. A child
+    `root` forked while it was being ended would lose its parent and outlive the
+    jail. `root` stays stopped: the caller ends it. Parent and start time are
     re-read before each signal, so a reused PID is not signalled.
     """
     held: dict[int, int] = {}
+    if (found_root := _process(root)) is not None:
+        if _signal_if_unchanged(root, found_root[1], signal.SIGSTOP):
+            _wait_until_stopped(root)
     try:
         found = True
         while found:
@@ -888,11 +893,25 @@ def _kill_descendants(root: int) -> None:
                 if pid in held or (parent != root and parent not in held):
                     continue
                 if _signal_if_unchanged(pid, started, signal.SIGSTOP, parent):
+                    _wait_until_stopped(pid)
                     held[pid] = started
                     found = True
     finally:
         for pid, started in held.items():
             _signal_if_unchanged(pid, started, signal.SIGKILL)
+
+
+def _wait_until_stopped(pid: int) -> None:
+    """Wait for a SIGSTOP to land: until then the process can still fork."""
+    deadline = time.monotonic() + 1
+    while time.monotonic() < deadline:
+        try:
+            stat_line = Path(f"/proc/{pid}/stat").read_bytes()
+        except OSError:
+            return
+        if stat_line.rpartition(b")")[2].split()[0] in b"TtZX":
+            return
+        time.sleep(0.001)
 
 
 def _signal_if_unchanged(
@@ -924,6 +943,8 @@ def _stop_jail(capture: BoundedCapture) -> tuple[str, str]:
     process = capture.process
     _kill_descendants(process.pid)
     process.terminate()
+    # It is stopped; the pending SIGTERM is what it wakes to.
+    process.send_signal(signal.SIGCONT)
     try:
         return capture.communicate(5)
     except subprocess.TimeoutExpired:

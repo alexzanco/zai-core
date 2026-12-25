@@ -2,6 +2,7 @@ import os
 import shutil
 import subprocess
 import threading
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -9,9 +10,15 @@ import pytest
 
 import zai_core.sandbox.jail as jail
 from zai_core.sandbox import client
+from zai_core.sandbox._capture import BoundedCapture
 from zai_core.sandbox.broker import BrokerContext, CapabilityBroker
 from zai_core.sandbox.broker_server import BrokerServer
-from zai_core.sandbox.jail import AgentExecutionPolicy, JailRunner, PolicyError
+from zai_core.sandbox.jail import (
+    AgentExecutionPolicy,
+    JailRunner,
+    PolicyError,
+    _stop_jail,
+)
 
 
 def _policy(packet: Path, output: Path) -> AgentExecutionPolicy:
@@ -787,3 +794,24 @@ def test_jail_refuses_a_stdin_path_that_is_not_a_regular_file(
             policy=_policy(packet, tmp_path / "output"),
             stdin_path=source,
         )
+
+
+def test_a_stop_leaves_nothing_the_wrapper_starts_meanwhile() -> None:
+    # bwrap and pasta fork while they set the jail up; a child forked between the
+    # end of the walk and the wrapper's own end used to outlive the stop.
+    marker = f"97{os.getpid()}"
+    for _ in range(5):
+        process = subprocess.Popen(
+            ["/bin/sh", "-c", f"while :; do sleep {marker} & sleep 0.01; done"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        time.sleep(0.1)
+        started = time.monotonic()
+        try:
+            _stop_jail(BoundedCapture(process))
+            assert time.monotonic() - started < 4
+            left = subprocess.run(["pgrep", "-f", f"^sleep {marker}$"], check=False)
+            assert left.returncode == 1
+        finally:
+            subprocess.run(["pkill", "-f", f"^sleep {marker}$"], check=False)
