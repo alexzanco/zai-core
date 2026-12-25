@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from zai_core.sandbox.broker import BrokerDenied, CapabilityBroker
+from zai_core.sandbox.broker import BrokerDenied, CapabilityBroker, encode_json
 
 
 class BrokerProtocolError(ValueError):
@@ -145,7 +145,7 @@ class BrokerServer:
         return json.loads(self._read_exact(connection, size).decode("utf-8"))
 
     def _write_json(self, connection: socket.socket, value: Mapping[str, Any]) -> None:
-        payload = json.dumps(value, separators=(",", ":")).encode("utf-8")
+        payload = encode_json(value)
         if len(payload) > self.max_message_bytes:
             payload = b'{"ok":false,"error":"broker response exceeds byte budget"}'
         if len(payload) > self.max_message_bytes:

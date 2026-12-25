@@ -1,8 +1,12 @@
 import dataclasses
+import json
+import tempfile
+import threading
 from pathlib import Path
 
 import pytest
 
+from zai_core.sandbox import client
 from zai_core.sandbox.broker import (
     Arg,
     BrokerContext,
@@ -11,6 +15,7 @@ from zai_core.sandbox.broker import (
     CapabilitySpec,
 )
 from zai_core.sandbox.broker_results import BrokerResult
+from zai_core.sandbox.broker_server import BrokerServer
 from zai_core.sandbox.jail import AgentExecutionPolicy
 
 # Broker URL checks resolve names; answer them without the network.
@@ -258,7 +263,7 @@ def test_broker_meters_transmitted_json_not_repr(tmp_path: Path) -> None:
             "run-1", "stage-1", "ext-1", frozenset({"1"}), policy.output_path
         ),
         policy=policy,
-        capabilities={"source.get-slice": lambda **_args: _slice("é" * 35)},
+        capabilities={"source.get-slice": lambda **_args: _slice('"' * 80)},
     )
 
     with pytest.raises(BrokerDenied, match="single capability result"):
@@ -460,3 +465,69 @@ def test_a_flag_argument_is_accepted_as_a_bool_and_refused_as_anything_else(
 
     with pytest.raises(BrokerDenied):
         broker.dispatch(_request("source.fetch", **fetch, render="yes"))
+
+
+# Two, three and four bytes per character in UTF-8; six or twelve when escaped.
+@pytest.mark.parametrize("character", ["ü", "漢", "🙂"])
+def test_result_budget_counts_utf8_bytes(tmp_path: Path, character: str) -> None:
+    width = len(character.encode("utf-8"))
+    overhead = len(
+        json.dumps(_slice(""), separators=(",", ":"), ensure_ascii=False).encode()
+    )
+    fits = (512 - overhead) // width
+
+    def broker(text: str) -> CapabilityBroker:
+        policy = dataclasses.replace(
+            _policy(tmp_path), max_result_bytes=512, max_cumulative_result_bytes=1024
+        )
+        return CapabilityBroker(
+            context=BrokerContext(
+                "run-1", "s", "ext-1", frozenset({"1"}), policy.output_path
+            ),
+            policy=policy,
+            capabilities={"source.get-slice": lambda **_args: _slice(text)},
+        )
+
+    request = _request("source.get-slice", source_id="1", offset=0, limit=512)
+    accepted = broker(character * fits)
+    # Refused before: every such character was counted as a \uXXXX escape.
+    assert len(json.dumps(_slice(character * fits))) > 512
+    assert accepted.dispatch(request)["text"] == character * fits
+    assert accepted.budget_remaining()["bytes"] == 1024 - overhead - fits * width
+    with pytest.raises(BrokerDenied, match="single capability result"):
+        broker(character * (fits + 1)).dispatch(request)
+
+
+@pytest.mark.parametrize("text", ["漢字ü🙂" * 8, "broken \ud800 surrogate"])
+def test_broker_socket_sends_utf8_and_the_client_prints_it(
+    tmp_path: Path, monkeypatch, capfdbinary, text: str
+) -> None:
+    policy = dataclasses.replace(
+        _policy(tmp_path), max_result_bytes=512, max_cumulative_result_bytes=1024
+    )
+    broker = CapabilityBroker(
+        context=BrokerContext(
+            "run-1", "s", "ext-1", frozenset({"1"}), policy.output_path
+        ),
+        policy=policy,
+        capabilities={"source.get-slice": lambda **_args: _slice(text)},
+    )
+    stop = threading.Event()
+    with tempfile.TemporaryDirectory() as folder:
+        with BrokerServer(broker, Path(folder) / "s.sock") as server:
+            thread = threading.Thread(target=server.serve_until, args=(stop,))
+            thread.start()
+            try:
+                monkeypatch.setenv("ZAI_CORE_BROKER_SOCKET", str(server.socket_path))
+                code = client.main(
+                    ["get-source-slice", "1", "--offset", "0", "--limit", "99"]
+                )
+            finally:
+                stop.set()
+                thread.join()
+    out = capfdbinary.readouterr().out
+    assert code == 0
+    assert json.loads(out)["result"]["text"] == text
+    if "surrogate" not in text:
+        assert text.encode("utf-8") in out
+        assert b"\\u" not in out

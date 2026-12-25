@@ -76,6 +76,8 @@ allowed set (a misspelt budget would otherwise fall back to its default):
 | `max_cumulative_result_bytes` | no | Default 32768. |
 | `max_wall_time_s` | no | Default 300. |
 
+Both result budgets count the compact UTF-8 JSON the broker sends (0.12.0; before, non-ASCII characters counted as their `\uXXXX` escapes).
+
 Budgets are positive integers; a boolean is refused (`true` is not a budget
 of 1).
 

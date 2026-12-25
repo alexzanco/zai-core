@@ -17,6 +17,19 @@ from zai_core.sandbox.broker_results import BUILTIN_RESULTS, closed_schema_viola
 from zai_core.sandbox.jail import AgentExecutionPolicy
 
 
+def encode_json(value: object) -> bytes:
+    """The bytes the broker meters and sends: UTF-8, not `\\uXXXX` escapes.
+
+    A lone surrogate has no UTF-8 form, so such a payload stays escaped.
+    """
+    try:
+        return json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode(
+            "utf-8"
+        )
+    except UnicodeEncodeError:
+        return json.dumps(value, separators=(",", ":")).encode("ascii")
+
+
 class BrokerDenied(PermissionError):
     """A caller asked for authority outside its assigned stage instance."""
 
@@ -210,7 +223,7 @@ class CapabilityBroker:
 
     def _record(self, result: Mapping[str, object]) -> dict[str, object]:
         try:
-            encoded = json.dumps(dict(result), separators=(",", ":")).encode("utf-8")
+            encoded = encode_json(dict(result))
         except TypeError as exc:
             raise BrokerDenied("capability result is not JSON-serializable") from exc
         if len(encoded) > self.policy.max_result_bytes:
