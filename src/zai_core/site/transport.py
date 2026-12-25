@@ -8,7 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
-from zai_core.errors import IoError
+from zai_core.errors import IoError, ResourceLimitError
 from zai_core.fetch.deadline import Deadline
 from zai_core.fetch.quality import BLOCK_PAGE_SCRIPTS, BLOCK_PAGE_TITLES
 from zai_core.fetch.reader import (
@@ -137,6 +137,10 @@ def default_xml_fetcher(url: str) -> tuple[int, str | None]:
 
     try:
         return fetch_xml(url)
+    except ResourceLimitError as exc:
+        # Too large or too slow reads as unavailable, as for the text fetcher.
+        print(f"warning: {exc.message}", file=sys.stderr)
+        return 0, None
     except IoError as exc:
         if exc.code == "playwright-unavailable":
             print(f"warning: {exc.message}", file=sys.stderr)

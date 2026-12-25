@@ -17,15 +17,18 @@ import contextlib
 import re
 import socket
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from urllib.parse import urlsplit
 
+from zai_core.errors import ResourceLimitError
 from zai_core.netguard import NonPublicHostError, public_addresses
 
 _CONNECT_TIMEOUT_S = 10.0
 _HEAD_TIMEOUT_S = 30.0
 _MAX_HEAD = 256 * 1024
 _CHUNK = 64 * 1024
+# Everything one browser may receive, subresources included.
+MAX_RECEIVED_BYTES = 200 * 1024 * 1024
 _HEAD_END = b"\r\n\r\n"
 _REQUEST_LINE = re.compile(rb"([A-Z]+) (\S+) HTTP/1\.[01]")
 _DROP_FROM_ANSWER = frozenset(
@@ -36,7 +39,11 @@ _DROP_FROM_ANSWER = frozenset(
 class BrowserProxy:
     """Context manager; pass `chromium_args` to the browser it should confine."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, max_bytes: int = MAX_RECEIVED_BYTES) -> None:
+        self._max_bytes = max_bytes
+        self._received = 0
+        # Told once when the budget is used up; no more bytes are passed on.
+        self.on_limit: Callable[[ResourceLimitError], None] = lambda _error: None
         self._listener = socket.create_server(("127.0.0.1", 0), backlog=128)
         self._lock = threading.Lock()
         self._sockets: set[socket.socket] = set()
@@ -95,6 +102,21 @@ class BrowserProxy:
                 with self._lock:
                     self._sockets.discard(sock)
 
+    def _count(self, size: int) -> None:
+        with self._lock:
+            self._received += size
+            received = self._received
+        if received > self._max_bytes:
+            if received - size <= self._max_bytes:
+                self.on_limit(
+                    ResourceLimitError(
+                        "fetch-byte-limit-exceeded",
+                        f"The browser received more than {self._max_bytes} bytes.",
+                        {"allowed_bytes": self._max_bytes},
+                    )
+                )
+            raise OSError("the browser used up its byte budget")
+
     def _serve(self, client: socket.socket) -> None:
         # Any malformed input or broken connection just ends this connection.
         with contextlib.suppress(OSError, ValueError), self._tracked(client):
@@ -150,7 +172,7 @@ class BrowserProxy:
             client.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
             upstream.sendall(rest)
             with _copying(client, upstream):
-                _copy(upstream, client)
+                _copy(upstream, client, self._count)
 
     def _forward(
         self,
@@ -192,8 +214,9 @@ class BrowserProxy:
                     if line.partition(b":")[0].lower() not in _DROP_FROM_ANSWER
                 ]
                 answer.append(b"Connection: close")
+                self._count(len(rest))
                 client.sendall(b"\r\n".join(answer) + _HEAD_END + rest)
-                _copy(upstream, client)
+                _copy(upstream, client, self._count)
 
 
 def _read_head(sock: socket.socket, data: bytes = b"") -> tuple[bytes, bytes]:
@@ -207,9 +230,15 @@ def _read_head(sock: socket.socket, data: bytes = b"") -> tuple[bytes, bytes]:
     return head, rest
 
 
-def _copy(source: socket.socket, target: socket.socket) -> None:
+def _copy(
+    source: socket.socket,
+    target: socket.socket,
+    count: Callable[[int], None] | None = None,
+) -> None:
     with contextlib.suppress(OSError):
         while chunk := source.recv(_CHUNK):
+            if count is not None:
+                count(len(chunk))
             target.sendall(chunk)
 
 

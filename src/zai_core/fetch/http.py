@@ -66,7 +66,7 @@ def http_get(
 
     total = total_timeout
     if total is None:
-        total = max(FETCH_TOTAL_TIMEOUT_S, timeout)
+        total = max(FETCH_TOTAL_TIMEOUT_S, timeout or 0)
     deadline = Deadline(total)
 
     def check_declared_length(hop_url: str, response: httpx.Response) -> None:

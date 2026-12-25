@@ -8,8 +8,9 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 from zai_core.errors import IoError, ResourceLimitError
-from zai_core.fetch.browser_proxy import BrowserProxy
-from zai_core.fetch.deadline import guarded_browser
+from zai_core.fetch.browser_proxy import MAX_RECEIVED_BYTES, BrowserProxy
+from zai_core.fetch.deadline import BrowserWatchdog, guarded_browser
+from zai_core.fetch.http import FETCH_MAX_BYTES
 from zai_core.fetch.quality import JS_REQUIRED_WORD_FLOOR
 from zai_core.netguard import NonPublicHostError, public_addresses
 
@@ -24,8 +25,10 @@ _BLOCK_CLOSE = {
 }
 # What a whole render or XML fetch may take beyond its navigation timeout: the
 # launch, the settle waits and the scroll.
-_RENDER_EXTRA_MS = 45_000
+_RENDER_EXTRA_MS = 30_000
 _XML_EXTRA_MS = 30_000
+XML_MAX_BYTES = 20_000_000
+_DOM_SIZE = "document.documentElement ? document.documentElement.outerHTML.length : 0"
 
 
 @dataclass(frozen=True)
@@ -177,6 +180,64 @@ def _new_visitor_page(browser, stealth):
     return page
 
 
+def _byte_limit(url: str, observed_bytes: int, allowed_bytes: int):
+    return ResourceLimitError(
+        "fetch-byte-limit-exceeded",
+        f"Rendered fetch for {url} exceeded the {allowed_bytes}-byte limit "
+        f"({observed_bytes} bytes observed).",
+        {"url": url, "observed_bytes": observed_bytes, "allowed_bytes": allowed_bytes},
+    )
+
+
+def limit_bytes(
+    page, url: str, proxy: BrowserProxy, watchdog: BrowserWatchdog, max_bytes: int
+) -> None:
+    """Kill the browser once a document, or all it receives, is too large.
+
+    The proxy counts bytes on the wire; Chromium reports them decompressed,
+    while they arrive, so a small compressed body cannot grow past the limit
+    before anything looks at it.
+    """
+    proxy.on_limit = watchdog.trip
+    documents: dict[str, int] = {}
+    total = 0
+
+    def response(event) -> None:
+        if event.get("type") == "Document":
+            documents.setdefault(event["requestId"], 0)
+
+    def data(event) -> None:
+        nonlocal total
+        size = event.get("dataLength", 0)
+        total += size
+        request = event["requestId"]
+        if request in documents:
+            documents[request] += size
+            if documents[request] > max_bytes:
+                watchdog.trip(_byte_limit(url, documents[request], max_bytes))
+        if total > MAX_RECEIVED_BYTES:
+            watchdog.trip(_byte_limit(url, total, MAX_RECEIVED_BYTES))
+
+    session = page.context.new_cdp_session(page)
+    session.on("Network.responseReceived", response)
+    session.on("Network.dataReceived", data)
+    session.send("Network.enable")
+
+
+def _check_dom_size(page, error_type, url: str, max_bytes: int) -> None:
+    """Refuse a DOM a script has grown, before it is copied out of the browser.
+
+    A character is at least a byte. The page can lie here, so the copied text is
+    measured again.
+    """
+    try:
+        size = page.evaluate(_DOM_SIZE)
+    except error_type:
+        return  # navigating; the copy is measured anyway
+    if isinstance(size, int) and size > max_bytes:
+        raise _byte_limit(url, size, max_bytes)
+
+
 def _content_after_navigation(page, error_type, *, timeout_ms: int) -> str:
     """Read the DOM once any in-flight navigation has landed and parsed.
 
@@ -236,7 +297,9 @@ def _visible_words(html: str) -> int:
     return len(" ".join(text).split())
 
 
-def _settle_thin_page(page, error_type, *, html: str, timeout_ms: int) -> str:
+def _settle_thin_page(
+    page, error_type, *, html: str, timeout_ms: int, check=lambda: None
+) -> str:
     """Give a thin document a bounded chance to fill or replace itself.
 
     `load` is the shell's event, not the page's. A government site once answered with an
@@ -256,6 +319,7 @@ def _settle_thin_page(page, error_type, *, html: str, timeout_ms: int) -> str:
     while waited < timeout_ms:
         page.wait_for_timeout(_THIN_PAGE_POLL_MS)
         waited += _THIN_PAGE_POLL_MS
+        check()
         html = _content_after_navigation(page, error_type, timeout_ms=timeout_ms)
         if _visible_words(html) >= JS_REQUIRED_WORD_FLOOR:
             break
@@ -290,9 +354,12 @@ def render(
     """Render `url` in headless Chromium.
 
     `timeout_ms` limits the navigation. `total_timeout_ms` limits the whole
-    render (default: `timeout_ms` plus 45 seconds); at the deadline the browser
+    render (default: `timeout_ms` plus 30 seconds); at the deadline the browser
     is killed and `ResourceLimitError` `fetch-deadline-exceeded` is raised.
+    `max_bytes` limits the document and the rendered DOM (default 50 MiB).
     """
+    if max_bytes is None:
+        max_bytes = FETCH_MAX_BYTES
     if total_timeout_ms is None:
         total_timeout_ms = timeout_ms + _RENDER_EXTRA_MS
     try:
@@ -304,7 +371,7 @@ def render(
 
     with (
         BrowserProxy() as proxy,
-        guarded_browser(url, proxy.port, total_timeout_ms / 1000),
+        guarded_browser(url, proxy.port, total_timeout_ms / 1000) as watchdog,
     ):
         playwright = None
         browser = None
@@ -313,34 +380,33 @@ def render(
             playwright = sync_playwright().start()
             browser = _launch(playwright, proxy)
             page = _new_visitor_page(browser, Stealth())
+            limit_bytes(page, url, proxy, watchdog, max_bytes)
+
+            def check() -> None:
+                _check_dom_size(page, PlaywrightError, url, max_bytes)
+
             response = page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
             try:
                 page.wait_for_load_state("load", timeout=min(timeout_ms, 10_000))
             except Exception:
                 pass
+            check()
             html = _content_after_navigation(
                 page, PlaywrightError, timeout_ms=min(timeout_ms, 10_000)
             )
             html = _settle_thin_page(
-                page, PlaywrightError, html=html, timeout_ms=_THIN_PAGE_SETTLE_MS
+                page, PlaywrightError, html=html, timeout_ms=_THIN_PAGE_SETTLE_MS,
+                check=check,
             )
             if scroll:
                 _scroll_to_bottom(page, steps=scroll_steps, pause_ms=scroll_pause_ms)
+                check()
                 html = _content_after_navigation(
                     page, PlaywrightError, timeout_ms=min(timeout_ms, 10_000)
                 )
             observed_bytes = len(html.encode("utf-8"))
-            if max_bytes is not None and observed_bytes > max_bytes:
-                raise ResourceLimitError(
-                    "fetch-byte-limit-exceeded",
-                    f"Rendered fetch for {url} exceeded the {max_bytes}-byte limit "
-                    f"({observed_bytes} bytes observed).",
-                    {
-                        "url": url,
-                        "observed_bytes": observed_bytes,
-                        "allowed_bytes": max_bytes,
-                    },
-                )
+            if observed_bytes > max_bytes:
+                raise _byte_limit(url, observed_bytes, max_bytes)
             return RenderedPage(
                 html=html,
                 status_code=response.status if response is not None else 0,
@@ -398,12 +464,16 @@ def _settle_document_response(page, response, *, timeout_ms: int):
 
 
 def fetch_xml(
-    url: str, *, timeout_ms: int = 30_000, total_timeout_ms: int | None = None
+    url: str,
+    *,
+    timeout_ms: int = 30_000,
+    total_timeout_ms: int | None = None,
+    max_bytes: int = XML_MAX_BYTES,
 ) -> tuple[int, str | None]:
     """Fetch raw XML bytes before Chromium can apply its XSLT viewer.
 
     `total_timeout_ms` limits the whole call (default: `timeout_ms` plus 30
-    seconds).
+    seconds). A document over `max_bytes` raises `ResourceLimitError`.
     """
     if total_timeout_ms is None:
         total_timeout_ms = timeout_ms + _XML_EXTRA_MS
@@ -416,7 +486,7 @@ def fetch_xml(
 
     with (
         BrowserProxy() as proxy,
-        guarded_browser(url, proxy.port, total_timeout_ms / 1000),
+        guarded_browser(url, proxy.port, total_timeout_ms / 1000) as watchdog,
     ):
         playwright = None
         browser = None
@@ -425,6 +495,7 @@ def fetch_xml(
             playwright = sync_playwright().start()
             browser = _launch(playwright, proxy)
             page = _new_visitor_page(browser, Stealth())
+            limit_bytes(page, url, proxy, watchdog, max_bytes)
             response = page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
             response = _settle_document_response(
                 page, response, timeout_ms=_THIN_PAGE_SETTLE_MS
@@ -432,6 +503,8 @@ def fetch_xml(
             status_code = response.status if response is not None else 0
             # Chromium may transform XML into its XSLT viewer after this point.
             body = response.body() if response is not None else None
+            if body and len(body) > max_bytes:
+                raise _byte_limit(url, len(body), max_bytes)
             return (
                 status_code,
                 body.decode("utf-8", errors="replace") if body else None,

@@ -233,7 +233,8 @@ from zai_core.fetch import browser_proxy, playwright_provider
 for module in (browser_proxy, playwright_provider):
     module.public_addresses = lambda host, port=None: ["127.0.0.1"]
 function = getattr(playwright_provider, sys.argv[1])
-options = {"timeout_ms": 3000}
+# The navigation timeout is far off, so only the total deadline can end the call.
+options = {"timeout_ms": 60_000}
 if "total_timeout_ms" in inspect.signature(function).parameters:
     options["total_timeout_ms"] = 5000
 started = time.monotonic()
@@ -283,7 +284,7 @@ def test_a_busy_page_ends_at_the_deadline_and_leaves_no_browser(
     assert code, f"still running after {HUNG_AFTER_S:.0f} s"
     if code == "playwright-unavailable":
         pytest.skip("Chromium is not installed")
-    assert code in ("fetch-deadline-exceeded", "playwright-xml-fetch-failed")
+    assert code == "fetch-deadline-exceeded"
     assert elapsed < 5 + SLACK_S
     assert left == []
 

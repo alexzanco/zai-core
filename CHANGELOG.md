@@ -15,6 +15,15 @@ text.
   error code `fetch-deadline-exceeded`.
 - Counting the words of a rendered page is linear; a page full of unclosed
   `<script` strings stalled every render (REV2-R2-009).
+- `fetch_xml` had no byte limit and `render` applied its limit only after the whole
+  DOM was in Python (REV2-R2-010). Both now stop at the limit; `render` without
+  `max_bytes` is limited to 50 MiB, and one browser to 200 MB received.
+- PDF, docx, epub and zip conversion runs in a child process with memory and time
+  limits (REV2-R3-002, REV2-R3-003). `extract_pdf_sections` releases each page and
+  takes `max_pages` and `max_chars`. Behaviour change: a limit, markitdown's own
+  included, raises `ResourceLimitError`; before, `extract_via_markitdown` returned
+  empty text for a PDF over markitdown's character budget.
+- Deeply nested HTML no longer costs the square of its depth (REV2-R3-008).
 
 ## 0.10.2 — 2026-12-25
 

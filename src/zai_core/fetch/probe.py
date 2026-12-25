@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from zai_core.errors import IoError
 from zai_core.fetch.deadline import Deadline, deadline_error
-from zai_core.fetch.http import UA
+from zai_core.fetch.http import FETCH_TOTAL_TIMEOUT_S, UA
 from zai_core.fetch.reader import ACCEPT_ENCODING, open_url
 
 
@@ -59,7 +59,9 @@ def probe_url(
 
     from zai_core.fetch.public_transport import PublicOnlyTransport
 
-    total = 2 * timeout if total_timeout is None else total_timeout
+    total = total_timeout
+    if total is None:
+        total = 2 * timeout if timeout else FETCH_TOTAL_TIMEOUT_S
     deadline = Deadline(total)
     try:
         with (

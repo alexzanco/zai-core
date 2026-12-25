@@ -8,6 +8,7 @@ from urllib.parse import urljoin
 from selectolax.parser import HTMLParser
 
 from zai_core.fetch.extract import decode_html_bytes
+from zai_core.fetch.nesting import cap_depth
 
 
 @dataclass(frozen=True)
@@ -39,7 +40,7 @@ def _meta(tree: HTMLParser, key: str) -> str | None:
 
 def extract_page_metadata(html: bytes, base_url: str) -> PageMetadata:
     """Extract declared metadata without language detection or extras."""
-    tree = HTMLParser(decode_html_bytes(html))
+    tree = HTMLParser(cap_depth(decode_html_bytes(html)))
     title_node = tree.css_first("title")
     title = _clean(title_node.text(strip=True) if title_node else None)
     html_node = tree.css_first("html")

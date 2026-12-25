@@ -63,7 +63,7 @@ if it uses the jail).
   120, or `timeout` when longer), `probe_url` (default twice `timeout`),
   `zai_core.site.transport.default_fetch_text` (60) and
   `default_resolve_base_url` (30). `total_timeout_ms` on the headless, XML and
-  headed renders (default: the navigation timeout plus 45, 30 and 45 seconds;
+  headed renders (default: the navigation timeout plus 30, 30 and 45 seconds;
   headed adds the challenge and captcha waits). At the deadline sockets are shut
   down or the browser and its child processes are killed. `http_get`,
   `fetch_url` and the renders raise `ResourceLimitError` with code
@@ -71,6 +71,22 @@ if it uses the jail).
   cause; `default_fetch_text` returns status 0 and `default_resolve_base_url`
   the URL it was given. `fetch_url` has no limit of its own: each request and
   render inside it has one.
+  Size and memory limits (0.11.0). A limit reached raises `ResourceLimitError`;
+  nothing is cut off silently. `render_url`, the headed render and
+  `playwright_provider.render` limit the document and the rendered DOM
+  (`max_bytes`, now 50 MiB when not given), `fetch_xml` the document
+  (`max_bytes`, default 20 MB); one browser receives at most 200 MB:
+  `fetch-byte-limit-exceeded`. The default site XML fetcher reports these and the
+  deadline as status 0 with a warning. PDF, docx, epub and zip conversion
+  (`fetch_url`, `extract_via_markitdown`, `zai_core.fetch.pdf.extract_pdf_sections`)
+  runs in a child process without the host's environment, limited to 350 MB of
+  resident memory (`conversion-memory-limit-exceeded`) and 300 seconds
+  (`conversion-time-limit-exceeded`); markitdown's own budgets give
+  `conversion-text-limit-exceeded` and `conversion-archive-limit-exceeded`.
+  `extract_pdf_sections` takes `max_pages` (2000, `pdf-page-limit-exceeded`) and
+  `max_chars` (10,000,000, `conversion-text-limit-exceeded`). The child limits
+  resources; it is not a sandbox. `extract_html` and `extract_page_metadata`
+  stop nesting elements deeper than 256 and keep their text.
   0.9.0 compatible additions: `FetchResult` has `final_url` (the URL after
   redirects; the request URL when the transport reports none), `rendered`
   (`True` only when the kept bytes came from a Playwright render, never when the

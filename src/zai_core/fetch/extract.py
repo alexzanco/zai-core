@@ -10,6 +10,9 @@ from html.parser import HTMLParser as StdlibHTMLParser
 from io import BytesIO
 from typing import Any
 
+from zai_core.fetch.convert_child import run_conversion
+from zai_core.fetch.nesting import cap_depth
+
 try:
     from selectolax.parser import HTMLParser
 except ModuleNotFoundError:  # pragma: no cover - exercised only without deps
@@ -302,27 +305,27 @@ def _readability_markdown(html: str) -> str:
 
 
 def extract_via_markitdown(data: bytes, *, file_extension: str) -> ExtractionResult:
-    """Extract markdown from a binary/document payload via markitdown."""
-    from markitdown import MarkItDown
+    """Extract markdown from a binary/document payload via markitdown.
 
+    The conversion runs in a child process with memory and time limits; a limit
+    reached raises `ResourceLimitError`.
+    """
     extension = file_extension.strip().lower()
     if not extension:
         extension = ".bin"
     elif not extension.startswith("."):
         extension = f".{extension}"
 
-    try:
-        converter = MarkItDown(enable_plugins=False)
-        result = converter.convert_stream(BytesIO(data), file_extension=extension)
-    except Exception:
+    converted = run_conversion(data, {"mode": "markitdown", "extension": extension})
+    if "error" in converted:
         markdown = ""
         title = None
     else:
-        markdown = (result.markdown or "").strip()
+        markdown = converted["markdown"].strip()
         if extension == ".pdf" and markdown.lstrip().startswith("%PDF-"):
             markdown = ""
-        result_title = getattr(result, "title", None)
-        title = _normalize_text(str(result_title)) if result_title else None
+        result_title = converted["title"]
+        title = _normalize_text(result_title) if result_title else None
         if title is None:
             title = next(
                 (
@@ -407,6 +410,8 @@ def extract_html(html: str) -> ExtractionResult:
     passes the MAIN_CONTENT_WORD_RATIO guard. The tag walk remains the last
     resort when markitdown fails entirely.
     """
+    # Every pass below costs the square of the element depth.
+    html = cap_depth(html)
     try:
         baseline = _markitdown_markdown(html)
     except Exception:
