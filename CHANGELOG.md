@@ -4,7 +4,7 @@ What changed in `zai-core` (named `zanco` before 0.8.0) and when it was proven. 
 incompatible changes; [PUBLIC-API.md](PUBLIC-API.md) has the full interface
 text.
 
-## 0.10.1 — UNRELEASED
+## 0.10.1 — 2026-12-25
 
 Security fixes. Upgrade if you fetch URLs you do not control.
 
