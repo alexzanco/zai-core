@@ -159,7 +159,7 @@ def write_private(path: Path, text: str) -> None:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=".zai-core-setup-")
     try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as handle:
             os.fchmod(handle.fileno(), 0o600)
             handle.write(text)
             handle.flush()
@@ -195,11 +195,12 @@ def _read_secret_file(path: Path, label: str) -> str:
     return _clean_secret(path.read_text(encoding="utf-8"), label)
 
 
-def _supervisor_bin() -> str:
-    sibling = Path(sys.executable).parent / "zai-core-sandbox"
-    if sibling.is_file():
-        return str(sibling)
-    return shutil.which("zai-core-sandbox") or "zai-core-sandbox"
+SUPERVISOR_NOTE = """\
+Set supervisorBin yourself (or supervisor_bin on a node) to your own supervisor
+executable: the one that gives the jail its broker. `zai-core-sandbox` alone has
+none and refuses every run, so setup does not write it. Until it is set, the
+plugin refuses jailed nodes. See docs/quickstart.md and
+examples/hello-note/supervisor.py."""
 
 
 def archon_snippet(auth: str, key_path: Path | None, token_path: Path | None) -> str:
@@ -208,28 +209,57 @@ def archon_snippet(auth: str, key_path: Path | None, token_path: Path | None) ->
         lines += ["    auth: api-key", f"    apiKeyPath: {key_path}"]
     else:
         lines += ["    auth: subscription-relay", f"    oauthTokenPath: {token_path}"]
-    lines.append(f"    supervisorBin: {_supervisor_bin()}")
     return "\n".join(lines) + "\n"
 
 
 def patch_archon_config(existing: str | None, snippet: str) -> str | None:
     """Add the claude-cli block to Archon's config; None when it needs a human.
 
-    Conservative on purpose: no YAML round trip (it would drop comments). If an
-    ``assistants.claude-cli`` entry already exists it is left alone.
+    Conservative on purpose: no YAML round trip (it would drop comments). The
+    block is inserted with the indentation the file already uses, so no other
+    key moves. If an ``assistants.claude-cli`` entry exists it is left alone, and
+    so is a file whose layout this cannot be sure of.
     """
     if existing is None:
         return "assistants:\n" + snippet
     lines = existing.splitlines(keepends=True)
-    if any(line.startswith("  claude-cli:") for line in lines):
-        return None
-    for index, line in enumerate(lines):
-        if line.rstrip() == "assistants:":
-            return "".join([*lines[: index + 1], snippet, *lines[index + 1 :]])
-    if any(line.startswith("assistants:") for line in lines):
-        return None  # flow style or trailing content: do not guess
-    tail = "" if existing.endswith("\n") or not existing else "\n"
-    return existing + tail + "assistants:\n" + snippet
+    starts = [i for i, line in enumerate(lines) if line.startswith("assistants:")]
+    if not starts:
+        tail = "" if existing.endswith("\n") or not existing else "\n"
+        return existing + tail + "assistants:\n" + snippet
+    index = starts[0]
+    if len(starts) > 1 or lines[index].rstrip() != "assistants:":
+        return None  # duplicate, flow style or trailing content: do not guess
+    width = None
+    for line in lines[index + 1 :]:
+        text = line.strip()
+        if not text or text.startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if line[indent] == "\t":
+            return None
+        if indent == 0:
+            if text.startswith("-") and width is None:
+                return None  # a list, not a mapping
+            break
+        if width is None:
+            width = indent
+        if indent < width:
+            return None
+        if indent == width:
+            key = text.partition(":")[0].strip().strip("\"'")
+            if key == "claude-cli" or text.startswith(("-", "{", "<<")):
+                return None
+    width = width or 2
+    block = "".join(
+        " " * (width * ((len(line) - len(line.lstrip(" "))) // 2)) + line.lstrip(" ")
+        for line in snippet.splitlines(keepends=True)
+    )
+    newline = "\r\n" if lines[index].endswith("\r\n") else "\n"
+    head = lines[index].rstrip("\r\n") + newline
+    return "".join(
+        [*lines[:index], head, block.replace("\n", newline), *lines[index + 1 :]]
+    )
 
 
 class Prompter:
@@ -391,14 +421,22 @@ def _archon_config(
     ).expanduser()
     snippet = archon_snippet(auth, key_path, token_path)
     try:
-        existing = path.read_text(encoding="utf-8") if path.exists() else None
-    except OSError as exc:
+        # newline="" keeps CRLF files as they are.
+        existing = None
+        if path.exists():
+            with path.open(encoding="utf-8", newline="") as handle:
+                existing = handle.read()
+    except (OSError, UnicodeDecodeError) as exc:
         raise SetupError(f"cannot read {path}: {exc}") from exc
     updated = patch_archon_config(existing, snippet)
     ui.say(f"\nArchon plugin config ({path}):")
     if updated is None:
-        ui.say("  assistants.claude-cli already exists; set these keys yourself:")
+        ui.say(
+            "  Not edited: assistants.claude-cli exists already, or the layout is "
+            "one setup\n  will not change. Set these keys under assistants yourself:"
+        )
         ui.say(snippet)
+        ui.say(SUPERVISOR_NOTE)
         return
     diff = difflib.unified_diff(
         (existing or "").splitlines(keepends=True),
@@ -409,15 +447,19 @@ def _archon_config(
     ui.say("".join(diff) or snippet)
     if not ui.confirm("Write this change?", False):
         ui.say("Config not changed. Add the snippet above when you are ready.")
+        ui.say(SUPERVISOR_NOTE)
         return
+    mode = path.stat().st_mode & 0o777 if existing is not None else 0o600
     if existing is not None:
         backup = path.with_name(path.name + ".zai-core-setup.bak")
-        shutil.copyfile(path, backup)
+        # Never more readable than the original: it can hold secrets.
+        write_private(backup, existing)
+        os.chmod(backup, mode)
         ui.say(f"Backed up the previous file to {backup}")
-    mode = path.stat().st_mode & 0o777 if path.exists() else 0o600
     write_private(path, updated)
     os.chmod(path, mode)
     ui.say("Wrote the plugin config.")
+    ui.say(SUPERVISOR_NOTE)
 
 
 def build_parser() -> argparse.ArgumentParser:

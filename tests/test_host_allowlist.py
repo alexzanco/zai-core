@@ -328,7 +328,7 @@ def test_a_real_jail_reaches_the_listed_host_and_nothing_else(tmp_path, listed_h
     assert seen["own_loopback"] == "connected"
     reached = {k: v for k, v in seen["blocked"].items() if not v.startswith("error: ")}
     assert reached == {}
-    assert result.refused_hosts == ("example.org:443", "api.example.com:80")
+    assert result.refused_hosts == ["example.org:443", "api.example.com:80"]
     assert listed_host == ["api.example.com"]
 
 

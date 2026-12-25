@@ -38,7 +38,9 @@ What the design guarantees:
 - Network classes are explicit: `none`, `egress` (private network namespace, with
   nftables rules that block private, loopback and host addresses), `allowlist`
   (the same namespace, but only the hosts the policy names, on port 443, through a
-  proxy outside the jail) and `host`.
+  proxy outside the jail) and `host`, which needs a second opt-in
+  (`allow_host_network`) because it exposes host loopback services and abstract
+  unix sockets to the jail.
   Missing tooling is an error before launch, not a fallback to the host network.
 - Fetching (`zai_core.fetch`, `zai_core.site`) connects only to public addresses,
   checked per connection, redirects and browser traffic included. The browser

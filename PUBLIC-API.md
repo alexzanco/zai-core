@@ -297,15 +297,13 @@ if it uses the jail).
   internal errors (`CHECK_EXECUTION_ERROR`, `JUDGE_EXECUTION_ERROR`,
   `JUDGE_ENGINE_UNAUTHENTICATED`, `JUDGE_UNSAFE_WORKDIR`) with the check id and
   error type, and the broker's byte budgets count the UTF-8 it sends, no longer
-  `\uXXXX` escapes. For AGY `--print` with a private capture
-
-  `BrokerResult` is a closed base class for consumer models.
+  `\uXXXX` escapes.
   `CapabilityBroker(call_log=...)` (0.12.0, optional) is called once per
   dispatched request, after it was served or refused, with a mapping of `at`,
   `runId`, `externalId`, `capability`, `arguments`, `ok` and, for a failure,
   `error`. Arguments are the author's own, unredacted. An exception from the
-  log is a `RuntimeWarning` and does not change the call's result. For AGY `--print` with a private capture
-  root, `run_supervised` watches a completed final transcript response and allows
+  log is a `RuntimeWarning` and does not change the call's result. For AGY `--print` with a
+  private capture root, `run_supervised` watches a completed final transcript response and allows
   `turn_exit_grace_s` (default 20 seconds) for normal exit. A stalled process is
   reaped and returns `SupervisorResult.status == "AUTHOR_TURN_EXIT_STALLED"` with
   a short reason. Probe failures return `SANDBOX_FAIL_CLOSED`. Broker failure and
@@ -355,6 +353,25 @@ file and is opened without following a symlink; anything else is a refused run
 (`SANDBOX_FAIL_CLOSED`). The jail gets a private read-only copy, never a
 descriptor of the host file. A consumer's own supervisor executable that wants to
 serve long prompts must accept the flag and pass it on as `stdin_path`.
+
+Since 0.12.0 (**incompatible** where marked):
+
+- **Incompatible:** `SupervisorPolicy.from_file` and `run_supervised` refuse a
+  `run_id`, `stage` or `item_key` that is not one path segment, and an
+  `rw_output` that is not below `output_root` (default: the packet's folder).
+- **Incompatible:** `AgentExecutionPolicy.validate` refuses a broad
+  `output_path`, and `network_class="host"` without `allow_host_network=True`.
+- `SupervisorPolicy` has optional `output_root` and `engine` fields. Without
+  `engine` the command's file name still decides agy stall detection; that
+  fallback is deprecated and goes at 1.0.
+- `SupervisorPolicy.from_file` and `run_supervised` raise `SupervisorError` for a
+  refused policy or capture root. `zai-core-sandbox` reports it as
+  `SANDBOX_FAIL_CLOSED`, exit 2; your own executable should do the same.
+- Seeded files are removed after each run. A run with `reuse_capture_root` copies
+  them in again from the same host files.
+- **Incompatible:** `claude_auth.relay_credential` returns `None` only when there
+  is no `config.json`; `token_accounting.collect` raises `ValueError` for a
+  database whose usage rows it cannot read.
 
 ## Fetch outcomes
 

@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from zai_core._agy import APP_DIR, TOKEN_NAME, UNIFIED_TOKEN_NAME
 from zai_core.claude_auth import SETUP_HINT as CLAUDE_SETUP_HINT
 from zai_core.claude_auth import TOKEN_ENV as CLAUDE_TOKEN_ENV
 from zai_core.claude_auth import claude_oauth_token, relay_credential
@@ -175,10 +176,10 @@ def _antigravity_token_file() -> Path:
     the legacy file. The legacy name wins while it exists, and it is the one
     named when neither does.
     """
-    legacy = Path.home() / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
+    legacy = Path.home() / APP_DIR / TOKEN_NAME
     if legacy.exists() or legacy.is_symlink():
         return legacy
-    unified = legacy.with_name("antigravity-oauth-token-unified")
+    unified = legacy.with_name(UNIFIED_TOKEN_NAME)
     return unified if unified.exists() or unified.is_symlink() else legacy
 
 
