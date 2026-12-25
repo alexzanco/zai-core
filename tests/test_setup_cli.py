@@ -65,7 +65,8 @@ def test_non_interactive_api_key_stores_0600_selects_relay_and_prints_no_secret(
     patched = archon.read_text()
     assert "defaultAssistant: agy" in patched and "    model: m\n" in patched
     assert f"  claude-cli:\n    auth: api-key\n    apiKeyPath: {key}\n" in patched
-    assert "supervisorBin:" in patched and KEY not in patched
+    assert "supervisorBin" not in patched and KEY not in patched
+    assert "supervisorBin" in out.out and "refuses every run" in out.out
     assert (home / "archon.yaml.zai-core-setup.bak").exists()
     assert "relay" in out.out and "rotate" in out.out
 

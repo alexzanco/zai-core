@@ -61,24 +61,32 @@ def config_dir() -> Path:
 def relay_credential() -> CredentialSpec | None:
     """The credential `zai-core setup` chose for relaying, or None for pass-through.
 
-    None keeps the original behaviour (the setup token enters the jail), which
-    is unprotected. The selection is explicit: files in the config directory
-    alone select nothing, so choosing the subscription relay is never implicit.
+    None, only when there is no config.json, keeps the original behaviour (the
+    setup token enters the jail), which is unprotected. A file that cannot be
+    read or names no `auth` raises `PolicyError`. The selection is explicit: files
+    in the config directory alone select nothing, so choosing the subscription
+    relay is never implicit.
     """
+    path = config_dir() / CONFIG_FILE_NAME
     try:
-        raw = json.loads((config_dir() / CONFIG_FILE_NAME).read_text("utf-8"))
-    except (OSError, ValueError):
-        return None
-    if not isinstance(raw, dict):
-        return None
-    auth = raw.get("auth")
+        raw = json.loads(path.read_text("utf-8"))
+    except FileNotFoundError as exc:
+        if not path.is_symlink():
+            return None
+        raise PolicyError(f"{path} is a broken link; run `zai-core setup`") from exc
+    except (OSError, ValueError) as exc:
+        # Never "no relay": that would pass the real credential into the jail.
+        raise PolicyError(
+            f"cannot read {path}: {exc}; fix it or run `zai-core setup`"
+        ) from exc
+    auth = raw.get("auth") if isinstance(raw, dict) else None
     if auth == AUTH_API_KEY:
         return CredentialSpec(KIND_API_KEY, config_dir() / API_KEY_FILE_NAME)
     if auth == AUTH_SETUP_TOKEN_RELAY:
         return CredentialSpec(KIND_SETUP_TOKEN, config_dir() / SETUP_TOKEN_FILE_NAME)
-    if auth is not None:
-        raise PolicyError(f"unknown auth {auth!r} in {config_dir() / CONFIG_FILE_NAME}")
-    return None
+    if auth is None:
+        raise PolicyError(f'{path} has no "auth" key; run `zai-core setup`')
+    raise PolicyError(f"unknown auth {auth!r} in {path}")
 
 
 def token_file() -> Path:
