@@ -140,6 +140,14 @@ unmodified Claude Code binary with their own subscription. Whether a local relay
 for your own token is on the allowed side is not settled. The API key is the
 default, and the subscription relay needs an explicit choice.
 
+## Personal data
+
+If your documents contain personal data, you decide why and how it is processed:
+you, the operator, are the controller. Stage only what the task needs. Whatever a
+step or a judge reads is sent to the model provider you configured. zai-core
+keeps verdicts, reports and judge output on your disk and does not delete them,
+so set and enforce your own retention period. This is not legal advice.
+
 ## Documentation
 
 - [docs/quickstart.md](docs/quickstart.md): zero to a first gated run

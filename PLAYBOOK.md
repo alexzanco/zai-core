@@ -7,9 +7,10 @@ decision. The repo also holds the
 v1 contract schemas (`contracts/`) and, from consumer milestone 1 onward, the
 importable Python library (`zai-core`) that implements them.
 
-The stack this assumes: **Archon** orchestrates (loop nodes, resume, UI),
-**agent CLIs** on existing subscriptions execute all intelligent work
-(Claude Code / Codex / Antigravity, headless), and each **module CLI**
+The stack this assumes: **Archon** orchestrates (loop groups, resume, UI),
+**agent CLIs** execute all intelligent work (Claude Code / Codex /
+Antigravity, headless; model access is an API key by default, and relaying a
+subscription is opt-in, see [README](README.md#credentials)), and each **module CLI**
 (`prov`, `kb`, …) owns its canonical SQLite store and all guarantees.
 
 ## The one sentence
@@ -49,8 +50,8 @@ boundaries real where required.
    reason list), stored in the state tables and passed as data. No
    conversational state is ever load-bearing.
 7. **The judge-runner is the single sanctioned LLM call site in repo code.**
-   It shells out to headless agent CLIs on existing subscriptions — never
-   API keys. All other repo code stays deterministic.
+   It shells out to headless agent CLIs, never to a model API itself. All
+   other repo code stays deterministic.
 8. **Rubrics are module domain knowledge, earned one logged miss at a
    time.** The backbone defines the rubric format and runner; which rubrics
    a module runs is that module's decision, made when a human catches a
@@ -135,11 +136,15 @@ a boundary that should not exist. (2026-07-19 decision.)
 
 ## The revision loop
 
-Archon loop nodes provide the mechanics (`max_iterations`,
-`fresh_context: true`, `until_bash`); the contract is:
+An Archon `loop_group` provides the mechanics (`max_iterations`,
+`on_exhausted`, `fresh_context: true`, `until_bash`). Its body is the author as
+a command or prompt node, which carries the `sandbox:` jail settings, followed
+by a bash node that runs the gate; `until_bash` reads that node's verdict.
+[examples/hello-note](examples/hello-note/.archon/workflows/hello-note.yaml) is
+a working instance. Do not use a `loop:` node for a jailed author: Archon
+ignores `sandbox` on `loop:` nodes. The contract is:
 
-- `until_bash` is one line: the gate command. All gate logic lives in the
-  CLI. (No Python heredocs in workflow YAML — that is logic trapped in the
+- The gate is one command. All gate logic lives in the CLI. (No Python heredocs in workflow YAML — that is logic trapped in the
   engine.)
 - On red, the next iteration is a **fresh session running the same author
   skill in revise mode**: inputs = current draft + **all** verdict reports
@@ -183,7 +188,8 @@ Archon loop nodes provide the mechanics (`max_iterations`,
   into AGY on the host first); the rest of `~/.gemini` is not mounted. The
   `claude` judge reads a `claude setup-token` token from
   `~/.config/claude/oauth-token`, or `CLAUDE_OAUTH_TOKEN_FILE` /
-  `CLAUDE_CODE_OAUTH_TOKEN` when set.
+  `CLAUDE_CODE_OAUTH_TOKEN` when set. After `zai-core setup` it uses the stored
+  credential through the relay instead, an API key by default.
 
 ## Rubrics
 
@@ -218,8 +224,8 @@ gate. Never fork the prompt.
    the module's registry. Rubrics only for logged misses.
 4. Implement the commit verbs with verdict-refusal (library helper).
 5. Wire the Archon YAML: thin nodes only — a prompt-file reference or a
-   one-line command. Loop nodes: `until_bash` = the gate command,
-   `fresh_context: true`, bounded iterations.
+   one-line command. Revision loop: a `loop_group` with the jailed author and
+   the gate as its body, `fresh_context: true`, bounded iterations.
 6. Run one item end-to-end by hand (skill form) before running the
    workflow. Then run the workflow on one item. Then batch.
 7. Anything surprising → one paragraph in the module's DECISIONS.md.
@@ -230,7 +236,8 @@ When a module migrates onto the backbone, append two decision paragraphs:
 
 - **LLM call site.** "No LLM calls in repo code" is amended: the zai-core
   judge-runner, invoked inside `gate run`, is the single sanctioned LLM
-  call site. It uses headless agent CLIs on existing subscriptions only.
+  call site. It uses headless agent CLIs only, with an API key by default;
+  relaying a subscription is opt-in.
 - **Import over copy-trim, for the backbone only.** Copy-trim remains the
   rule for pattern-source repos. The zai-core library is imported (uv path
   dependency while v1 is soft; git tag pin after the freeze). Shared

@@ -4,7 +4,8 @@ The adapter is the single seam between zai-core and any LLM execution. It is
 used by the judge-runner (inside `gate run`) and available to nothing else
 in module repo code (playbook principle 7). Every execution is a fresh
 process — a clean session by construction. Adapters shell out to headless
-agent CLIs running on existing subscriptions; API keys are out of contract.
+agent CLIs, never to a model API from repo code. The CLI's model access is an
+API key by default; relaying a subscription is opt-in (see the README).
 
 ## Interface
 

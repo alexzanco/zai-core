@@ -239,7 +239,10 @@ Breaking, no shim:
   alias package.
 - Console scripts: `zanco` is `zai-core`, `zanco-sandbox` is `zai-core-sandbox`,
   `zanco-gate-inventory` is `zai-core-gate-inventory`. `stage` and `zfetch` keep
-  their names. A consumer's `supervisorBin` must point at `zai-core-sandbox`.
+  their names. A consumer's `supervisorBin` must point at its own supervisor
+  executable: `zai-core-sandbox` on its own refuses every run, because it has no
+  consumer broker factory to call. See
+  [examples/hello-note/supervisor.py](examples/hello-note/supervisor.py).
 - `ZancoError` is `ZaiCoreError`.
 - Provenance keys written by `zai_core.provenance.collect` are `zaiCoreVersion`,
   `zaiCoreCodeSha` and `zaiCoreCodeDirty` (were `zanco*`).
