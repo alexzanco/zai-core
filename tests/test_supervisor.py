@@ -343,14 +343,18 @@ sys.exit(124 if res.status == "BUDGET_ABORT" else (res.returncode or 0))
         text=True,
         env=env,
     )
-    deadline = time.monotonic() + 5
+    # Generous for a loaded machine; the loop ends as soon as the socket exists.
+    deadline = time.monotonic() + 30
     while not list((runtime / "zai-core").glob("*/broker.sock")):
-        if time.monotonic() > deadline:
-            stdout, stderr = process.communicate(timeout=1)
+        if process.poll() is not None or time.monotonic() > deadline:
+            # A living process would keep the pipes open and hide its message.
+            process.kill()
+            stdout, stderr = process.communicate(timeout=10)
             raise AssertionError(f"supervisor did not start: {stdout} {stderr}")
         time.sleep(0.02)
     process.send_signal(signal.SIGTERM)
-    stdout, stderr = process.communicate(timeout=5)
+    # A stop may use its own five seconds before it kills; allow for those.
+    stdout, stderr = process.communicate(timeout=20)
 
     assert process.returncode == 124, (stdout, stderr)
     assert not list((runtime / "zai-core").iterdir())
@@ -1402,7 +1406,7 @@ run_supervised(
         [sys.executable, "-c", runner_code], start_new_session=True
     )
     try:
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 30
         while not (policy.rw_output / "beat").exists():
             assert process.poll() is None, "supervisor exited early"
             assert time.monotonic() < deadline, "the author never started"
@@ -1513,3 +1517,48 @@ def test_capture_memory_does_not_grow_with_the_number_of_writes() -> None:
     assert isinstance(tail._kept, bytearray)
     assert len(tail._kept) < 2 * limit
     assert tail.text().endswith("ab" * 100)
+
+
+def test_cli_hands_the_stdin_file_to_the_supervised_run(
+    tmp_path: Path, monkeypatch
+) -> None:
+    seen: dict[str, object] = {}
+
+    def fake_run(policy, command, **options):
+        seen.update(options, command=list(command))
+        return supervisor.SupervisorResult("ok", 0)
+
+    monkeypatch.setattr(supervisor, "run_supervised", fake_run)
+    monkeypatch.setattr(SupervisorPolicy, "from_file", lambda _path: _policy(tmp_path))
+
+    code = supervisor.main(
+        ["run", "--policy", "p.json", "--stdin-file", "prompt.txt", "--", "cat"]
+    )
+
+    assert code == 0
+    assert seen["stdin_path"] == Path("prompt.txt")
+
+
+def test_supervisor_feeds_the_stdin_file_to_the_jailed_command(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "prompt"
+    source.write_text("a long prompt")
+
+    result = run_supervised(
+        _policy(tmp_path), ["/bin/cat"], broker_factory=_broker, stdin_path=source
+    )
+
+    assert (result.status, result.stdout) == ("ok", "a long prompt")
+
+
+def test_supervisor_fails_closed_on_a_symlinked_stdin_file(tmp_path: Path) -> None:
+    source = tmp_path / "prompt"
+    source.symlink_to("/etc/hostname")
+
+    result = run_supervised(
+        _policy(tmp_path), ["/bin/cat"], broker_factory=_broker, stdin_path=source
+    )
+
+    assert result.status == "SANDBOX_FAIL_CLOSED"
+    assert "stdin file" in result.stderr

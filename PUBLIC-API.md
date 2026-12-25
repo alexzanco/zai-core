@@ -44,9 +44,10 @@ if it uses the jail).
   `other.example.org`). The headed profile is never expired or cleared by the
   library: delete its directory to drop its cookies.
   Hiding browser automation is on by default: the browser drops
-  `navigator.webdriver` and the "Headless" label in its User-Agent, and
+  `navigator.webdriver` and the "Headless" label in its User-Agent and brands
+  (`sec-ch-ua`, `navigator.userAgentData`), and
   `playwright-stealth` adds the plugins and `window.chrome` a headless Chromium
-  lacks. The `sec-ch-ua` request header is the browser's own. Set
+  lacks. Everything else it says about itself is its own. Set
   `ZAI_CORE_FETCH_HIDE_AUTOMATION=off` to turn all of this off (0.11.0).
   Responsible use: a bot wall says the site does not want automated traffic.
   Opt in only for pages you are allowed to fetch (check the site's terms and the
@@ -71,6 +72,35 @@ if it uses the jail).
   `Content-Encoding` (`gzip` or `deflate`) is accepted. Anything else, or a
   truncated or corrupt stream, fails: `fetch-failed` from `http_get`/`fetch_url`,
   status 0 from the site fetcher.
+  Every request and render has a total time limit (0.11.0), apart from the
+  per-read `timeout`. Keyword `total_timeout`, in seconds: `http_get` (default
+  120, or `timeout` when longer), `probe_url` (default twice `timeout`),
+  `zai_core.site.transport.default_fetch_text` (60) and
+  `default_resolve_base_url` (30). `total_timeout_ms` on the headless, XML and
+  headed renders (default: the navigation timeout plus 30, 30 and 45 seconds;
+  headed adds the challenge and captcha waits). At the deadline sockets are shut
+  down or the browser and its child processes are killed. `http_get`,
+  `fetch_url` and the renders raise `ResourceLimitError` with code
+  `fetch-deadline-exceeded`; `probe_url` raises `ProbeUnanswered` with it as the
+  cause; `default_fetch_text` returns status 0 and `default_resolve_base_url`
+  the URL it was given. `fetch_url` has no limit of its own: each request and
+  render inside it has one.
+  Size and memory limits (0.11.0). A limit reached raises `ResourceLimitError`;
+  nothing is cut off silently. `render_url`, the headed render and
+  `playwright_provider.render` limit the document and the rendered DOM
+  (`max_bytes`, now 50 MiB when not given), `fetch_xml` the document
+  (`max_bytes`, default 20 MB); one browser receives at most 200 MB:
+  `fetch-byte-limit-exceeded`. The default site XML fetcher reports these and the
+  deadline as status 0 with a warning. PDF, docx, epub and zip conversion
+  (`fetch_url`, `extract_via_markitdown`, `zai_core.fetch.pdf.extract_pdf_sections`)
+  runs in a child process without the host's environment, limited to 350 MB of
+  resident memory (`conversion-memory-limit-exceeded`) and 300 seconds
+  (`conversion-time-limit-exceeded`); markitdown's own budgets give
+  `conversion-text-limit-exceeded` and `conversion-archive-limit-exceeded`.
+  `extract_pdf_sections` takes `max_pages` (2000, `pdf-page-limit-exceeded`) and
+  `max_chars` (10,000,000, `conversion-text-limit-exceeded`). The child limits
+  resources; it is not a sandbox. `extract_html` and `extract_page_metadata`
+  stop nesting elements deeper than 256 and keep their text.
   0.9.0 compatible additions: `FetchResult` has `final_url` (the URL after
   redirects; the request URL when the transport reports none), `rendered`
   (`True` only when the kept bytes came from a Playwright render, never when the
@@ -242,6 +272,14 @@ supervisor executable must accept the same `--credential KIND:PATH` flag
 gained an optional `credential` field; `AgentExecutionPolicy` an optional
 `relay_port`.
 
+`zai-core-sandbox run --stdin-file PATH` (0.11.0) gives a host file to the jailed
+command as standard input; without it stdin is `/dev/null`. `run_supervised` and
+`JailRunner.run` take the same as `stdin_path=None`. The path must be a regular
+file and is opened without following a symlink; anything else is a refused run
+(`SANDBOX_FAIL_CLOSED`). The jail gets a private read-only copy, never a
+descriptor of the host file. A consumer's own supervisor executable that wants to
+serve long prompts must accept the flag and pass it on as `stdin_path`.
+
 ## Fetch outcomes
 
 `FetchResult.error_kind` is `None` or one of this closed set:
@@ -267,8 +305,7 @@ gained an optional `credential` field; `AgentExecutionPolicy` an optional
   format's signature. `binary_kind` takes the body as `content=` for the last rule.
 - `extract_via_markitdown` returns empty markdown for a payload it cannot convert
   and raises `ResourceLimitError` for one over a resource limit.
-- The `fetch` extra has no docx converter: a `.docx` file is `parse_empty` unless
-  `markitdown[docx]` is installed.
+- The `fetch` extra reads Word documents (`.docx`) since 0.11.0.
 - A render that `fetch_url` tries on its own (a thin page, or HTTP 403, 405 or
   503) and that fails to load keeps the HTTP answer: the page is classified as
   above, or the HTTP status raises `fetch-non-2xx`. `render=True` still raises.

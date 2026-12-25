@@ -6,6 +6,36 @@ text.
 
 ## 0.11.0 — unreleased
 
+Fetching keeps a page's content or names what went wrong.
+
+- A page wrapped in one `<form>` (ASP.NET WebForms) lost almost all its text
+  without an error. Forms are now unwrapped; fields, option lists, field labels
+  and buttons are still left out, and a form that is a cookie banner or dialog is
+  left out whole (REV2-R3-001).
+- On a page under 100 words, the main-content step could drop the email or postal
+  address. The full-page text is now kept in that case.
+- A PDF over the converter's text limits was reported as `pdf_scanned`
+  (REV2-R3-004).
+- A broken or cut-off docx, epub or zip came back as successful text made of its
+  raw bytes (REV2-R3-005).
+- An HTML block or consent page at a URL ending `.pdf`, `.zip`, `.docx` or `.epub`
+  skipped the block and thin checks (REV2-R3-006).
+- A charset naming a codec such as `base64` or `rot13` crashed extraction and site
+  discovery (REV2-R3-009).
+- A failed render fallback discarded the successful HTTP fetch (REV2-R2-012).
+- `zfetch fetch` stored a block page as a source and exited 0 (REV-P1-025).
+
+Behaviour changes, for code that matches on these values (the full set is in
+[PUBLIC-API.md](PUBLIC-API.md), "Fetch outcomes"):
+
+- New `error_kind` value `conversion_limit`.
+- `parse_empty` now also applies to docx, epub and zip files.
+- The `fetch` extra installs `markitdown[docx]`, so Word documents are read; before,
+  they were empty text with no error.
+- `extract_via_markitdown` raises `ResourceLimitError` over a resource limit
+  instead of returning empty markdown.
+- `zfetch fetch` exits 5 (`fetch_quality`) for a block page and writes no source.
+
 Malformed input and site discovery:
 
 - One malformed link, feed or sitemap address is skipped instead of ending link
@@ -31,40 +61,33 @@ Browser:
   included, and popups load nothing. A permission for a `www.` host also covers
   the bare domain.
 - `playwright-stealth` is now applied to the page; the earlier call did nothing.
-  It uses the browser's real platform and leaves languages, WebGL and
-  `userAgentData` as they are.
+  It uses the browser's real platform and leaves languages and WebGL as they are.
+- The "Headless" brand is gone from `sec-ch-ua` and `navigator.userAgentData`.
 - `ZAI_CORE_FETCH_HIDE_AUTOMATION=off` turns off the hiding of automation, which
   stays on by default.
 
-Fetching keeps a page's content or names what went wrong.
+Limits and long prompts:
 
-- A page wrapped in one `<form>` (ASP.NET WebForms) lost almost all its text
-  without an error. Forms are now unwrapped; fields, option lists, field labels
-  and buttons are still left out, and a form that is a cookie banner or dialog is
-  left out whole (REV2-R3-001).
-- On a page under 100 words, the main-content step could drop the email or postal
-  address. The full-page text is now kept in that case.
-- A PDF over the converter's text limits was reported as `pdf_scanned`
-  (REV2-R3-004).
-- A broken or cut-off docx, epub or zip came back as successful text made of its
-  raw bytes (REV2-R3-005).
-- An HTML block or consent page at a URL ending `.pdf`, `.zip`, `.docx` or `.epub`
-  skipped the block and thin checks (REV2-R3-006).
-- A charset naming a codec such as `base64` or `rot13` crashed extraction and site
-  discovery (REV2-R3-009).
-- A failed render fallback discarded the successful HTTP fetch (REV2-R2-012).
-- `zfetch fetch` stored a block page as a source and exited 0 (REV-P1-025).
-
-Behaviour changes, for code that matches on these values (the full set is in
-[PUBLIC-API.md](PUBLIC-API.md), "Fetch outcomes"):
-
-- New `error_kind` value `conversion_limit`.
-- `parse_empty` now also applies to docx, epub and zip files. A docx file without
-  `markitdown[docx]` installed is `parse_empty`; before, it was empty text with no
-  error.
-- `extract_via_markitdown` raises `ResourceLimitError` over a resource limit
-  instead of returning empty markdown.
-- `zfetch fetch` exits 5 (`fetch_quality`) for a block page and writes no source.
+- `zai-core-sandbox run --stdin-file PATH` gives the jailed command a host file as
+  stdin, for prompts too long for one argument. `run_supervised` and
+  `JailRunner.run` take `stdin_path=None`.
+- Every request and render now has a total time limit; a server that sent a byte
+  now and then, or a page that never left its main thread, held a call for ever
+  (REV2-R2-007, REV2-R2-008). New `total_timeout` / `total_timeout_ms` keywords,
+  error code `fetch-deadline-exceeded`.
+- Counting the words of a rendered page is linear; a page full of unclosed
+  `<script` strings stalled every render (REV2-R2-009).
+- `fetch_xml` had no byte limit and `render` applied its limit only after the whole
+  DOM was in Python (REV2-R2-010). Both now stop at the limit; `render` without
+  `max_bytes` is limited to 50 MiB, and one browser to 200 MB received.
+- PDF, docx, epub and zip conversion runs in a child process with memory and time
+  limits (REV2-R3-002, REV2-R3-003). `extract_pdf_sections` releases each page and
+  takes `max_pages` and `max_chars`. Behaviour change: a limit, markitdown's own
+  included, raises `ResourceLimitError`; before, `extract_via_markitdown` returned
+  empty text for a PDF over markitdown's character budget.
+- A jail stopped while it was starting could, rarely, leave a process running and
+  took five seconds longer to stop. The wrapper is now held before its children.
+- Deeply nested HTML no longer costs the square of its depth (REV2-R3-008).
 
 ## 0.10.2 — 2026-12-25
 

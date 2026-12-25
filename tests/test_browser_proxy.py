@@ -342,8 +342,11 @@ def test_stealth_is_applied_and_agrees_with_the_real_browser(
     assert seen["languages"] == real["languages"]
     assert seen["data"] == headers["sec-ch-ua-platform"].strip('"') == real["data"]
     assert seen["data"] in seen["ua"]
-    # The `sec-ch-ua` header is the browser's own, and JavaScript agrees with it.
-    assert seen["brands"] == real["brands"]
+    # The brands are the browser's own without the headless one, and the
+    # `sec-ch-ua` header agrees with JavaScript.
+    assert seen["brands"] == [b for b in real["brands"] if "Headless" not in b]
+    assert "Chromium" in seen["brands"]
+    assert "Headless" not in headers["sec-ch-ua"]
     assert all(f'"{brand}"' in headers["sec-ch-ua"] for brand in seen["brands"])
 
 

@@ -13,6 +13,7 @@ from __future__ import annotations
 import httpcore
 import httpx
 
+from zai_core.fetch.deadline import current_deadline
 from zai_core.netguard import NonPublicHostError, public_addresses
 
 
@@ -25,16 +26,31 @@ class _PublicOnlyBackend(httpcore.SyncBackend):
         local_address: str | None = None,
         socket_options=None,
     ) -> httpcore.NetworkStream:
+        deadline = current_deadline()
         try:
-            addresses = public_addresses(host, port)
+            if deadline is None:
+                addresses = public_addresses(host, port)
+            else:
+                addresses = deadline.bounded(lambda: public_addresses(host, port))
+        except TimeoutError as exc:
+            raise httpcore.ConnectTimeout(str(exc)) from exc
         except (NonPublicHostError, OSError) as exc:
             raise httpcore.ConnectError(str(exc)) from exc
         failure: Exception | None = None
         for address in addresses:
+            attempt = timeout
+            if deadline is not None:
+                left = deadline.remaining()
+                if left <= 0:
+                    raise httpcore.ConnectTimeout("the fetch deadline passed")
+                attempt = left if timeout is None else min(timeout, left)
             try:
-                return super().connect_tcp(
-                    address, port, timeout, local_address, socket_options
+                stream = super().connect_tcp(
+                    address, port, attempt, local_address, socket_options
                 )
+                if deadline is not None:
+                    deadline.adopt(stream.get_extra_info("socket"))
+                return stream
             except (httpcore.ConnectError, httpcore.ConnectTimeout) as exc:
                 failure = exc
         assert failure is not None

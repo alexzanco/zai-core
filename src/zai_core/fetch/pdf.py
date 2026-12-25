@@ -7,6 +7,12 @@ from dataclasses import dataclass
 from io import BytesIO
 from statistics import median
 
+from zai_core.errors import ResourceLimitError
+from zai_core.fetch.convert_child import reraise, run_conversion
+
+PDF_MAX_PAGES = 2000
+PDF_MAX_CHARS = 10_000_000
+
 
 @dataclass(frozen=True)
 class PdfSection:
@@ -25,17 +31,36 @@ class _Line:
     bold: bool
 
 
-def _pdfplumber_lines(raw: bytes) -> list[_Line]:
+def _page_limit(max_pages: int) -> ResourceLimitError:
+    return ResourceLimitError(
+        "pdf-page-limit-exceeded", f"The PDF has more than {max_pages} pages."
+    )
+
+
+def _check_chars(count: int, max_chars: int) -> None:
+    if count > max_chars:
+        raise ResourceLimitError(
+            "conversion-text-limit-exceeded",
+            f"The PDF holds more than {max_chars} characters of text.",
+        )
+
+
+def _pdfplumber_lines(raw: bytes, max_pages: int, max_chars: int) -> list[_Line]:
     import pdfplumber
 
     lines: list[_Line] = []
+    chars = 0
     with pdfplumber.open(BytesIO(raw)) as pdf:
+        if len(pdf.pages) > max_pages:
+            raise _page_limit(max_pages)
         for page_number, page in enumerate(pdf.pages, start=1):
             words = page.extract_words(
                 extra_attrs=["size", "fontname"],
                 use_text_flow=True,
                 keep_blank_chars=False,
             )
+            # pdfplumber keeps every parsed page unless it is closed.
+            page.close()
             grouped: list[list[dict[str, object]]] = []
             for word in words:
                 top = float(word["top"])
@@ -47,6 +72,8 @@ def _pdfplumber_lines(raw: bytes) -> list[_Line]:
                 text = " ".join(str(word["text"]) for word in group).strip()
                 if not text:
                     continue
+                chars += len(text)
+                _check_chars(chars, max_chars)
                 sizes = [float(word.get("size") or 0) for word in group]
                 font_names = " ".join(str(word.get("fontname") or "") for word in group)
                 lines.append(
@@ -60,21 +87,50 @@ def _pdfplumber_lines(raw: bytes) -> list[_Line]:
     return lines
 
 
-def _fallback_text(raw: bytes) -> str:
+def _fallback_text(raw: bytes, max_pages: int, max_chars: int) -> str:
     from pdfminer.high_level import extract_text
+    from pdfminer.pdfpage import PDFPage
 
-    return extract_text(BytesIO(raw)).strip()
+    pages = 0
+    for _page in PDFPage.get_pages(BytesIO(raw)):
+        pages += 1
+        if pages > max_pages:
+            raise _page_limit(max_pages)
+    text = extract_text(BytesIO(raw)).strip()
+    _check_chars(len(text), max_chars)
+    return text
 
 
-def extract_pdf_sections(raw: bytes) -> list[PdfSection]:
-    """Extract heading-delimited sections, falling back to one text section."""
+def extract_pdf_sections(
+    raw: bytes,
+    *,
+    max_pages: int = PDF_MAX_PAGES,
+    max_chars: int = PDF_MAX_CHARS,
+) -> list[PdfSection]:
+    """Extract heading-delimited sections, falling back to one text section.
+
+    The PDF is parsed in a child process with memory and time limits. A limit
+    reached raises `ResourceLimitError`; nothing is cut off silently.
+    """
+    result = run_conversion(
+        raw, {"mode": "pdf-sections", "max_pages": max_pages, "max_chars": max_chars}
+    )
+    if error := result.get("error"):
+        reraise(error)
+    return [PdfSection(**section) for section in result["sections"]]
+
+
+def parse_sections(raw: bytes, max_pages: int, max_chars: int) -> list[PdfSection]:
+    """The parsing itself; `extract_pdf_sections` runs it in the child."""
     try:
-        lines = _pdfplumber_lines(raw)
+        lines = _pdfplumber_lines(raw, max_pages, max_chars)
+    except (ResourceLimitError, MemoryError):
+        raise
     except Exception:
-        text = _fallback_text(raw)
+        text = _fallback_text(raw, max_pages, max_chars)
         return [PdfSection(None, 1, 1, 1, text)] if text else []
     if not lines:
-        text = _fallback_text(raw)
+        text = _fallback_text(raw, max_pages, max_chars)
         return [PdfSection(None, 1, 1, 1, text)] if text else []
 
     sizes = [line.size for line in lines if line.size > 0 and len(line.text) > 20]

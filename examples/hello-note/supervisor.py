@@ -61,6 +61,7 @@ def main() -> int:
     run.add_argument("--seed-file", action="append", default=[])
     run.add_argument("--reuse-capture-root", action="store_true")
     run.add_argument("--pass-env", action="append", default=[])
+    run.add_argument("--stdin-file", type=Path)
     run.add_argument("--credential", metavar="KIND:PATH")
     run.add_argument("agent", nargs=argparse.REMAINDER)
     a = p.parse_args()
@@ -79,6 +80,7 @@ def main() -> int:
         reuse_capture_root=a.reuse_capture_root,
         pass_env=a.pass_env,
         credential=CredentialSpec.parse_flag(a.credential) if a.credential else None,
+        stdin_path=a.stdin_file,
     )
     print(json.dumps(result.__dict__, separators=(",", ":")))
     return {

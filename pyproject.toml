@@ -50,7 +50,7 @@ dependencies = [
 [project.optional-dependencies]
 fetch = [
     "idna",
-    "markitdown",
+    "markitdown[docx]",
     "pdfminer.six",
     "pdfplumber",
     "playwright",

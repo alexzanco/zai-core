@@ -98,8 +98,8 @@ def _render_fallback(
     """
     try:
         return _render_via_playwright(url, max_bytes=max_bytes, headed=headed)
-    except IoError as exc:
-        if exc.code != "playwright-render-failed":
+    except (IoError, ResourceLimitError) as exc:
+        if exc.code not in {"playwright-render-failed", "fetch-deadline-exceeded"}:
             raise
         print(f"warning: {exc.message}", file=sys.stderr)
         return None

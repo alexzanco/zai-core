@@ -2,6 +2,7 @@ import os
 import shutil
 import subprocess
 import threading
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -9,9 +10,15 @@ import pytest
 
 import zai_core.sandbox.jail as jail
 from zai_core.sandbox import client
+from zai_core.sandbox._capture import BoundedCapture
 from zai_core.sandbox.broker import BrokerContext, CapabilityBroker
 from zai_core.sandbox.broker_server import BrokerServer
-from zai_core.sandbox.jail import AgentExecutionPolicy, JailRunner, PolicyError
+from zai_core.sandbox.jail import (
+    AgentExecutionPolicy,
+    JailRunner,
+    PolicyError,
+    _stop_jail,
+)
 
 
 def _policy(packet: Path, output: Path) -> AgentExecutionPolicy:
@@ -706,3 +713,105 @@ def test_jail_resolv_conf_carries_no_search_domain(
 
     assert result.returncode == 0, result.stderr
     assert result.stdout == "nameserver 127.0.0.53\noptions edns0 trust-ad\n"
+
+
+@pytest.mark.parametrize(
+    "network_class",
+    [
+        "none",
+        pytest.param(
+            "egress",
+            marks=pytest.mark.skipif(
+                shutil.which("pasta") is None, reason="requires the passt package"
+            ),
+        ),
+    ],
+)
+def test_jail_gives_the_stdin_file_to_the_command(
+    tmp_path: Path, network_class: str
+) -> None:
+    packet = tmp_path / "packet.json"
+    packet.write_text("{}")
+    data = os.urandom(1024 * 1024)
+    source = tmp_path / "prompt"
+    source.write_bytes(data)
+    output = tmp_path / "output"
+    policy = replace(
+        _policy(packet, output),
+        network_class=network_class,
+    )
+
+    result = JailRunner().run(
+        ["/bin/sh", "-c", "cat > /workspace/output/copy"],
+        input_paths=(packet,),
+        policy=policy,
+        stdin_path=source,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert (output / "copy").read_bytes() == data
+
+
+def test_jailed_command_cannot_change_the_host_stdin_file(tmp_path: Path) -> None:
+    """/proc/self/fd/0 can be reopened, so the jail must not hold the host file."""
+    packet = tmp_path / "packet.json"
+    packet.write_text("{}")
+    source = tmp_path / "prompt"
+    source.write_text("original")
+
+    JailRunner().run(
+        [
+            "/bin/sh",
+            "-c",
+            "chmod u+w /proc/self/fd/0; echo changed > /proc/self/fd/0; true",
+        ],
+        input_paths=(packet,),
+        policy=_policy(packet, tmp_path / "output"),
+        stdin_path=source,
+    )
+
+    assert source.read_text() == "original"
+
+
+@pytest.mark.parametrize("kind", ["symlink", "directory", "fifo", "missing"])
+def test_jail_refuses_a_stdin_path_that_is_not_a_regular_file(
+    tmp_path: Path, kind: str
+) -> None:
+    packet = tmp_path / "packet.json"
+    packet.write_text("{}")
+    source = tmp_path / "prompt"
+    if kind == "symlink":
+        source.symlink_to(packet)
+    elif kind == "directory":
+        source.mkdir()
+    elif kind == "fifo":
+        os.mkfifo(source)
+
+    with pytest.raises(PolicyError, match="stdin file"):
+        JailRunner().run(
+            ["/bin/true"],
+            input_paths=(packet,),
+            policy=_policy(packet, tmp_path / "output"),
+            stdin_path=source,
+        )
+
+
+def test_a_stop_leaves_nothing_the_wrapper_starts_meanwhile() -> None:
+    # bwrap and pasta fork while they set the jail up; a child forked between the
+    # end of the walk and the wrapper's own end used to outlive the stop.
+    marker = f"97{os.getpid()}"
+    for _ in range(5):
+        process = subprocess.Popen(
+            ["/bin/sh", "-c", f"while :; do sleep {marker} & sleep 0.01; done"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        time.sleep(0.1)
+        started = time.monotonic()
+        try:
+            _stop_jail(BoundedCapture(process))
+            assert time.monotonic() - started < 4
+            left = subprocess.run(["pgrep", "-f", f"^sleep {marker}$"], check=False)
+            assert left.returncode == 1
+        finally:
+            subprocess.run(["pkill", "-f", f"^sleep {marker}$"], check=False)

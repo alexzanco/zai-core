@@ -85,8 +85,17 @@ def test_visitor_page_is_launched_without_automation_self_identification() -> No
     class FakeProbe:
         closed = False
 
-        def evaluate(self, _expr: str) -> str:
+        def evaluate(self, expr: str):
+            if "userAgentData" in expr:
+                brands = [{"brand": "HeadlessChrome"}, {"brand": "Chromium"}]
+                return {"brands": brands, "fullVersionList": brands}
             return "Mozilla/5.0 HeadlessChrome/1.0"
+
+        def route(self, _pattern: str, _handler) -> None:
+            pass
+
+        def goto(self, _url: str) -> None:
+            pass
 
         def close(self) -> None:
             self.closed = True
@@ -97,9 +106,16 @@ def test_visitor_page_is_launched_without_automation_self_identification() -> No
             self.service_workers = service_workers
             self.page = object()
             self.routes: list[str] = []
+            self.sent: list[tuple[str, dict]] = []
 
         def route(self, pattern: str, _handler) -> None:
             self.routes.append(pattern)
+
+        def new_cdp_session(self, _page):
+            return self
+
+        def send(self, method: str, params: dict) -> None:
+            self.sent.append((method, params))
 
         def new_page(self):
             return self.page
@@ -130,6 +146,9 @@ def test_visitor_page_is_launched_without_automation_self_identification() -> No
     assert browser.probe.closed
     assert browser.contexts[0].user_agent == "Mozilla/5.0 Chrome/1.0"
     assert page is browser.contexts[0].page
+    [(_method, override)] = browser.contexts[0].sent
+    assert override["userAgent"] == "Mozilla/5.0 Chrome/1.0"
+    assert override["userAgentMetadata"]["brands"] == [{"brand": "Chromium"}]
     # Every request is checked, and service workers cannot skip the route.
     assert browser.contexts[0].routes == ["**/*"]
     assert browser.contexts[0].service_workers == "block"

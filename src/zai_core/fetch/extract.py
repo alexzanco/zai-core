@@ -10,7 +10,8 @@ from html.parser import HTMLParser as StdlibHTMLParser
 from io import BytesIO
 from typing import Any
 
-from zai_core.errors import ResourceLimitError
+from zai_core.fetch.convert_child import run_conversion
+from zai_core.fetch.nesting import cap_depth
 from zai_core.fetch.quality import _CONTACT_FACT
 
 try:
@@ -416,60 +417,29 @@ def _readability_markdown(html: str) -> str:
     return body
 
 
-def _document_converter(extension: str) -> Any:
-    """A MarkItDown that cannot fall back to reading a container as plain text."""
-    from markitdown import MarkItDown
-
-    if extension not in {".docx", ".epub", ".zip"}:
-        return MarkItDown(enable_plugins=False)
-    from markitdown.converters import DocxConverter, EpubConverter, ZipConverter
-
-    strict = MarkItDown(enable_builtins=False, enable_plugins=False)
-    if extension == ".docx":
-        strict.register_converter(DocxConverter())
-    elif extension == ".epub":
-        strict.register_converter(EpubConverter())
-    else:
-        # The files inside an archive still get every converter.
-        strict.register_converter(
-            ZipConverter(markitdown=MarkItDown(enable_plugins=False))
-        )
-    return strict
-
-
 def extract_via_markitdown(data: bytes, *, file_extension: str) -> ExtractionResult:
     """Extract markdown from a binary/document payload via markitdown.
 
-    A payload that cannot be converted gives empty markdown. A conversion that
-    runs past a resource limit raises `ResourceLimitError`.
+    The conversion runs in a child process with memory and time limits. A payload
+    that cannot be converted gives empty markdown; a limit reached raises
+    `ResourceLimitError`.
     """
-    from markitdown import ResourceLimitExceeded
-
     extension = file_extension.strip().lower()
     if not extension:
         extension = ".bin"
     elif not extension.startswith("."):
         extension = f".{extension}"
 
-    try:
-        converter = _document_converter(extension)
-        result = converter.convert_stream(BytesIO(data), file_extension=extension)
-    except ResourceLimitError:
-        raise
-    except ResourceLimitExceeded as exc:
-        raise ResourceLimitError(
-            "conversion-limit-exceeded",
-            f"Converting the {extension} document exceeded a resource limit: {exc}",
-        ) from exc
-    except Exception:
+    converted = run_conversion(data, {"mode": "markitdown", "extension": extension})
+    if "error" in converted:
         markdown = ""
         title = None
     else:
-        markdown = (result.markdown or "").strip()
+        markdown = converted["markdown"].strip()
         if extension == ".pdf" and markdown.lstrip().startswith("%PDF-"):
             markdown = ""
-        result_title = getattr(result, "title", None)
-        title = _normalize_text(str(result_title)) if result_title else None
+        result_title = converted["title"]
+        title = _normalize_text(result_title) if result_title else None
         if title is None:
             title = next(
                 (
@@ -570,7 +540,8 @@ def extract_html(html: str) -> ExtractionResult:
     contact details. The tag walk remains the last
     resort when markitdown fails entirely.
     """
-    html = _unwrap_forms(html)
+    # Every pass below costs the square of the element depth.
+    html = _unwrap_forms(cap_depth(html))
     try:
         baseline = _markitdown_markdown(html)
     except Exception:

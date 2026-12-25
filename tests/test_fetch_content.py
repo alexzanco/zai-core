@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import io
 import json
 import zipfile
@@ -140,13 +139,13 @@ def test_ordinary_form_adds_no_control_text(form: str) -> None:
 # REV2-R3-004: a conversion limit is not a scanned PDF
 
 
-def _text_pdf(pages: int) -> bytes:
+def _text_pdf(pages: int, *, lines: int = 60) -> bytes:
     objects = [b"<< /Type /Catalog /Pages 2 0 R >>", b""]
     objects.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
     kids = []
     for _ in range(pages):
         line = b"(" + b"word " * 20 + b") Tj 0 -12 Td "
-        stream = b"BT /F1 10 Tf 40 780 Td " + line * 60 + b"ET"
+        stream = b"BT /F1 10 Tf 40 780 Td " + line * lines + b"ET"
         kids.append(len(objects) + 1)
         objects.append(
             b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 842] /Resources "
@@ -175,12 +174,8 @@ def _text_pdf(pages: int) -> bytes:
 
 
 def test_pdf_over_the_text_limit_is_not_called_scanned(monkeypatch) -> None:
-    from markitdown._pdf_limits import PdfLimits
-
-    # The default limit is 2,000,000 characters; lowered so the test stays fast.
-    defaults = (2**27, 100_000, 1000, 10**7)
-    monkeypatch.setattr(PdfLimits.__init__, "__defaults__", defaults)
-    _serve(monkeypatch, _text_pdf(2), "application/pdf")
+    # One page over markitdown's 100,000 characters per page.
+    _serve(monkeypatch, _text_pdf(1, lines=1900), "application/pdf")
 
     result = core.fetch_url("https://example.com/law.pdf")
 
@@ -230,18 +225,34 @@ def test_good_containers_still_convert() -> None:
         assert extract_via_markitdown(data, file_extension=kind).markdown
 
 
-def test_docx_without_a_converter_is_parse_empty(monkeypatch) -> None:
-    # The `fetch` extra does not install markitdown's docx dependency.
-    if importlib.util.find_spec("mammoth") is not None:
-        pytest.skip("a docx converter is installed")
+def test_word_document_is_read(monkeypatch) -> None:
+    w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    office = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    package = "http://schemas.openxmlformats.org/package/2006"
+    main = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    parts = {
+        "[Content_Types].xml": f'<Types xmlns="{package}/content-types">'
+        '<Default Extension="rels" ContentType='
+        '"application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Override PartName="/word/document.xml" '
+        f'ContentType="{main}.main+xml"/></Types>',
+        "_rels/.rels": f'<Relationships xmlns="{package}/relationships">'
+        f'<Relationship Id="r1" Type="{office}/officeDocument" '
+        'Target="word/document.xml"/></Relationships>',
+        "word/document.xml": f'<w:document xmlns:w="{w}"><w:body><w:p><w:r>'
+        "<w:t>Opening hours are nine to five.</w:t>"
+        "</w:r></w:p></w:body></w:document>",
+    }
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("word/document.xml", "<document>Hello</document>")
+        for name, text in parts.items():
+            archive.writestr(name, text)
     _serve(monkeypatch, buffer.getvalue(), None)
 
     result = core.fetch_url("https://example.com/f.docx")
 
-    assert result.error_kind == "parse_empty"
+    assert (result.medium, result.error_kind) == ("docx", None)
+    assert "Opening hours are nine to five." in result.text
 
 
 # REV2-R3-006: the URL suffix does not override the content type
@@ -338,6 +349,18 @@ def test_failed_render_fallback_keeps_the_http_result(monkeypatch) -> None:
     assert result.text == "Only a few words."
     assert result.error_kind == "parse_thin"
     assert result.rendered is False
+
+
+def test_render_fallback_past_its_deadline_keeps_the_http_result(monkeypatch) -> None:
+    def too_slow(*_args, **_kwargs):
+        raise ResourceLimitError("fetch-deadline-exceeded", "60 seconds")
+
+    _serve(monkeypatch, _SHELL, "text/html")
+    monkeypatch.setattr(core, "render", too_slow)
+
+    result = core.fetch_url("https://example.com")
+
+    assert (result.text, result.error_kind) == ("Only a few words.", "parse_thin")
 
 
 def test_failed_render_on_a_wall_status_reports_the_status(monkeypatch) -> None:

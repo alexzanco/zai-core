@@ -44,16 +44,20 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from zai_core._env import getenv
-from zai_core.errors import IoError, ResourceLimitError, ValidationError
+from zai_core.errors import IoError, ValidationError
 from zai_core.fetch.browser_proxy import BrowserProxy
+from zai_core.fetch.deadline import guarded_browser
+from zai_core.fetch.http import FETCH_MAX_BYTES
 from zai_core.fetch.playwright_provider import (
     RenderedPage,
+    _byte_limit,
     _content_after_navigation,
     _scroll_to_bottom,
     _unavailable_error,
     browser_env,
     guard_public_hosts,
     launch_args,
+    limit_bytes,
     raise_if_sandbox_failed,
     refused_note,
     sandbox_enabled,
@@ -90,6 +94,8 @@ _CHALLENGE_SECONDS = 15.0
 _POLL_MS = 500
 _READ_TIMEOUT_MS = 10_000
 _PROFILE_LOCK_SECONDS = 60.0
+# Launch, scroll and page reads, on top of the navigation and challenge waits.
+_HEADED_EXTRA_SECONDS = 45.0
 _XVFB_START_SECONDS = 10.0
 _PROFILE_ENV = "ZAI_CORE_FETCH_CHROME_PROFILE"
 
@@ -381,6 +387,7 @@ def render_headed(
     max_bytes: int | None = None,
     scroll: bool = False,
     lock_timeout_s: float = _PROFILE_LOCK_SECONDS,
+    total_timeout_ms: int | None = None,
 ) -> RenderedPage:
     """Render `url` in real Chrome with a window, on the persistent profile."""
     if not policy.allows(url):
@@ -395,10 +402,21 @@ def render_headed(
 
     human_seconds = policy.human_captcha_seconds
     profile = policy.profile_dir or default_profile_dir()
+    if max_bytes is None:
+        max_bytes = FETCH_MAX_BYTES
+    total_s = (
+        total_timeout_ms / 1000
+        if total_timeout_ms is not None
+        else timeout_ms / 1000
+        + _CHALLENGE_SECONDS
+        + human_seconds
+        + _HEADED_EXTRA_SECONDS
+    )
     with (
         _profile_lock(profile, timeout_s=lock_timeout_s),
         _display(want_real=human_seconds > 0) as (display, real_display),
         BrowserProxy() as proxy,
+        guarded_browser(url, proxy.port, total_s) as watchdog,
     ):
         playwright = None
         context = None
@@ -426,6 +444,7 @@ def render_headed(
             guard_public_hosts(context)
             page = context.pages[0] if context.pages else context.new_page()
             _refuse_popup_navigations(context, page, PlaywrightError)
+            limit_bytes(page, url, proxy, watchdog, max_bytes)
             statuses: list[int] = []
 
             def note(response) -> None:
@@ -471,17 +490,8 @@ def render_headed(
             if refused:
                 raise _left_allowed_hosts(url, refused)
             observed_bytes = len(html.encode("utf-8"))
-            if max_bytes is not None and observed_bytes > max_bytes:
-                raise ResourceLimitError(
-                    "fetch-byte-limit-exceeded",
-                    f"Rendered fetch for {url} exceeded the {max_bytes}-byte limit "
-                    f"({observed_bytes} bytes observed).",
-                    {
-                        "url": url,
-                        "observed_bytes": observed_bytes,
-                        "allowed_bytes": max_bytes,
-                    },
-                )
+            if observed_bytes > max_bytes:
+                raise _byte_limit(url, observed_bytes, max_bytes)
             return RenderedPage(
                 html=html, status_code=_last(statuses), final_url=page.url
             )

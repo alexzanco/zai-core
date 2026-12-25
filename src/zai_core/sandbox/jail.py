@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import ipaddress
 import math
 import os
@@ -15,6 +16,7 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import BinaryIO
 
 from zai_core._env import getenv
 from zai_core.sandbox._capture import BoundedCapture
@@ -638,8 +640,13 @@ class JailRunner:
         abort_event: threading.Event | None = None,
         turn_complete: Callable[[], bool] | None = None,
         turn_exit_grace_s: float = 20.0,
+        stdin_path: Path | None = None,
     ) -> subprocess.CompletedProcess[str]:
-        """Stage inputs, run bwrap, and capture the child transport output."""
+        """Stage inputs, run bwrap, and capture the child transport output.
+
+        `stdin_path` names a host file the command reads as its standard input;
+        without it stdin is `/dev/null`.
+        """
         policy.validate()
         if turn_complete is not None and (
             not math.isfinite(turn_exit_grace_s) or turn_exit_grace_s <= 0
@@ -667,18 +674,23 @@ class JailRunner:
             staged_inputs = Path(temporary) / "inputs"
             staged_inputs.mkdir()
             self._stage_inputs(input_paths, staged_inputs)
-            process = subprocess.Popen(
-                self.argv(
-                    command,
-                    staged_inputs=staged_inputs,
-                    output_path=output_path,
-                    policy=policy,
-                ),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                stdin=subprocess.DEVNULL,
-                env=self.env(policy),
-            )
+            with (
+                contextlib.nullcontext(subprocess.DEVNULL)
+                if stdin_path is None
+                else _open_stdin_copy(stdin_path, Path(temporary) / "stdin")
+            ) as stdin:
+                process = subprocess.Popen(
+                    self.argv(
+                        command,
+                        staged_inputs=staged_inputs,
+                        output_path=output_path,
+                        policy=policy,
+                    ),
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    stdin=stdin,
+                    env=self.env(policy),
+                )
             capture = BoundedCapture(process)
             try:
                 return _watch(
@@ -693,6 +705,26 @@ class JailRunner:
                 # leave the jail running.
                 if process.returncode is None:
                     _stop_jail(capture)
+
+
+def _open_stdin_copy(source: Path, copy: Path) -> BinaryIO:
+    """Open a private read-only copy of `source` for the jail's stdin.
+
+    The jail never holds the host file itself: a process can reopen its stdin
+    through `/proc/self/fd/0` with write access, whatever it was opened with.
+    """
+    try:
+        # O_NONBLOCK: opening a FIFO with no writer would otherwise block.
+        descriptor = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(descriptor, "rb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                raise PolicyError(f"stdin file must be a regular file: {source}")
+            with copy.open("xb") as target:
+                shutil.copyfileobj(handle, target)
+        copy.chmod(0o400)
+        return copy.open("rb")
+    except OSError as exc:
+        raise PolicyError(f"cannot read stdin file {source}: {exc}") from exc
 
 
 def _watch(
@@ -843,11 +875,16 @@ def _kill_descendants(root: int) -> None:
     cannot be used instead: the jail must stay in the caller's group, which the
     workflow engine kills to cancel a turn.
 
-    Each process is stopped as it is found, so it cannot fork behind the walk,
-    and the walk repeats until it finds nothing new. Parent and start time are
+    Each process is stopped as it is found, `root` first, so it cannot fork
+    behind the walk, and the walk repeats until it finds nothing new. A child
+    `root` forked while it was being ended would lose its parent and outlive the
+    jail. `root` stays stopped: the caller ends it. Parent and start time are
     re-read before each signal, so a reused PID is not signalled.
     """
     held: dict[int, int] = {}
+    if (found_root := _process(root)) is not None:
+        if _signal_if_unchanged(root, found_root[1], signal.SIGSTOP):
+            _wait_until_stopped(root)
     try:
         found = True
         while found:
@@ -856,11 +893,25 @@ def _kill_descendants(root: int) -> None:
                 if pid in held or (parent != root and parent not in held):
                     continue
                 if _signal_if_unchanged(pid, started, signal.SIGSTOP, parent):
+                    _wait_until_stopped(pid)
                     held[pid] = started
                     found = True
     finally:
         for pid, started in held.items():
             _signal_if_unchanged(pid, started, signal.SIGKILL)
+
+
+def _wait_until_stopped(pid: int) -> None:
+    """Wait for a SIGSTOP to land: until then the process can still fork."""
+    deadline = time.monotonic() + 1
+    while time.monotonic() < deadline:
+        try:
+            stat_line = Path(f"/proc/{pid}/stat").read_bytes()
+        except OSError:
+            return
+        if stat_line.rpartition(b")")[2].split()[0] in b"TtZX":
+            return
+        time.sleep(0.001)
 
 
 def _signal_if_unchanged(
@@ -892,6 +943,8 @@ def _stop_jail(capture: BoundedCapture) -> tuple[str, str]:
     process = capture.process
     _kill_descendants(process.pid)
     process.terminate()
+    # It is stopped; the pending SIGTERM is what it wakes to.
+    process.send_signal(signal.SIGCONT)
     try:
         return capture.communicate(5)
     except subprocess.TimeoutExpired:
