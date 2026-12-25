@@ -164,6 +164,9 @@ names.
 
 These may change in a minor release:
 
+- Run, check and save: `zai_core.light`, `zai_core.checks`,
+  `zai_core.producers`, `zai_core.targets`, and the names `zai_core` re-exports
+  from them.
 - `zai_core.zfetch` and the `zfetch` command. It has no Python names: the
   command is the interface.
 - Token accounting: `zai_core.token_accounting`.
@@ -286,6 +289,8 @@ you declined), 2 (it cannot run as asked) or 130 (cancelled).
   (the response media type without parameters, or `None`). `FetchedResponse`
   has `final_url`. The `IoError` that `fetch_url` raises for a non-2xx status
   (`fetch-non-2xx`) now carries `payload={"status_code": ..., "url": ...}`.
+- `zai_core.light`, `checks`, `producers` and `targets` (experimental): see
+  [Run, check and save](#run-check-and-save-experimental).
 - `zai_core.netguard`: `public_addresses(host, port=None)` resolves a host and
   returns its addresses only if every one is globally reachable, raising
   `NonPublicHostError` otherwise (`OSError` if it does not resolve);
@@ -563,6 +568,87 @@ Since 0.12.0 (**incompatible** where marked):
 - **Incompatible:** `claude_auth.relay_credential` returns `None` only when there
   is no `config.json`; `token_accounting.collect` raises `ValueError` for a
   database whose usage rows it cannot read.
+
+## Run, check and save (experimental)
+
+`zc.run(producer, key=, store=, inputs=, checks=, judge=, save_to=,
+max_rounds=3)` asks the producer for a draft, checks it, and repeats with the
+reasons until a draft passes. `zc.check(data, ...)` is one round on bytes you
+already have, for a caller that owns the loop. Examples:
+[extract-price](examples/extract-price/extract.py) and
+[quoted-summary](examples/quoted-summary/summary.py).
+
+**Result.** `status`, `reasons`, `hash`, `data`, `text`, `round`, `max_rounds`,
+`saved`, `store`. `print(result)` says it in words.
+
+| `status` | Meaning | Saved |
+|---|---|---|
+| `passed` | the stored bytes passed every check and the judge | yes, if there is a `save_to` |
+| `rejected` | a check, the judge or a person said no | no |
+| `error` | something could not run or be read. The draft is kept | no, except as below |
+| `waiting` | the judge returned None: someone decides later | no |
+| `conflict` | the destination is not what the job first saw | no |
+
+An `error` with code `SAVE_FAILED` means the save was not recorded. The file may
+already hold the passed bytes, or the callback may already have run. Run again.
+
+**Job and resume.** A job is named by `key` and the content of `inputs`. A
+changed input is a new job. Every draft is stored before anything looks at it,
+and rounds are counted across processes. Running again checks the stored draft
+again, so the checks may run many times; the producer is not asked while a draft
+can still pass, and the judge is asked once per draft and `identity`. A job that
+has saved is finished: its checks do not run again and it is not written again.
+One process works on a key at a time; another gets `error` with code `BUSY`.
+A producer or judge call that is interrupted before it returns is paid again.
+
+**Checks** are functions `(draft) -> list[str | Reason]`. An empty list passes;
+an exception, or any other return value, is `error`. `draft` has `data`, `text`
+and `inputs`. A check that keeps raising for one draft keeps the job in `error`.
+
+**Judge.** A function `(draft) -> Verdict | None` with a non-empty `identity`
+string. `Verdict(True)` passes; `Verdict(False, reasons)` rejects. It runs only
+when every check passed. `judge=zc.human` waits for `zc.approve(store, key,
+hash)` or `zc.reject(store, key, hash, reasons)`. A person's rejection holds for
+that draft even if the script changes its judge. The library does not check who
+calls these.
+
+**Saving.** Only the stored bytes that were judged are written.
+
+| `save_to` | Guarantee |
+|---|---|
+| a path or `FileTarget(path)` | atomic replace, finished by a rerun after a crash: effectively once |
+| `SqliteTarget(store, write)` | `write(writer, data)` and the receipt are one transaction: exactly once. The database is the store |
+| `CallbackTarget(write)` | `write(data, sha256)` is called at least once. It must be idempotent on the hash and do its own compare-and-swap |
+
+A file target records the destination before the producer runs and refuses
+symlinks and non-files. The lock binds writers that use this library: an editor
+that writes between the comparison and the rename can still be overwritten. On a
+file system without hard links a new file is created by rename, with the same
+limit. A replaced file keeps its permission bits, not its owner, ACL or hard
+links. The store is locked for writing while a save runs, so keep callbacks
+short.
+
+**Command producer.** `zc.command(argv, output=None, cwd=None, timeout=600,
+max_bytes=10 MiB)` returns `ask(prompt) -> bytes`. No shell. The prompt goes to
+stdin, or replaces `{prompt}` in an argument. A failed run is `error` and uses
+no round.
+
+**Ready-made checks**, in `zc.checks`: `schema(Model)`, `quotes_in(name)`,
+`links_reachable(max_links=20, timeout=10)` and `numbers_in(name)`. They show
+less than they may seem to: a number or a quote occurs in the input, not that it
+is the right one or who said it. `quotes_in` reads double quotes only.
+`links_reachable` lets whoever writes the draft make your machine request any
+public URL.
+
+**The store** is a SQLite file, with a folder `<store>.locks` next to it. It
+holds every draft, so it may hold personal data. Nothing expires: delete it when
+you no longer need to resume. A new store is readable by its owner only. Use a
+local disk, on Linux or macOS. Older zai-core versions refuse a store this one
+has used (state schema 6).
+
+**No jail.** A producer with a shell can edit the store, the checks or the
+destination. Keep `store` and `save_to` outside the folder it can write. Even
+then this protects against mistakes, not against a hostile agent.
 
 ## Fetch outcomes
 

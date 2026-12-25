@@ -4,6 +4,22 @@ What changed in `zai-core` (named `zanco` before 0.8.0) and when it was proven. 
 incompatible changes; [PUBLIC-API.md](PUBLIC-API.md) has the full interface
 text.
 
+## Unreleased
+
+- New, experimental: `zc.run` and `zc.check` run a producer, check its drafts and
+  save only the exact bytes that passed. With them: `zc.checks`, `zc.command`,
+  `zc.human` with `zc.approve` and `zc.reject`, and `FileTarget`, `SqliteTarget`
+  and `CallbackTarget`. See
+  [PUBLIC-API.md](PUBLIC-API.md#run-check-and-save-experimental).
+- **Incompatible:** `zcap-python` is no longer installed by default. Ask for
+  `zai-core-python[cli]` to use `zai_core.cli` or `zfetch`.
+- `import zai_core` no longer loads the jail, the judge or the engine adapters.
+  They load when first used.
+- **Incompatible:** state schema 6 adds three tables. A store is upgraded on
+  first use; older versions then refuse it. Back up a production store first.
+- `StageEvaluationRequest` and `StageCommitRequest` take optional
+  `artifact_bytes`: bytes to judge and commit instead of the file.
+
 ## 1.0.0rc1 — 2026-12-25
 
 The interface is cut for 1.0. [PUBLIC-API.md](PUBLIC-API.md) lists every
