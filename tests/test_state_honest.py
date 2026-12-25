@@ -88,6 +88,23 @@ def test_a_verdict_is_recorded_once_the_lock_clears(
     assert _attempts(conn) == [("r", 1, "green", None)]
 
 
+def test_a_check_may_write_through_the_same_connection(tmp_path: Path) -> None:
+    conn = _connect(tmp_path / "s.db")
+    conn.execute("CREATE TABLE seen (n INTEGER)")
+    conn.commit()
+
+    def check(_raw: bytes, _ctx: object) -> list[object]:
+        conn.execute("INSERT INTO seen VALUES (1)")
+        return []
+
+    result = StageRuntime(conn).evaluate(
+        _request(_artifact(tmp_path), checks=_checks(check))
+    )
+
+    assert result.verdict == "green" and not conn.in_transaction
+    assert conn.execute("SELECT COUNT(*) FROM seen").fetchone()[0] == 1
+
+
 def test_an_attempt_left_running_is_recovered_by_the_next_one(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

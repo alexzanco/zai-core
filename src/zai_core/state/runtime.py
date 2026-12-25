@@ -227,8 +227,7 @@ class StageRuntime:
                 input_projection_revision=request.input_projection_revision,
                 _before_record=self._begin_recording,
             )
-            if not self._conn.in_transaction:
-                self._begin_recording()
+            self._begin_recording()
             finish_attempt(
                 self._conn,
                 run_id=request.run_id,
@@ -708,6 +707,8 @@ class StageRuntime:
 
     def _begin_recording(self) -> None:
         """Take the write lock for the result, waiting out other writers."""
+        if self._conn.in_transaction:
+            return  # a check wrote through this connection; its writes join
         _retry_locked(lambda: self._conn.execute("BEGIN IMMEDIATE"))
 
     def _terminalize_failed_attempt(
