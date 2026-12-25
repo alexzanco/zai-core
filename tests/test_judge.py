@@ -690,6 +690,26 @@ def test_missing_token_file_refuses_before_antigravity_execution(
     assert adapter.calls == 0
 
 
+def test_judge_runtime_seeds_the_unified_login_under_the_legacy_name(
+    monkeypatch, tmp_path
+) -> None:
+    home = tmp_path / "host-home"
+    host_dir = home / ".gemini" / "antigravity-cli"
+    host_dir.mkdir(parents=True)
+    (host_dir / "antigravity-oauth-token-unified").write_text("unified")
+    monkeypatch.setenv("HOME", str(home))
+
+    def seeded(name: str) -> dict[str, str]:
+        root = tmp_path / name
+        _judge_runtime(AdapterPrereqs("token-file", "ok"), root)
+        directory = root / "home" / ".gemini" / "antigravity-cli"
+        return {path.name: path.read_text() for path in directory.iterdir()}
+
+    assert seeded("unified-only") == {"antigravity-oauth-token": "unified"}
+    (host_dir / "antigravity-oauth-token").write_text("legacy")
+    assert seeded("both") == {"antigravity-oauth-token": "legacy"}
+
+
 def test_judge_runtime_copies_only_antigravity_oauth_token(
     monkeypatch, tmp_path
 ) -> None:
