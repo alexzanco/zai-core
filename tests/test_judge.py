@@ -1463,3 +1463,17 @@ def test_judge_refuses_when_the_relayed_credential_is_unusable(
     )
     assert outcome.reasons[0]["code"] == "JUDGE_ENGINE_UNAUTHENTICATED"
     assert adapter.calls == 0
+
+
+@pytest.mark.parametrize("order", ["advisory-first", "blocking-first"])
+def test_sample_rule_all_blocks_whichever_sample_called_it_blocking(
+    tmp_path, order: str
+) -> None:
+    samples = [[NOTE], [LONE]]
+    if order == "blocking-first":
+        samples.reverse()
+
+    merged = _merge("all", tmp_path, *samples)
+
+    assert merged.status == "fail"
+    assert merged.reasons == (LONE,)

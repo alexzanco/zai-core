@@ -907,13 +907,29 @@ def _agreed_samples(
                     reasons[same[0]] = reason
     else:
         for reason in first.reasons:
-            if all(
-                any(
-                    _same_finding(reason, other, headings, searchable)
+            matches = [
+                [
+                    other
                     for other in outcome.reasons
-                )
+                    if _same_finding(reason, other, headings, searchable)
+                ]
                 for outcome in others
-            ):
+            ]
+            if not all(matches):
+                continue
+            if reason["code"] in advisory:
+                # A sample that filed the shared finding as blocking wins, so
+                # the verdict does not depend on which sample came first.
+                reason = next(
+                    (
+                        other
+                        for found in matches
+                        for other in found
+                        if other["code"] not in advisory
+                    ),
+                    reason,
+                )
+            if reason not in reasons:
                 reasons.append(reason)
     meta["sampleRule"] = rubric.sample_rule
     blocking = any(reason["code"] not in advisory for reason in reasons)
