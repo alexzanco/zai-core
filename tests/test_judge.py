@@ -1135,18 +1135,22 @@ def test_judge_waits_out_a_spent_quota(tmp_path, monkeypatch) -> None:
     assert outcome.judge_meta["quotaWaits"] == 1
 
 
-def test_judge_gives_up_after_bounded_quota_waits(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("stderr", [QUOTA_STDERR, "RESOURCE_EXHAUSTED (code 429)"])
+def test_judge_gives_up_after_bounded_quota_waits(
+    tmp_path, monkeypatch, stderr
+) -> None:
     artifact = tmp_path / "artifact.md"
     artifact.write_text("draft")
     slept = []
     monkeypatch.setattr("zai_core.judge._sleep", slept.append)
-    quota = ("error", None, {"isolation": "jail", "stderr": QUOTA_STDERR})
+    quota = ("error", None, {"isolation": "jail", "stderr": stderr})
     adapter = QuotaAdapter([quota] * 4)
     outcome = run_judge(
         _rubric(tmp_path), artifact, [], tmp_path / "w", {"fake": adapter}
     )
     assert outcome.status == "error"
-    assert [r["code"] for r in outcome.reasons] == ["JUDGE_EXECUTION_ERROR"]
+    assert [r["code"] for r in outcome.reasons] == ["JUDGE_QUOTA_EXHAUSTED"]
+    assert "after 3 waits" in outcome.reasons[0]["message"]
     assert len(slept) == 3 and adapter.calls == 4
 
 

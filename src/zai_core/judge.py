@@ -798,6 +798,12 @@ def _run_attempts(
                         "JUDGE_ENGINE_UNAUTHENTICATED",
                         "Judge engine authentication failed through the session bus.",
                     )
+                if wait is not None:
+                    raise _JudgeRefusal(
+                        "JUDGE_QUOTA_EXHAUSTED",
+                        "Judge engine is still rate limited or out of quota "
+                        f"after {waits} waits.",
+                    )
                 detail = str(engine_meta.get("error") or "").strip()
                 raise _JudgeRefusal(
                     "JUDGE_EXECUTION_ERROR",
