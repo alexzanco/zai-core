@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from zai_core.errors import IoError, ValidationError
+from zai_core.errors import GateRefusedError, IoError, ValidationError
 from zai_core.state._ledger import (
     SINGLETON_ITEM_KEY,
     RestrictedWriter,
@@ -21,6 +21,7 @@ from zai_core.state._ledger import (
     fail_attempt,
     finish_attempt,
     finish_run,
+    latest_verdict,
     open_run,
     provenance_json,
     read_artifact_bytes,
@@ -106,6 +107,9 @@ class StageEvaluationRequest:
     # keys and values such as orchestratorRunId, authorModel, authorPromptSha256,
     # codeSha, codeDirty, operatorMinutes. Build it with zai_core.provenance.collect.
     provenance: Mapping[str, str] | None = None
+    # Optional limit on authoritative attempts for this item and stage, counted
+    # across all of the module's runs since the item's last commit.
+    max_item_attempts: int | None = None
 
 
 @dataclass(frozen=True)
@@ -194,6 +198,11 @@ class StageRuntime:
             raise ValidationError("invalid-evaluation-mode", "Unknown evaluation mode.")
         inputs = _declared_inputs(request.semantic_inputs, request.stage)
         provenance_json(request.provenance)  # refuse a malformed mapping up front
+        limit = request.max_item_attempts
+        if limit is not None and (type(limit) is not int or limit < 1):
+            raise ValidationError(
+                "invalid-max-item-attempts", "max_item_attempts must be at least 1."
+            )
         self._require_idle_connection("evaluate")
         ensure_state_schema(self._conn)
         attempt = self._allocate_attempt(request)
@@ -607,6 +616,7 @@ class StageRuntime:
                 stage=request.stage,
                 item_key=request.item_key,
             )
+            self._enforce_attempt_limit(request)
             # An earlier attempt still running was stranded by a crash or a
             # failed write. If it is in fact alive, finishing restores it.
             self._conn.execute(
@@ -637,6 +647,64 @@ class StageRuntime:
             if self._conn.in_transaction:
                 self._conn.rollback()
             raise
+
+    def _enforce_attempt_limit(self, request: StageEvaluationRequest) -> None:
+        """Refuse an attempt over the item's limit unless it would cost nothing."""
+        limit = request.max_item_attempts
+        if limit is None or request.mode != "authoritative":
+            return
+        scope = (request.module, request.stage, request.item_key)
+        used = self._conn.execute(
+            "SELECT COUNT(*) FROM zai_stage_attempts p "
+            "JOIN zai_stage_instances i ON i.id = p.stage_instance_id "
+            "JOIN zai_runs r ON r.id = i.run_id "
+            "WHERE r.module = ? AND i.stage = ? AND i.item_key = ? "
+            "AND p.attempt_kind = 'authoritative' "
+            "AND p.id > (SELECT COALESCE(MAX(a.attempt_id), 0) FROM zai_artifacts a "
+            "  JOIN zai_stage_instances ci ON ci.id = a.stage_instance_id "
+            "  JOIN zai_runs cr ON cr.id = ci.run_id "
+            "  WHERE cr.module = ? AND ci.stage = ? AND ci.item_key = ? "
+            "  AND a.committed_at IS NOT NULL) "
+            "AND NOT EXISTS (SELECT 1 FROM zai_verdicts v "
+            "  WHERE v.attempt_id = p.id AND v.reused_from_verdict_id IS NOT NULL)",
+            scope + scope,
+        ).fetchone()[0]
+        if used < limit or self._has_reusable_verdict(request):
+            return
+        raise GateRefusedError(
+            "item-attempt-limit",
+            f"Item {request.item_key!r} has used {used} of {limit} attempts at "
+            f"stage {request.stage!r} since its last commit.",
+            {"used": used, "limit": limit},
+        )
+
+    def _has_reusable_verdict(self, request: StageEvaluationRequest) -> bool:
+        if request.force:
+            return False
+        try:
+            raw = read_artifact_bytes(request.artifact_path)
+        except FileNotFoundError:
+            raw = b""
+        except OSError:
+            return False
+        existing = latest_verdict(
+            self._conn,
+            request.stage,
+            f"sha256:{hashlib.sha256(raw).hexdigest()}",
+            gate_definition_fingerprint=gate_definition_fingerprint(
+                module=request.module,
+                stage=request.stage,
+                checks=request.checks,
+                input_projection_revision=request.input_projection_revision,
+            ),
+            semantic_input_fingerprint=semantic_input_fingerprint(
+                request.semantic_inputs
+            ),
+            run_id=request.run_id,
+            item_key=request.item_key,
+            settled_only=True,
+        )
+        return existing is not None
 
     def _begin_recording(self) -> None:
         """Take the write lock for the result, waiting out other writers."""

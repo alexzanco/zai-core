@@ -296,3 +296,76 @@ def test_finish_running_runs_can_spare_recently_active_runs(tmp_path: Path) -> N
         "old-but-working": "running",
         "new": "running",
     }
+
+
+# --- REV-L3-006: attempts per item across runs --------------------------------
+
+
+def _red() -> list[NamedCheck]:
+    return _checks(lambda _raw, _ctx: [{"code": "NO", "message": "no"}])
+
+
+def _capped(artifact: Path, run_id: str, **extra: object) -> StageEvaluationRequest:
+    extra.setdefault("checks", _red())
+    return _request(artifact, run_id, item_key="item", max_item_attempts=2, **extra)
+
+
+def test_the_attempt_limit_counts_across_runs(tmp_path: Path) -> None:
+    conn = _connect(tmp_path / "s.db")
+    stage = StageRuntime(conn)
+    for number, run_id in enumerate(("a", "b")):
+        stage.evaluate(_capped(_artifact(tmp_path, str(number)), run_id))
+
+    with pytest.raises(GateRefusedError) as refused:
+        stage.evaluate(_capped(_artifact(tmp_path, "third"), "c"))
+
+    assert refused.value.code == "item-attempt-limit"
+    assert len(_attempts(conn)) == 2 and "c" not in _status(conn)
+    # Another item, and a free deterministic-only look, are not limited.
+    stage.evaluate(_request(_artifact(tmp_path), "c", max_item_attempts=2))
+    stage.evaluate(_capped(_artifact(tmp_path, "third"), "c", mode="feedback"))
+
+
+def test_a_reused_verdict_is_neither_refused_nor_counted(tmp_path: Path) -> None:
+    stage = StageRuntime(_connect(tmp_path / "s.db"))
+    stage.evaluate(_capped(_artifact(tmp_path, "0"), "a"))
+    for _ in range(3):
+        assert stage.evaluate(_capped(_artifact(tmp_path, "0"), "a")).reused
+    stage.evaluate(_capped(_artifact(tmp_path, "1"), "a"))
+
+    assert stage.evaluate(_capped(_artifact(tmp_path, "1"), "a")).reused
+    with pytest.raises(GateRefusedError):
+        stage.evaluate(_capped(_artifact(tmp_path, "1"), "a", force=True))
+
+
+def test_a_commit_starts_the_attempt_count_again(tmp_path: Path) -> None:
+    conn = _connect(tmp_path / "s.db")
+    stage = StageRuntime(conn)
+    stage.evaluate(_capped(_artifact(tmp_path, "bad"), "a"))
+    artifact = _artifact(tmp_path, "good")
+    stage.evaluate(_capped(artifact, "a", checks=_checks()))
+    stage.commit(
+        StageCommitRequest(
+            module="m",
+            run_id="a",
+            stage="s",
+            item_key="item",
+            artifact_path=artifact,
+            checks=_checks(),
+            domain_write=lambda _writer, _raw: None,
+            semantic_inputs={},
+        )
+    )
+
+    for number in range(2):
+        stage.evaluate(_capped(_artifact(tmp_path, f"new{number}"), "b"))
+    with pytest.raises(GateRefusedError):
+        stage.evaluate(_capped(_artifact(tmp_path, "new2"), "b"))
+
+
+@pytest.mark.parametrize("limit", [0, -1, True])
+def test_a_meaningless_attempt_limit_is_refused(tmp_path: Path, limit: int) -> None:
+    stage = StageRuntime(_connect(tmp_path / "s.db"))
+    with pytest.raises(ValidationError) as refused:
+        stage.evaluate(_request(_artifact(tmp_path), max_item_attempts=limit))
+    assert refused.value.code == "invalid-max-item-attempts"
