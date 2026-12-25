@@ -8,7 +8,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from zai_core._agy import UnknownAgyFormat, step_usage
+from zai_core._agy import UnknownAgyFormat, has_usage_message, step_usage
 
 
 def _steps(path: Path) -> list[dict[int, int]]:
@@ -21,10 +21,12 @@ def _steps(path: Path) -> list[dict[int, int]]:
             for blob in blobs
             if isinstance(blob, bytes) and (usage := step_usage(blob)) is not None
         ]
-        if blobs and not steps:
+        if blobs and not any(
+            isinstance(blob, bytes) and has_usage_message(blob) for blob in blobs
+        ):
             raise UnknownAgyFormat(
-                f"{path.name}: none of {len(blobs)} gen_metadata rows holds token "
-                "counts this version can read"
+                f"{path.name}: none of {len(blobs)} gen_metadata rows has a usage "
+                "message this version can read"
             )
         return steps
     finally:
