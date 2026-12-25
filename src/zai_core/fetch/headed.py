@@ -43,13 +43,13 @@ from zai_core._env import getenv
 from zai_core.errors import IoError, ResourceLimitError, ValidationError
 from zai_core.fetch.browser_proxy import BrowserProxy
 from zai_core.fetch.playwright_provider import (
-    _LAUNCH_ARGS,
     RenderedPage,
     _content_after_navigation,
     _scroll_to_bottom,
     _unavailable_error,
     browser_env,
     guard_public_hosts,
+    launch_args,
     raise_if_sandbox_failed,
     refused_note,
     sandbox_enabled,
@@ -319,7 +319,7 @@ def render_headed(
                     str(profile),
                     channel="chrome",
                     headless=False,
-                    args=[*_LAUNCH_ARGS, *proxy.chromium_args],
+                    args=[*launch_args(), *proxy.chromium_args],
                     chromium_sandbox=sandbox_enabled(),
                     env=_chrome_env(display),
                     locale="de-DE",

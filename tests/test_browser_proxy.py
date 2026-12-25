@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import http.client
+import json
 import socket
 import threading
 import time
@@ -291,3 +292,38 @@ def test_a_public_websocket_still_works(chromium) -> None:
     with _site(PUBLIC, answer) as site:
         page = playwright_provider.render(site.url, scroll=True, scroll_steps=2)
     assert "ws-answer" in page.html
+
+
+# --- what a page sees of the browser ------------------------------------------
+
+REPORT = (
+    f"<p>{FILLER}</p><pre></pre><script>var n = navigator;"
+    "document.querySelector('pre').textContent = JSON.stringify({"
+    "webdriver: n.webdriver, ua: n.userAgent, platform: n.platform,"
+    "languages: n.languages, plugins: n.plugins.length,"
+    "chrome: typeof window.chrome, data: n.userAgentData.platform,"
+    "brands: n.userAgentData.brands.map(b => b.brand)})</script>"
+)
+
+
+def _what_the_page_sees() -> tuple[dict, dict]:
+    with _site(PUBLIC, lambda h: h.reply(REPORT)) as site:
+        html = playwright_provider.render(site.url).html
+        headers = {name.lower(): value for name, value in site.seen[0][1].items()}
+    return json.loads(html.split("<pre>")[1].split("</pre>")[0]), headers
+
+
+def test_automation_is_hidden_by_default(chromium, monkeypatch) -> None:
+    monkeypatch.delenv("ZAI_CORE_FETCH_HIDE_AUTOMATION", raising=False)
+    seen, headers = _what_the_page_sees()
+    assert not seen["webdriver"]
+    assert "Headless" not in seen["ua"] + headers["user-agent"]
+
+
+def test_hiding_automation_can_be_switched_off(chromium, monkeypatch) -> None:
+    monkeypatch.setenv("ZAI_CORE_FETCH_HIDE_AUTOMATION", "off")
+    seen, headers = _what_the_page_sees()
+    assert seen["webdriver"] is True
+    assert (
+        "HeadlessChrome/" in seen["ua"] and "HeadlessChrome/" in headers["user-agent"]
+    )

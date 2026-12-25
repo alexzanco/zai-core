@@ -46,6 +46,16 @@ def _unavailable_error(message: str) -> IoError:
 _LAUNCH_ARGS = ("--disable-blink-features=AutomationControlled",)
 _HEADLESS_UA_TOKEN = "HeadlessChrome/"
 _VISITOR_UA_TOKEN = "Chrome/"
+_HIDE_AUTOMATION_ENV = "ZAI_CORE_FETCH_HIDE_AUTOMATION"
+
+
+def automation_hidden() -> bool:
+    """The browser poses as a visitor's unless the operator switched that off."""
+    return os.environ.get(_HIDE_AUTOMATION_ENV, "").strip().lower() != "off"
+
+
+def launch_args() -> tuple[str, ...]:
+    return _LAUNCH_ARGS if automation_hidden() else ()
 
 
 def visitor_user_agent(default_user_agent: str) -> str:
@@ -101,7 +111,7 @@ def _launch(playwright, proxy: BrowserProxy):
     try:
         return playwright.chromium.launch(
             headless=True,
-            args=[*_LAUNCH_ARGS, *proxy.chromium_args],
+            args=[*launch_args(), *proxy.chromium_args],
             chromium_sandbox=sandbox_enabled(),
             env=browser_env(),
         )
@@ -155,6 +165,10 @@ def _new_visitor_page(browser, stealth):
     The context user agent is fixed at creation, and Chromium only reveals its
     default through a live page, so a throwaway page reads it first.
     """
+    if not automation_hidden():
+        context = browser.new_context(service_workers="block")
+        guard_public_hosts(context)
+        return context.new_page()
     probe = browser.new_page()
     try:
         default_ua = probe.evaluate("navigator.userAgent")
