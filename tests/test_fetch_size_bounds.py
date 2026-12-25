@@ -20,7 +20,8 @@ MIB = 1 << 20
 TESTS = Path(__file__).parent
 
 # Runs one conversion in a fresh, capped interpreter and reports the peak of
-# that interpreter and of its largest child.
+# that interpreter and of its largest child. The interpreter's own peak is
+# VmHWM: ru_maxrss survives exec, so it would include the test run's memory.
 _MEASURE = """
 import json, resource, sys, time
 resource.setrlimit(resource.RLIMIT_AS, (6 << 30, 6 << 30))
@@ -38,11 +39,12 @@ try:
     code = "ok"
 except Exception as exc:
     words, code = 0, getattr(exc, "code", type(exc).__name__)
+status = dict(line.split(":", 1) for line in open("/proc/self/status"))
 print(json.dumps({
     "code": code,
     "words": words,
     "seconds": time.monotonic() - started,
-    "self_mb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024,
+    "self_mb": int(status["VmHWM"].split()[0]) // 1024,
     "child_mb": resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss // 1024,
 }))
 """

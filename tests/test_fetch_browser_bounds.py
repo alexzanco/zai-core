@@ -60,20 +60,26 @@ def site() -> Iterator[str]:
         server.server_close()
 
 
-# A fresh interpreter, so that its peak memory is this one call's.
+# A fresh interpreter, so that its peak memory is this one call's. VmHWM, not
+# ru_maxrss: the latter survives exec and would hide any growth.
 _CALL = """
-import json, resource, sys
+import json, sys
 from zai_core.fetch import browser_proxy, playwright_provider as provider
 for module in (browser_proxy, provider):
     module.public_addresses = lambda host, port=None: ["127.0.0.1"]
 function, url, limit = sys.argv[1], sys.argv[2], int(sys.argv[3])
-before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+def peak():
+    status = dict(line.split(":", 1) for line in open("/proc/self/status"))
+    return int(status["VmHWM"].split()[0])
+
+
+before = peak()
 try:
     result = getattr(provider, function)(url, max_bytes=limit)
     code = "ok"
 except Exception as exc:
     code = getattr(exc, "code", type(exc).__name__)
-after = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+after = peak()
 print(json.dumps({"code": code, "grew_mb": (after - before) // 1024}))
 """
 
