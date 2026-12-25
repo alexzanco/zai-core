@@ -24,8 +24,10 @@ BLOCK_PAGE_SCRIPTS = ("__cf_chl_", 'window["bobcmn"]')
 
 BINARY_CONTENT_TYPES = {
     "application/pdf": "pdf",
+    "application/x-pdf": "pdf",
     "application/epub+zip": "epub",
     "application/zip": "zip",
+    "application/x-zip-compressed": "zip",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
 }
 BINARY_SUFFIXES = {
@@ -34,6 +36,16 @@ BINARY_SUFFIXES = {
     ".zip": "zip",
     ".docx": "docx",
 }
+# Content types that say "some file" and leave the kind to the URL.
+GENERIC_CONTENT_TYPES = frozenset(
+    {
+        "application/octet-stream",
+        "binary/octet-stream",
+        "application/download",
+        "application/force-download",
+        "application/x-download",
+    }
+)
 
 
 def medium_from_content_type(content_type: str | None) -> str:
@@ -49,18 +61,28 @@ def medium_from_content_type(content_type: str | None) -> str:
     return "html"
 
 
-def binary_kind(content_type: str | None, url: str) -> str | None:
-    if content_type:
-        normalized = content_type.split(";", 1)[0].strip().lower()
-        if normalized in BINARY_CONTENT_TYPES:
-            return BINARY_CONTENT_TYPES[normalized]
-    suffix = Path(urlparse(url).path).suffix.lower()
-    return BINARY_SUFFIXES.get(suffix)
+def binary_kind(
+    content_type: str | None, url: str, *, content: bytes | None = None
+) -> str | None:
+    """The binary kind of a response, or None to read it as HTML.
+
+    A binary content type decides. The URL suffix counts only when the content
+    type is missing or generic, or when `content` starts with that format's
+    signature: a block or consent page served at a `.pdf` URL is HTML.
+    """
+    normalized = (content_type or "").split(";", 1)[0].strip().lower()
+    if normalized in BINARY_CONTENT_TYPES:
+        return BINARY_CONTENT_TYPES[normalized]
+    kind = BINARY_SUFFIXES.get(Path(urlparse(url).path).suffix.lower())
+    if kind is None or not normalized or normalized in GENERIC_CONTENT_TYPES:
+        return kind
+    signature = b"%PDF-" if kind == "pdf" else b"PK\x03\x04"
+    return kind if (content or b"").startswith(signature) else None
 
 
 def binary_error_kind(kind: str, byte_len: int, word_count: int) -> str | None:
     if kind != "pdf":
-        return None
+        return "parse_empty" if word_count == 0 else None
     if byte_len > PDF_MAX_BYTES:
         return "pdf_too_large"
     if word_count < PDF_SCANNED_WORD_FLOOR:

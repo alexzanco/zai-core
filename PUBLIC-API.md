@@ -28,7 +28,8 @@ if it uses the jail).
   value types/functions, fetch quality vocabulary, HTTP fetch, and
   content-addressed raw-path helpers used by consumers. `html_blocked` detects
   block pages; `"blocked"` is an HTML `error_kind` alongside `parse_empty` and
-  `parse_thin` (a compatible 0.1.x addition). `ProbeAnswer`, `ProbeUnanswered`,
+  `parse_thin` (a compatible 0.1.x addition). The `error_kind` values are listed
+  under "Fetch outcomes" below. `ProbeAnswer`, `ProbeUnanswered`,
   and `probe_url` provide a reachability probe: HEAD followed by a ranged GET
   when needed, on the fetch transport. `ProbeUnanswered` chains the root cause.
   `HeadedFetch` (a compatible 0.3.x addition) is the opt-in for retrying a
@@ -216,6 +217,39 @@ supervisor executable must accept the same `--credential KIND:PATH` flag
 `run_supervised(..., credential=...)`. `AdapterPrereqs`
 gained an optional `credential` field; `AgentExecutionPolicy` an optional
 `relay_port`.
+
+## Fetch outcomes
+
+`FetchResult.error_kind` is `None` or one of this closed set:
+
+| `error_kind` | Medium | Meaning |
+|---|---|---|
+| `blocked` | html | A block or challenge page, not the document asked for. |
+| `parse_empty` | html, docx, epub, zip | No text came out: an empty page, or a file that could not be converted. |
+| `parse_thin` | html | Too few words to trust as the whole page. |
+| `pdf_scanned` | pdf | Almost no text layer. |
+| `pdf_too_large` | pdf | The file is over `PDF_MAX_BYTES`. |
+| `conversion_limit` | pdf, docx, epub, zip | Converting the file ran past a resource limit; its text is not returned (added in 0.11.0). |
+
+- Extraction keeps what a form contains, but not its fields, option lists, labels
+  or buttons. A form that is a cookie banner or dialog is left out whole: it is
+  marked `cookie`, `consent`, `gdpr` or `dsgvo` (id, class or aria-label, on it
+  or an ancestor below `body`), sits in a dialog, or has inputs named for
+  cookies. A marked form that holds most of the page and is laid out as one (an
+  `h1`, `main`, `article`, `nav`, or 15 link targets) is kept.
+- A binary content type decides how a response is read. The URL suffix (`.pdf`,
+  `.epub`, `.zip`, `.docx`) counts only when the content type is missing or
+  generic (such as `application/octet-stream`), or when the body starts with that
+  format's signature. `binary_kind` takes the body as `content=` for the last rule.
+- `extract_via_markitdown` returns empty markdown for a payload it cannot convert
+  and raises `ResourceLimitError` for one over a resource limit.
+- The `fetch` extra has no docx converter: a `.docx` file is `parse_empty` unless
+  `markitdown[docx]` is installed.
+- A render that `fetch_url` tries on its own (a thin page, or HTTP 403, 405 or
+  503) and that fails to load keeps the HTTP answer: the page is classified as
+  above, or the HTTP status raises `fetch-non-2xx`. `render=True` still raises.
+- `zfetch fetch` (experimental) answers a block page with status `fetch_quality`
+  (exit 5). The bytes are kept under `raw_path`; no source row is written.
 
 ## Compatibility and internal paths
 
