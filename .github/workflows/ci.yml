@@ -60,8 +60,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y bubblewrap passt nftables dbus
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          sudo sh -c 'printf "#!/bin/sh\nexit 0\n" > /usr/local/bin/agy'
-          sudo chmod +x /usr/local/bin/agy
           sudo rm -f /etc/resolv.conf
           printf "nameserver 8.8.8.8\nnameserver 1.1.1.1\n" | sudo tee /etc/resolv.conf
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
