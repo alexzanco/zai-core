@@ -625,6 +625,12 @@ class JailRunner:
             raise PolicyError(
                 "request inputs do not exactly match the execution policy"
             )
+        if policy.output_path.is_symlink():
+            # Checked before resolve(), which would follow it and hand the author
+            # a writable bind of wherever it points.
+            raise PolicyError(
+                f"refusing a symlinked output path: {policy.output_path}"
+            )
         output_path = policy.output_path.resolve()
         output_path.mkdir(parents=True, exist_ok=True)
         if output_path.is_symlink() or not output_path.is_dir():

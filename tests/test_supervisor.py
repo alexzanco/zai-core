@@ -5,6 +5,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from dataclasses import replace
@@ -1328,3 +1329,72 @@ run_supervised(
         if process.poll() is None:
             os.killpg(process.pid, signal.SIGKILL)
         _kill_strays(command[-1])
+
+
+# --- output path and runtime folder (REV-L4-002, REV-L4-013) -------------------
+
+
+def test_policy_file_refuses_a_symlinked_output(tmp_path: Path) -> None:
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "out").symlink_to(tmp_path / "elsewhere")
+    policy_file = tmp_path / "policy.json"
+    policy_file.write_text(json.dumps(_policy_base(tmp_path)))
+
+    with pytest.raises(SupervisorError, match="symlink"):
+        SupervisorPolicy.from_file(policy_file)
+
+
+def _runtime_parent_case(tmp_path: Path, monkeypatch, case: str) -> None:
+    runtime = tmp_path / "run"
+    runtime.mkdir(mode=0o700)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime))
+    parent = runtime / "zai-core"
+    target = tmp_path / "elsewhere"
+    target.mkdir(mode=0o700)
+    if case == "symlink":
+        parent.symlink_to(target)
+    elif case == "dangling-symlink":
+        parent.symlink_to(tmp_path / "missing")
+    elif case == "file":
+        parent.write_text("")
+    else:
+        parent.mkdir()
+        parent.chmod(int(case, 8))
+
+
+@pytest.mark.parametrize(
+    "case", ["symlink", "dangling-symlink", "file", "0777", "0750"]
+)
+def test_supervisor_refuses_an_unsafe_runtime_folder(
+    tmp_path: Path, monkeypatch, case: str
+) -> None:
+    _runtime_parent_case(tmp_path, monkeypatch, case)
+
+    with pytest.raises(SupervisorError, match="runtime folder"):
+        run_supervised(_policy(tmp_path), ["/bin/true"], broker_factory=_broker)
+
+
+def test_supervisor_refuses_a_runtime_folder_owned_by_another_user(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setattr(supervisor.os, "getuid", lambda: os.geteuid() + 1)
+
+    with pytest.raises(SupervisorError, match="runtime folder"):
+        run_supervised(_policy(tmp_path), ["/bin/true"], broker_factory=_broker)
+
+
+def test_tmp_fallback_runtime_folder_is_per_user(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(supervisor, "user_runtime_dir", lambda: None)
+    # Short: an AF_UNIX socket path has to fit in 108 bytes.
+    with tempfile.TemporaryDirectory(dir="/tmp") as root:
+        monkeypatch.setattr(supervisor, "_TMP_ROOT", Path(root), raising=False)
+
+        result = run_supervised(
+            _policy(tmp_path), ["/bin/true"], broker_factory=_broker
+        )
+
+        assert result.status == "ok", result.stderr
+        assert [entry.name for entry in Path(root).iterdir()] == [
+            f"zai-core-{os.getuid()}"
+        ]

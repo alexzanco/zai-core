@@ -84,6 +84,9 @@ POLICY_KEYS = frozenset(
 # A relayed run must not also receive a real credential by name.
 _REAL_CREDENTIAL_PASS_ENV = frozenset({"CLAUDE_CODE_OAUTH_TOKEN"})
 
+# Holds the runtime folder when there is no per-user runtime directory.
+_TMP_ROOT = Path("/tmp")
+
 
 @dataclass(frozen=True)
 class SupervisorPolicy:
@@ -139,7 +142,13 @@ class SupervisorPolicy:
             ) from exc
         try:
             packet = Path(_required_string(values, "packet")).resolve()
-            rw_output = Path(_required_string(values, "rw_output")).resolve()
+            declared_output = Path(_required_string(values, "rw_output"))
+            if declared_output.is_symlink():
+                # resolve() would follow it and lose the fact.
+                raise SupervisorError(
+                    f"refusing a symlinked rw_output: {declared_output}"
+                )
+            rw_output = declared_output.resolve()
             return cls(
                 run_id=_required_string(values, "run_id"),
                 stage=_required_string(values, "stage"),
@@ -162,6 +171,8 @@ class SupervisorPolicy:
                     max_wall_time_s=_positive_int(values, "max_wall_time_s", 300),
                 ),
             )
+        except SupervisorError:
+            raise
         except (TypeError, ValueError) as exc:
             raise SupervisorError(f"sandbox policy has invalid fields: {exc}") from exc
 
@@ -217,8 +228,7 @@ def run_supervised(
         raise SupervisorError("sandbox supervisor requires an agent command")
     credential = _resolve_credential(policy, credential, pass_env)
     _verify_packet(policy)
-    runtime_parent = (user_runtime_dir() or Path("/tmp")) / "zai-core"
-    runtime_parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    runtime_parent = _runtime_parent()
     runtime_dir = runtime_parent / uuid.uuid4().hex
     runtime_dir.mkdir(mode=0o700)
     socket_path = runtime_dir / "broker.sock"
@@ -428,6 +438,35 @@ def run_supervised(
             pass
     assert result is not None
     return result
+
+
+def _runtime_parent() -> Path:
+    """Create, or verify, the private folder that holds per-run broker sockets.
+
+    Under /tmp anyone can create the name first, so it carries our uid and an
+    existing folder is trusted only if it is really ours and private. A loose mode
+    is refused rather than repaired: someone may already have used it.
+    """
+    base = user_runtime_dir()
+    parent = base / "zai-core" if base else _TMP_ROOT / f"zai-core-{os.getuid()}"
+    try:
+        try:
+            parent.mkdir(mode=0o700, parents=True)
+        except FileExistsError:
+            pass
+        info = parent.lstat()
+    except OSError as exc:
+        raise SupervisorError(f"runtime folder is unavailable: {parent}") from exc
+    if (
+        not stat.S_ISDIR(info.st_mode)
+        or info.st_uid != os.getuid()
+        or stat.S_IMODE(info.st_mode) & 0o077
+    ):
+        raise SupervisorError(
+            f"refusing runtime folder {parent}: it must be a real directory owned "
+            "by this user with no group or other access"
+        )
+    return parent
 
 
 def _resolve_credential(

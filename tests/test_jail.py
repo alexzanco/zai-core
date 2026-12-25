@@ -618,3 +618,21 @@ def test_egress_cannot_reach_host_services_on_any_host_address(
     assert lines["FLUSH"] != "0"
     # DNS still resolves through the host stub resolver.
     assert lines["DNS"]
+
+
+def test_jail_refuses_a_symlinked_output_path(tmp_path: Path) -> None:
+    packet = tmp_path / "packet.json"
+    packet.write_text("{}")
+    target = tmp_path / "elsewhere"
+    target.mkdir()
+    output = tmp_path / "output"
+    output.symlink_to(target)
+
+    with pytest.raises(PolicyError, match="symlink"):
+        JailRunner().run(
+            ["/bin/sh", "-c", "printf x > /workspace/output/escaped"],
+            input_paths=(packet,),
+            policy=_policy(packet, output),
+        )
+
+    assert not (target / "escaped").exists()
