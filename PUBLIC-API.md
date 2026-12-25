@@ -35,6 +35,9 @@ if it uses the jail).
   bot-walled render in headed Chrome: `fetch_url` and `render_url` take it as
   `headed=` and use it only for the hosts it names. Without it nothing changes
   but the render fallback's trigger, which is now HTTP 403, 405 or 503.
+  Responsible use: a bot wall says the site does not want automated traffic.
+  Opt in only for pages you are allowed to fetch (check the site's terms and the
+  law that applies to you), keep the request rate low, and stop if asked.
   Every fetch path (`fetch_url`, `http_get`, `render_url`, `probe_url` and the
   `zai_core.site` fetchers) reaches only public hosts (0.5.0 security fix, a
   behavior change): each connection, redirect hops included, is checked with
@@ -61,7 +64,9 @@ if it uses the jail).
   `VerdictRecord`, `SINGLETON_ITEM_KEY`, `RestrictedWriter`, and
   `ensure_state_schema`. `StageRuntime.verdict_history` returns raw per-verdict
   reports, newest first and optionally since a timestamp, for loop control
-  that must count repetitions `report()`'s lineage deduplicates.
+  that must count repetitions `report()`'s lineage deduplicates. "Newest" is
+  the order of recording, not of the clock, and that order also decides which
+  verdict a commit obeys. `since` must carry a UTC offset (0.10.0).
   `StageEvaluationRequest`, `StageCommitRequest` and the CLI `StageBinding`
   require `semantic_inputs` (0.5.0, incompatible): a digest for every input
   outside the artifact bytes the checks read, or `{}` to declare there are
@@ -234,7 +239,10 @@ Breaking, no shim:
   alias package.
 - Console scripts: `zanco` is `zai-core`, `zanco-sandbox` is `zai-core-sandbox`,
   `zanco-gate-inventory` is `zai-core-gate-inventory`. `stage` and `zfetch` keep
-  their names. A consumer's `supervisorBin` must point at `zai-core-sandbox`.
+  their names. A consumer's `supervisorBin` must point at its own supervisor
+  executable: `zai-core-sandbox` on its own refuses every run, because it has no
+  consumer broker factory to call. See
+  [examples/hello-note/supervisor.py](examples/hello-note/supervisor.py).
 - `ZancoError` is `ZaiCoreError`.
 - Provenance keys written by `zai_core.provenance.collect` are `zaiCoreVersion`,
   `zaiCoreCodeSha` and `zaiCoreCodeDirty` (were `zanco*`).

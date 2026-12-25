@@ -465,3 +465,108 @@ def test_deprecation_shims_delegate_to_the_ledger() -> None:
     assert zai_core.state.record_artifact.__wrapped__ is _ledger.record_artifact
     assert zai_core.state.latest_verdict.__wrapped__ is _ledger.latest_verdict
     assert zai_core.state.record_verdict.__wrapped__ is _ledger.record_verdict
+
+
+def _record(conn, verdict: str, created_at: str, **kwargs) -> None:
+    kwargs.setdefault("attempt", 1)
+    verdict_id = record_verdict(
+        conn,
+        run_id="run-1",
+        stage="curate",
+        verdict=verdict,
+        report={"verdict": verdict},
+        gate_definition_fingerprint="gate",
+        semantic_input_fingerprint="input",
+        **kwargs,
+    )
+    conn.execute(
+        "UPDATE zai_verdicts SET created_at = ? WHERE id = ?", (created_at, verdict_id)
+    )
+
+
+def test_a_clock_stepped_back_does_not_revive_an_older_green(tmp_path) -> None:
+    conn = _conn()
+    conn.execute("CREATE TABLE domain_rows (value TEXT NOT NULL)")
+    open_run(conn, run_id="run-1", module="test", workflow="test")
+    path = tmp_path / "artifact"
+    path.write_bytes(b"same bytes")
+    digest = f"sha256:{hashlib.sha256(b'same bytes').hexdigest()}"
+    artifact_id = record_artifact(
+        conn,
+        run_id="run-1",
+        stage="curate",
+        path=path,
+        content_hash=digest,
+        byte_size=10,
+    )
+    _record(
+        conn,
+        "green",
+        "2026-09-28T11:00:00+00:00",
+        artifact_hash=digest,
+        artifact_id=artifact_id,
+    )
+    _record(
+        conn,
+        "red",
+        "2026-09-28T10:00:00+00:00",
+        artifact_hash=digest,
+        artifact_id=artifact_id,
+    )
+    conn.commit()
+
+    assert latest_verdict(conn, "curate", digest)["verdict"] == "red"
+    history = StageRuntime(conn).verdict_history(run_id="run-1", stage="curate")
+    assert [record.verdict for record in history] == ["red", "green"]
+    report = StageRuntime(conn).report(
+        run_id="run-1", stage="curate", artifact_path=path
+    )
+    assert [entry["verdict"] for entry in report.verdicts] == ["red", "green"]
+    with pytest.raises(GateRefusedError):
+        commit_guard(
+            conn,
+            stage="curate",
+            artifact_path=path,
+            run_id="run-1",
+            gate_definition_fingerprint="gate",
+            semantic_input_fingerprint="input",
+            domain_write=lambda db, _raw: db.execute(
+                "INSERT INTO domain_rows VALUES ('bad')"
+            ),
+        )
+
+
+@pytest.mark.parametrize(
+    ("since", "expected"),
+    [
+        ("2026-09-28T13:00:00+03:00", 2),
+        ("2026-09-28T05:00:00-05:00", 2),
+        ("2026-09-28T10:00:00Z", 2),
+        # Stored values omit the microseconds when they are zero.
+        ("2026-09-28T10:00:00.000001+00:00", 1),
+        ("2026-09-28T09:59:59.999999+00:00", 2),
+    ],
+)
+def test_history_since_compares_instants_not_text(since: str, expected: int) -> None:
+    conn = _conn()
+    open_run(conn, run_id="run-1", module="test", workflow="test")
+    digest = f"sha256:{hashlib.sha256(b'raw').hexdigest()}"
+    for attempt, timestamp in (
+        (1, "2026-09-28T10:00:00+00:00"),
+        (2, "2026-09-28T10:00:00.500000+00:00"),
+    ):
+        _record(conn, "red", timestamp, artifact_hash=digest, attempt=attempt)
+    conn.commit()
+
+    records = StageRuntime(conn).verdict_history(
+        run_id="run-1", stage="curate", since=since
+    )
+
+    assert len(records) == expected
+
+
+def test_history_refuses_a_since_without_an_offset() -> None:
+    with pytest.raises(ValidationError, match="offset"):
+        StageRuntime(_conn()).verdict_history(
+            run_id="run-1", stage="curate", since="2026-09-28T10:00:00"
+        )

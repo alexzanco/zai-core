@@ -6,6 +6,7 @@ import ipaddress
 import math
 import os
 import shutil
+import signal
 import stat
 import subprocess
 import tempfile
@@ -16,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from zai_core._env import getenv
+from zai_core.sandbox._capture import BoundedCapture
 
 
 class PolicyError(ValueError):
@@ -142,11 +144,34 @@ def _host_networks() -> tuple[list[str], list[str]]:
     return v4, v6
 
 
+_RESOLV_CONF = Path("/etc/resolv.conf")
+
+
+def _write_jail_resolv_conf(destination: Path) -> bool:
+    """The host's resolver settings without what names its network.
+
+    `search` and `domain` lines tell the author which company or home network it
+    is on; it needs only the servers. Returns False when the host has no file.
+    """
+    try:
+        lines = _RESOLV_CONF.read_text(errors="replace").splitlines()
+    except FileNotFoundError:
+        return False
+    kept = [
+        line for line in lines if line.split()[:1] in (["nameserver"], ["options"])
+    ]
+    # A second argv() for the same staging directory rewrites a read-only file.
+    destination.unlink(missing_ok=True)
+    destination.write_text("".join(f"{line}\n" for line in kept))
+    destination.chmod(0o444)
+    return True
+
+
 def _resolvers() -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
     """Nameservers the jail's bound /etc/resolv.conf points at."""
     servers = []
     try:
-        lines = Path("/etc/resolv.conf").read_text().splitlines()
+        lines = _RESOLV_CONF.read_text().splitlines()
     except OSError:
         return servers
     for line in lines:
@@ -480,6 +505,8 @@ class JailRunner:
         """Build the bwrap invocation without inheriting ambient host mounts.
 
         The argv carries no environment: run it with `env=self.env(policy)`.
+        A networked jail gets a generated resolv.conf, written next to
+        `staged_inputs`; that directory must outlive the jail.
         """
         if not command:
             raise PolicyError("jail command cannot be empty")
@@ -562,8 +589,10 @@ class JailRunner:
             # Network is permitted: expose only the resolver/TLS trust material an
             # outbound HTTPS client needs, still read-only. No host secrets beyond
             # these.
+            resolv_conf = staged_inputs.parent / "resolv.conf"
+            if _write_jail_resolv_conf(resolv_conf):
+                argv.extend(["--ro-bind", str(resolv_conf), "/etc/resolv.conf"])
             for system_file in (
-                "/etc/resolv.conf",
                 "/etc/hosts",
                 "/etc/nsswitch.conf",
                 "/etc/gai.conf",
@@ -624,6 +653,12 @@ class JailRunner:
             raise PolicyError(
                 "request inputs do not exactly match the execution policy"
             )
+        if policy.output_path.is_symlink():
+            # Checked before resolve(), which would follow it and hand the author
+            # a writable bind of wherever it points.
+            raise PolicyError(
+                f"refusing a symlinked output path: {policy.output_path}"
+            )
         output_path = policy.output_path.resolve()
         output_path.mkdir(parents=True, exist_ok=True)
         if output_path.is_symlink() or not output_path.is_dir():
@@ -643,79 +678,171 @@ class JailRunner:
                 stderr=subprocess.PIPE,
                 stdin=subprocess.DEVNULL,
                 env=self.env(policy),
-                text=True,
             )
-            timeout = timeout_s or policy.max_wall_time_s
-            deadline = time.monotonic() + timeout
-            turn_deadline: float | None = None
-            while True:
-                if abort_event is not None and abort_event.is_set():
-                    process.terminate()
-                    stdout, stderr = _reap_after_signal(process)
-                    return subprocess.CompletedProcess(
-                        process.args, process.returncode, stdout, stderr
-                    )
-                try:
-                    if process.poll() is not None:
-                        stdout, stderr = process.communicate()
-                        return subprocess.CompletedProcess(
-                            process.args, process.returncode, stdout, stderr
-                        )
-                    if turn_complete is not None:
-                        try:
-                            if turn_complete():
-                                if turn_deadline is None:
-                                    turn_deadline = time.monotonic() + turn_exit_grace_s
-                            else:
-                                turn_deadline = None
-                        except Exception as exc:  # noqa: BLE001
-                            process.terminate()
-                            _reap_after_signal(process)
-                            raise CompletionProbeError(
-                                "final-turn observation failed"
-                            ) from exc
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        raise subprocess.TimeoutExpired(process.args, timeout)
-                    if turn_deadline is not None:
-                        grace_remaining = turn_deadline - time.monotonic()
-                        if grace_remaining <= 0:
-                            if process.poll() is not None:
-                                continue
-                            process.terminate()
-                            stdout, stderr = _reap_after_signal(process)
-                            raise TurnExitStalled(
-                                subprocess.CompletedProcess(
-                                    process.args, process.returncode, stdout, stderr
-                                ),
-                                turn_exit_grace_s,
-                            )
-                        remaining = min(remaining, grace_remaining)
-                    stdout, stderr = process.communicate(timeout=min(1.0, remaining))
-                    return subprocess.CompletedProcess(
-                        process.args, process.returncode, stdout, stderr
-                    )
-                except subprocess.TimeoutExpired:
-                    if time.monotonic() >= deadline:
-                        if process.poll() is not None:
-                            stdout, stderr = process.communicate()
-                            return subprocess.CompletedProcess(
-                                process.args, process.returncode, stdout, stderr
-                            )
-                        process.kill()
-                        stdout, stderr = _reap_after_signal(process)
-                        raise subprocess.TimeoutExpired(
-                            process.args, timeout, stdout, stderr
-                        )
+            capture = BoundedCapture(process)
+            try:
+                return _watch(
+                    capture,
+                    timeout=timeout_s or policy.max_wall_time_s,
+                    abort_event=abort_event,
+                    turn_complete=turn_complete,
+                    turn_exit_grace_s=turn_exit_grace_s,
+                )
+            finally:
+                # An unexpected exception (KeyboardInterrupt included) must not
+                # leave the jail running.
+                if process.returncode is None:
+                    _stop_jail(capture)
 
 
-def _reap_after_signal(process: subprocess.Popen[str]) -> tuple[str, str]:
-    """Reap a signalled child without allowing a stuck reap to hang the runner."""
-    try:
-        return process.communicate(timeout=5)
-    except subprocess.TimeoutExpired:
-        process.kill()
+def _watch(
+    capture: BoundedCapture,
+    *,
+    timeout: float,
+    abort_event: threading.Event | None,
+    turn_complete: Callable[[], bool] | None,
+    turn_exit_grace_s: float,
+) -> subprocess.CompletedProcess[str]:
+    """Wait for the jail to finish, stopping it on abort, stall or budget."""
+    process = capture.process
+    deadline = time.monotonic() + timeout
+    turn_deadline: float | None = None
+    while True:
+        if abort_event is not None and abort_event.is_set():
+            stdout, stderr = _stop_jail(capture)
+            return subprocess.CompletedProcess(
+                process.args, process.returncode, stdout, stderr
+            )
         try:
-            return process.communicate(timeout=5)
+            if process.poll() is not None:
+                stdout, stderr = _drain(capture)
+                return subprocess.CompletedProcess(
+                    process.args, process.returncode, stdout, stderr
+                )
+            if turn_complete is not None:
+                try:
+                    if turn_complete():
+                        if turn_deadline is None:
+                            turn_deadline = time.monotonic() + turn_exit_grace_s
+                    else:
+                        turn_deadline = None
+                except Exception as exc:  # noqa: BLE001
+                    _stop_jail(capture)
+                    raise CompletionProbeError(
+                        "final-turn observation failed"
+                    ) from exc
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(process.args, timeout)
+            if turn_deadline is not None:
+                grace_remaining = turn_deadline - time.monotonic()
+                if grace_remaining <= 0:
+                    if process.poll() is not None:
+                        continue
+                    stdout, stderr = _stop_jail(capture)
+                    raise TurnExitStalled(
+                        subprocess.CompletedProcess(
+                            process.args, process.returncode, stdout, stderr
+                        ),
+                        turn_exit_grace_s,
+                    )
+                remaining = min(remaining, grace_remaining)
+            stdout, stderr = capture.communicate(min(1.0, remaining))
+            return subprocess.CompletedProcess(
+                process.args, process.returncode, stdout, stderr
+            )
         except subprocess.TimeoutExpired:
-            return "", ""
+            if time.monotonic() >= deadline:
+                if process.poll() is not None:
+                    stdout, stderr = _drain(capture)
+                    return subprocess.CompletedProcess(
+                        process.args, process.returncode, stdout, stderr
+                    )
+                stdout, stderr = _stop_jail(capture)
+                raise subprocess.TimeoutExpired(
+                    process.args, timeout, stdout, stderr
+                )
+
+
+def _processes() -> dict[int, tuple[int, int]]:
+    """(parent, start time) of every live process, read from /proc."""
+    processes = {}
+    for entry in os.listdir("/proc"):
+        if entry.isdigit() and (found := _process(int(entry))) is not None:
+            processes[int(entry)] = found
+    return processes
+
+
+def _process(pid: int) -> tuple[int, int] | None:
+    try:
+        stat_line = Path(f"/proc/{pid}/stat").read_bytes()
+    except OSError:
+        return None
+    # The command name may hold spaces and parentheses; fields follow the last ")".
+    fields = stat_line.rpartition(b")")[2].split()
+    return int(fields[1]), int(fields[19])
+
+
+def _kill_descendants(root: int) -> None:
+    """SIGKILL every descendant of `root`, an unreaped child of this process.
+
+    Signalling pasta alone leaves bwrap and the author running. A process group
+    cannot be used instead: the jail must stay in the caller's group, which the
+    workflow engine kills to cancel a turn.
+
+    Each process is stopped as it is found, so it cannot fork behind the walk,
+    and the walk repeats until it finds nothing new. Parent and start time are
+    re-read before each signal, so a reused PID is not signalled.
+    """
+    held: dict[int, int] = {}
+    try:
+        found = True
+        while found:
+            found = False
+            for pid, (parent, started) in _processes().items():
+                if pid in held or (parent != root and parent not in held):
+                    continue
+                if _signal_if_unchanged(pid, started, signal.SIGSTOP, parent):
+                    held[pid] = started
+                    found = True
+    finally:
+        for pid, started in held.items():
+            _signal_if_unchanged(pid, started, signal.SIGKILL)
+
+
+def _signal_if_unchanged(
+    pid: int, started: int, signum: signal.Signals, parent: int | None = None
+) -> bool:
+    now = _process(pid)
+    if now is None or now[1] != started or parent not in (None, now[0]):
+        return False
+    try:
+        os.kill(pid, signum)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def _drain(capture: BoundedCapture) -> tuple[str, str]:
+    """Collect the output of a child that exited or was signalled.
+
+    Bounded: something that escaped the jail may still hold a pipe open.
+    """
+    try:
+        return capture.communicate(5)
+    except subprocess.TimeoutExpired:
+        return capture.texts()
+
+
+def _stop_jail(capture: BoundedCapture) -> tuple[str, str]:
+    """End the whole jail, then the wrapper, and reap it. Every stop uses this."""
+    process = capture.process
+    _kill_descendants(process.pid)
+    process.terminate()
+    try:
+        return capture.communicate(5)
+    except subprocess.TimeoutExpired:
+        if process.returncode is None:
+            _kill_descendants(process.pid)
+        process.kill()
+        return _drain(capture)

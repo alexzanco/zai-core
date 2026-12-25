@@ -1,10 +1,9 @@
 """Headed-Chrome fallback for bot walls (issue #6). Off unless a caller opts in.
 
 DataDome answers headless Chromium with 403 whatever its User-Agent says. Real
-Chrome, headed, gets the same 403 on its first response from tripadvisor.de,
-and then the challenge script clears itself and reloads the real page about six
-seconds later (2026-12-13). superprof.de instead keeps a captcha up, which only
-a person can answer.
+Chrome, headed, can get the same 403 on its first response, after which the
+challenge script clears itself and reloads the real page a few seconds later.
+Other sites instead keep a captcha up, which only a person can answer.
 
 So a walled headless render may be retried in real Chrome, in a window: on a
 private Xvfb by default, on the operator's screen only when they asked to solve
@@ -12,6 +11,11 @@ a captcha themselves. The status that counts is the *last* main-frame
 navigation's, because the 403 belongs to the challenge shell. A persistent
 profile keeps a cleared challenge's cookie for the next fetch of the same site.
 Nothing here answers a captcha.
+
+Responsible use: a bot wall is the site saying it does not want automated
+traffic. Use this only for pages you are allowed to fetch: read the site's terms
+and the law that applies to you, keep the request rate low, and stop if the
+operator asks. The caller is responsible for that, not this library.
 
 The fallback starts a browser on the host, keeps cookies between calls and can
 block for minutes, so it is never ambient: no environment variable turns it on.
@@ -47,10 +51,9 @@ from zai_core.fetch.playwright_provider import (
 )
 from zai_core.fetch.quality import BLOCK_PAGE_TITLES
 
-# Statuses a bot wall answers with. 405 is superprof's answer to headless
-# Chromium; 503 is de.siberianhealth.com's own challenge page («Überprüfung ·
-# Siberian Wellness», served with a challenge cookie, 2026-12-13), so a real
-# outage costs one extra render. 401 (a login) and 429 (a rate limit) are
+# Statuses a bot wall answers with. Some sites answer headless Chromium with 405,
+# and some serve their own challenge page, with a challenge cookie, as 503, so a
+# real outage costs one extra render. 401 (a login) and 429 (a rate limit) are
 # deliberately absent: a heavier browser is the wrong answer to either.
 WALL_STATUSES = frozenset({403, 405, 503})
 
@@ -119,7 +122,7 @@ def _normalise_host(host: str) -> str:
     if not value or any(ch in value for ch in "/:@ ") or "." not in value:
         raise ValidationError(
             "headed-host-invalid",
-            f"Headed fetch host must be a bare domain such as tripadvisor.de, "
+            f"Headed fetch host must be a bare domain such as example.com, "
             f"not {host!r}.",
         )
     return value
@@ -130,7 +133,7 @@ class HeadedFetch:
     """Permission to escalate a walled render to headed Chrome.
 
     `hosts` are bare domains; each also covers its subdomains
-    (`tripadvisor.de` covers `www.tripadvisor.de`, not `evil-tripadvisor.de`).
+    (`example.com` covers `www.example.com`, not `evil-example.com`).
     `human_captcha_seconds` > 0 shows a captcha the challenge does not clear on
     the operator's screen and waits that long for them to solve it; it needs a
     real `DISPLAY` and is skipped without one. `profile_dir` defaults to

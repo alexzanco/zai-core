@@ -351,7 +351,7 @@ def latest_verdict(
     return conn.execute(
         "SELECT * FROM zai_verdicts WHERE "
         + " AND ".join(where)
-        + " ORDER BY created_at DESC, id DESC LIMIT 1",
+        + " ORDER BY id DESC LIMIT 1",
         params,
     ).fetchone()
 
@@ -543,7 +543,7 @@ def commit_guard(
             "SELECT v.id, v.artifact_id, v.verdict FROM zai_verdicts v "
             "WHERE v.stage_instance_id = ? AND v.artifact_hash = ? "
             "AND v.gate_definition_fingerprint = ? AND v.semantic_input_fingerprint = ? "
-            "ORDER BY v.created_at DESC, v.id DESC LIMIT 1",
+            "ORDER BY v.id DESC LIMIT 1",
             (
                 instance,
                 artifact_hash,

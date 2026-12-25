@@ -367,8 +367,16 @@ def run_gate(
                         "LLM checks must return a JudgeOutcome.",
                     )
                 reasons = _validate_reasons(list(result.reasons))
-                status = result.status
                 judge_meta = result.judge_meta
+                # "skipped" is the gate's own word, never a check's. Anything
+                # unknown would be neither fail nor error below, so green.
+                if result.status not in ("pass", "fail", "error"):
+                    raise ValidationError(
+                        "invalid-judge-status",
+                        f"Unknown judge status {result.status!r}; a judge returns "
+                        "pass, fail or error.",
+                    )
+                status = result.status
             else:
                 reasons = _validate_reasons(result)
                 status = "fail" if reasons else "pass"

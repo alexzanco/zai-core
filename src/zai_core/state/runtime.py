@@ -7,7 +7,7 @@ import json
 import sqlite3
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
@@ -269,7 +269,7 @@ class StageRuntime:
             "JOIN zai_artifacts a ON a.id = v.artifact_id "
             "JOIN zai_stage_instances i ON i.id = v.stage_instance_id "
             "WHERE i.run_id = ? AND i.stage = ? AND i.item_key = ? "
-            "ORDER BY v.created_at DESC, v.id DESC LIMIT ?",
+            "ORDER BY v.id DESC LIMIT ?",
             (run_id, stage, item_key, max_history + 1),
         ).fetchall()
         truncated = len(rows) > max_history
@@ -422,11 +422,19 @@ class StageRuntime:
             raise ValidationError("invalid-limit", "limit must be positive.")
         if since is not None:
             try:
-                datetime.fromisoformat(since)
+                instant = datetime.fromisoformat(since)
             except ValueError as exc:
                 raise ValidationError(
                     "invalid-since", "since must be an ISO-8601 timestamp."
                 ) from exc
+            if instant.utcoffset() is None:
+                raise ValidationError(
+                    "invalid-since",
+                    "since must carry a UTC offset, such as +00:00 or Z.",
+                )
+            # Stored values are UTC isoformat() text, which sorts by instant
+            # with or without microseconds ("+" sorts before ".").
+            since = instant.astimezone(UTC).isoformat()
         query = (
             "SELECT v.verdict, v.created_at, v.report_json "
             "FROM zai_verdicts v "
@@ -437,7 +445,7 @@ class StageRuntime:
         if since is not None:
             query += "AND v.created_at >= ? "
             params += (since,)
-        query += "ORDER BY v.created_at DESC, v.id DESC LIMIT ?"
+        query += "ORDER BY v.id DESC LIMIT ?"
         rows = self._conn.execute(query, (*params, limit)).fetchall()
         return tuple(
             VerdictRecord(

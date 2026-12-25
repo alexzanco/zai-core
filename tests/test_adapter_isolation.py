@@ -76,3 +76,44 @@ def test_execution_policy_failure_is_an_error(monkeypatch, tmp_path: Path) -> No
 
     assert result.status == "error"
     assert "PolicyError" in str(result.engine_meta["error"])
+
+
+def test_a_truncated_jailed_judge_output_is_an_error(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """The dropped head cannot be searched for tool calls, so it is not trusted."""
+    prompt = tmp_path / "prompt.md"
+    prompt.write_text("judge")
+    policy = AgentExecutionPolicy(
+        allowed_inputs=(prompt,),
+        output_path=tmp_path / "output",
+        network_class="none",
+        tool_names=frozenset(),
+        max_tool_calls=0,
+        max_result_bytes=1,
+        max_cumulative_result_bytes=1,
+        max_wall_time_s=2,
+    )
+    stdout = (
+        "[zai-core: output truncated, the first 9 bytes were dropped]\n"
+        '{"verdict":"pass","findings":[]}'
+    )
+
+    class TruncatingRunner:
+        def run(self, argv, **_kwargs):
+            return subprocess.CompletedProcess(argv, 0, stdout, "")
+
+    monkeypatch.setattr("zai_core.adapters.JailRunner", TruncatingRunner)
+    result = AntigravityAdapter().execute(
+        EngineRequest(
+            prompt_path=prompt,
+            input_paths=(prompt,),
+            workdir=tmp_path / "work",
+            model="small",
+            effort="medium",
+            execution_policy=policy,
+        )
+    )
+
+    assert result.status == "error"
+    assert result.output_json is None

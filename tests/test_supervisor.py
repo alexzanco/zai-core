@@ -1,9 +1,11 @@
 import hashlib
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from dataclasses import replace
@@ -1138,3 +1140,289 @@ def test_policy_accepts_every_documented_key(tmp_path: Path) -> None:
     assert policy.max_wall_time_s == 900
     assert policy.max_tool_calls == 60
     assert SupervisorPolicy.from_file(policy_file).credential is not None
+
+
+# --- stopping an egress run ends the whole jail (REV-L4-010) -------------------
+
+_needs_egress = pytest.mark.skipif(
+    shutil.which("pasta") is None
+    or shutil.which("nft", path=f"{os.environ.get('PATH', '')}:/usr/sbin:/sbin")
+    is None,
+    reason="requires the passt and nftables packages",
+)
+
+# $0 is a marker that only the jail's own processes carry on their command line.
+_BEAT = "while :; do echo $0 >> /workspace/output/beat; sleep 0.1; done"
+
+
+def _beat_command(tmp_path: Path) -> list[str]:
+    return ["/bin/sh", "-c", _BEAT, f"beat-{tmp_path.name}-{os.getpid()}"]
+
+
+def _pids_with(marker: str) -> list[int]:
+    found = []
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            cmdline = (entry / "cmdline").read_bytes()
+        except OSError:
+            continue
+        if marker.encode() in cmdline.split(b"\0"):
+            found.append(int(entry.name))
+    return found
+
+
+def _kill_strays(marker: str) -> None:
+    """A failing run must not leave an author writing on the host."""
+    for pid in _pids_with(marker):
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+def _assert_jail_is_dead(output: Path, marker: str) -> None:
+    beat = output / "beat"
+    size = beat.stat().st_size
+    assert size > 0, "the author never ran"
+    time.sleep(0.5)
+    assert beat.stat().st_size == size, "the author kept writing after the stop"
+    assert _pids_with(marker) == [], "a jail process survived the stop"
+
+
+def _egress_run_policy(tmp_path: Path, wall_s: int) -> SupervisorPolicy:
+    policy = _policy(tmp_path)
+    execution = _execution_policy(
+        policy.packet, policy.rw_output, network_class="egress"
+    )
+    return replace(
+        policy, execution_policy=replace(execution, max_wall_time_s=wall_s)
+    )
+
+
+@_needs_egress
+@pytest.mark.parametrize("stop", ["wall-clock", "abort-event"])
+def test_stopping_an_egress_run_ends_the_whole_jail(tmp_path: Path, stop: str) -> None:
+    capture = tmp_path / "capture"
+    capture.mkdir(mode=0o700)
+    policy = _egress_run_policy(tmp_path, wall_s=2 if stop == "wall-clock" else 30)
+    command = _beat_command(tmp_path)
+    abort = threading.Event()
+    timer = threading.Timer(2, abort.set)
+    if stop == "abort-event":
+        timer.start()
+    try:
+        result = run_supervised(
+            policy,
+            command,
+            broker_factory=_broker,
+            abort_event=abort,
+            capture_root=capture,
+        )
+
+        assert result.status == "BUDGET_ABORT", result.stderr
+        _assert_jail_is_dead(policy.rw_output, command[-1])
+    finally:
+        timer.cancel()
+        _kill_strays(command[-1])
+
+
+@_needs_egress
+@pytest.mark.parametrize(
+    ("stop", "raised"),
+    [("turn-stall", jail.TurnExitStalled), ("probe-error", jail.CompletionProbeError)],
+)
+def test_turn_watching_stops_end_the_whole_egress_jail(
+    tmp_path: Path, stop: str, raised: type[Exception]
+) -> None:
+    policy = _egress_run_policy(tmp_path, wall_s=30).execution_policy
+    command = _beat_command(tmp_path)
+    beat = policy.output_path / "beat"
+
+    def turn_complete() -> bool:
+        if not beat.exists():
+            return False
+        if stop == "probe-error":
+            raise OSError("unreadable transcript")
+        return True
+
+    try:
+        with pytest.raises(raised):
+            jail.JailRunner().run(
+                command,
+                input_paths=policy.allowed_inputs,
+                policy=policy,
+                turn_complete=turn_complete,
+                turn_exit_grace_s=0.5,
+            )
+
+        _assert_jail_is_dead(policy.output_path, command[-1])
+    finally:
+        _kill_strays(command[-1])
+
+
+@_needs_egress
+def test_killing_the_supervisors_process_group_ends_an_egress_jail(
+    tmp_path: Path,
+) -> None:
+    """The plugin contract: the jail stays in the caller's group, which Archon
+    SIGKILLs when a turn is cancelled."""
+    capture = tmp_path / "capture"
+    capture.mkdir(mode=0o700)
+    policy = _egress_run_policy(tmp_path, wall_s=30)
+    command = _beat_command(tmp_path)
+    policy_file = tmp_path / "policy.json"
+    policy_file.write_text(
+        json.dumps(
+            {
+                "run_id": policy.run_id,
+                "stage": policy.stage,
+                "item_key": policy.item_key,
+                "external_id": policy.external_id,
+                "packet_type": policy.packet_type,
+                "packet": str(policy.packet),
+                "rw_output": str(policy.rw_output),
+                "capabilities": ["source.get-slice"],
+                "net": True,
+                "max_wall_time_s": 30,
+            }
+        )
+    )
+    runner_code = f"""
+from pathlib import Path
+from zai_core.sandbox.broker import BrokerContext, CapabilityBroker
+from zai_core.sandbox.supervisor import SupervisorPolicy, run_supervised
+
+def broker(pol, exec_pol):
+    context = BrokerContext(
+        pol.run_id, pol.stage, pol.external_id, frozenset(), exec_pol.output_path
+    )
+    return CapabilityBroker(
+        context=context,
+        policy=exec_pol,
+        capabilities={{"source.get-slice": lambda **_args: {{}}}},
+    )
+
+run_supervised(
+    SupervisorPolicy.from_file(Path({str(policy_file)!r})),
+    {command!r},
+    broker_factory=broker,
+    capture_root=Path({str(capture)!r}),
+)
+"""
+    process = subprocess.Popen(
+        [sys.executable, "-c", runner_code], start_new_session=True
+    )
+    try:
+        deadline = time.monotonic() + 10
+        while not (policy.rw_output / "beat").exists():
+            assert process.poll() is None, "supervisor exited early"
+            assert time.monotonic() < deadline, "the author never started"
+            time.sleep(0.05)
+        os.killpg(process.pid, signal.SIGKILL)
+        process.wait(timeout=5)
+        time.sleep(0.5)
+
+        _assert_jail_is_dead(policy.rw_output, command[-1])
+    finally:
+        if process.poll() is None:
+            os.killpg(process.pid, signal.SIGKILL)
+        _kill_strays(command[-1])
+
+
+# --- output path and runtime folder (REV-L4-002, REV-L4-013) -------------------
+
+
+def test_policy_file_refuses_a_symlinked_output(tmp_path: Path) -> None:
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "out").symlink_to(tmp_path / "elsewhere")
+    policy_file = tmp_path / "policy.json"
+    policy_file.write_text(json.dumps(_policy_base(tmp_path)))
+
+    with pytest.raises(SupervisorError, match="symlink"):
+        SupervisorPolicy.from_file(policy_file)
+
+
+def _runtime_parent_case(tmp_path: Path, monkeypatch, case: str) -> None:
+    runtime = tmp_path / "run"
+    runtime.mkdir(mode=0o700)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime))
+    parent = runtime / "zai-core"
+    target = tmp_path / "elsewhere"
+    target.mkdir(mode=0o700)
+    if case == "symlink":
+        parent.symlink_to(target)
+    elif case == "dangling-symlink":
+        parent.symlink_to(tmp_path / "missing")
+    elif case == "file":
+        parent.write_text("")
+    else:
+        parent.mkdir()
+        parent.chmod(int(case, 8))
+
+
+@pytest.mark.parametrize(
+    "case", ["symlink", "dangling-symlink", "file", "0777", "0750"]
+)
+def test_supervisor_refuses_an_unsafe_runtime_folder(
+    tmp_path: Path, monkeypatch, case: str
+) -> None:
+    _runtime_parent_case(tmp_path, monkeypatch, case)
+
+    with pytest.raises(SupervisorError, match="runtime folder"):
+        run_supervised(_policy(tmp_path), ["/bin/true"], broker_factory=_broker)
+
+
+def test_supervisor_refuses_a_runtime_folder_owned_by_another_user(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setattr(supervisor.os, "getuid", lambda: os.geteuid() + 1)
+
+    with pytest.raises(SupervisorError, match="runtime folder"):
+        run_supervised(_policy(tmp_path), ["/bin/true"], broker_factory=_broker)
+
+
+def test_tmp_fallback_runtime_folder_is_per_user(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(supervisor, "user_runtime_dir", lambda: None)
+    # Short: an AF_UNIX socket path has to fit in 108 bytes.
+    with tempfile.TemporaryDirectory(dir="/tmp") as root:
+        monkeypatch.setattr(supervisor, "_TMP_ROOT", Path(root), raising=False)
+
+        result = run_supervised(
+            _policy(tmp_path), ["/bin/true"], broker_factory=_broker
+        )
+
+        assert result.status == "ok", result.stderr
+        assert [entry.name for entry in Path(root).iterdir()] == [
+            f"zai-core-{os.getuid()}"
+        ]
+
+
+def test_capture_memory_does_not_grow_with_the_number_of_writes() -> None:
+    # Two-byte writes: counting only payload bytes let the per-read objects use
+    # over forty times the limit.
+    from zai_core.sandbox._capture import _Tail
+
+    class TinyReads:
+        def __init__(self, count: int) -> None:
+            self.left = count
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc) -> None:
+            return None
+
+        def read1(self, _size: int) -> bytes:
+            self.left -= 1
+            return b"ab"[:] if self.left >= 0 else b""
+
+    limit = 64 * 1024
+    tail = _Tail(TinyReads(limit * 2), limit)  # type: ignore[arg-type]
+    tail.thread.join(30)
+    assert not tail.thread.is_alive()
+    assert isinstance(tail._kept, bytearray)
+    assert len(tail._kept) < 2 * limit
+    assert tail.text().endswith("ab" * 100)

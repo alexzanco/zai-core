@@ -55,9 +55,14 @@ a finding with artifact quotes never matches one without. When neither finding
 quotes the artifact, all their quotes are compared; findings without quotes
 match by code and path. `sampleRule` picks the merge:
 
-- `all` (default): the merged report keeps only first-sample findings that every
-  other sample shares, with the first sample's message, and is red only when one
-  of them is blocking. Disagreement produces a green judge result.
+- `all` (default): the merged report keeps the first-sample findings that every
+  other sample shares, with the first sample's message, and is red when one of
+  them is blocking. A shared finding that any sample filed as blocking is kept in
+  that blocking version. When every sample failed but no blocking finding is
+  shared, the result is red with every sample's blocking findings, one per phrase
+  (meta `sampleDisagreement: true`). A finding only some samples report does not
+  block while another sample passes, and a sample with only advisory findings
+  passes.
 - `any`: the merged report keeps every sample's findings, one per phrase in the
   earliest sample's wording, and is red when any sample reported a blocking
   finding (a blocking finding replaces an earlier advisory one on its phrase).

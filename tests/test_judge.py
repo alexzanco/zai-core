@@ -167,7 +167,9 @@ def test_sampling_agrees_on_quoted_phrase_across_codes_and_paths(tmp_path) -> No
     assert outcome.judge_meta["sampleReasonCounts"] == [2, 1]
 
 
-def test_sampling_two_failures_without_a_shared_phrase_pass(tmp_path) -> None:
+def test_sampling_two_failures_without_a_shared_phrase_fail_with_both(
+    tmp_path,
+) -> None:
     artifact = tmp_path / "artifact.md"
     artifact.write_text("draft")
     rubric = replace(
@@ -185,8 +187,8 @@ def test_sampling_two_failures_without_a_shared_phrase_pass(tmp_path) -> None:
         ]
     )
     outcome = run_judge(rubric, artifact, [], tmp_path / "work", {"fake": adapter})
-    assert outcome.status == "pass"
-    assert outcome.reasons == ()
+    assert outcome.status == "fail"
+    assert outcome.reasons == (first, second)
     assert outcome.judge_meta["sampleDisagreement"] is True
 
 
@@ -203,7 +205,9 @@ def test_short_quotes_match_only_exactly(tmp_path) -> None:
         ]
     )
     outcome = run_judge(rubric, artifact, [], tmp_path / "work", {"fake": adapter})
-    assert outcome.status == "pass"
+    # Not one finding, so neither is shared and both reach the author.
+    assert outcome.reasons == (first, second)
+    assert outcome.judge_meta["sampleDisagreement"] is True
 
 
 class ParallelAdapter(FakeAdapter):
@@ -311,8 +315,8 @@ def test_sampling_records_each_samples_findings_without_changing_the_verdict(
         ]
     )
     outcome = run_judge(rubric, artifact, [], tmp_path / "work", {"fake": adapter})
-    assert outcome.status == "pass"
-    assert outcome.reasons == ()
+    assert outcome.status == "fail"
+    assert outcome.reasons == (first, second)
     assert outcome.judge_meta["sampleReasons"] == [[first], [second]]
     assert outcome.judge_meta["sampleRule"] == "all"
     json.dumps(outcome.judge_meta)  # the gate stores it in report_json
@@ -443,7 +447,8 @@ def test_findings_citing_one_source_on_two_sentences_stay_two(tmp_path) -> None:
     any_merge = _merge("any", tmp_path, [takeaway], [opening], text=CLAIM_DRAFT)
     assert any_merge.reasons == (takeaway, opening)
     all_merge = _merge("all", tmp_path, [takeaway], [opening], text=CLAIM_DRAFT)
-    assert all_merge.reasons == () and all_merge.status == "pass"
+    assert all_merge.reasons == (takeaway, opening)
+    assert all_merge.judge_meta["sampleDisagreement"] is True
 
 
 def test_list_marker_and_anchor_do_not_split_one_quote(tmp_path) -> None:
@@ -1463,3 +1468,90 @@ def test_judge_refuses_when_the_relayed_credential_is_unusable(
     )
     assert outcome.reasons[0]["code"] == "JUDGE_ENGINE_UNAUTHENTICATED"
     assert adapter.calls == 0
+
+
+@pytest.mark.parametrize("order", ["advisory-first", "blocking-first"])
+def test_sample_rule_all_blocks_whichever_sample_called_it_blocking(
+    tmp_path, order: str
+) -> None:
+    samples = [[NOTE], [LONE]]
+    if order == "blocking-first":
+        samples.reverse()
+
+    merged = _merge("all", tmp_path, *samples)
+
+    assert merged.status == "fail"
+    assert merged.reasons == (LONE,)
+
+
+OTHER = {
+    "code": "CLAIM_DROPS",
+    "message": "«Applications close on Friday» without the year.",
+}
+OTHER_NOTE = {
+    "code": "MINOR_NOTE",
+    "message": "«Applications close on Friday» is not in the quote.",
+}
+
+
+def test_sample_rule_all_disagreeing_failures_fail_with_every_finding(
+    tmp_path,
+) -> None:
+    merged = _merge("all", tmp_path, [LONE, NOTE], [OTHER])
+
+    assert merged.status == "fail"
+    assert merged.reasons == (LONE, OTHER)
+    assert merged.judge_meta["sampleDisagreement"] is True
+
+
+def test_sample_rule_all_disagreement_keeps_shared_advisory_findings(
+    tmp_path,
+) -> None:
+    # Both failed on blocking findings; the advisory one is the only shared one.
+    merged = _merge("all", tmp_path, [OTHER_NOTE, LONE], [OTHER_NOTE, SHARED])
+
+    assert merged.status == "fail"
+    assert merged.reasons == (OTHER_NOTE, LONE, SHARED)
+
+
+@pytest.mark.parametrize("second", [[], [OTHER_NOTE]])
+def test_sample_rule_all_one_passing_sample_clears_a_lone_finding(
+    tmp_path, second
+) -> None:
+    artifact = tmp_path / "artifact.md"
+    artifact.write_text(ARTIFACT)
+    adapter = FakeAdapter(
+        [
+            ("ok", {"status": "fail", "reasons": [LONE]}),
+            ("ok", {"status": "fail" if second else "pass", "reasons": second}),
+        ]
+    )
+    outcome = run_judge(
+        _sampled("all", tmp_path),
+        artifact,
+        [],
+        tmp_path / "work",
+        {"fake": adapter},
+    )
+
+    assert outcome.status == "pass"
+
+
+def test_sample_rule_all_advisory_only_disagreement_passes(tmp_path) -> None:
+    artifact = tmp_path / "artifact.md"
+    artifact.write_text(ARTIFACT)
+    adapter = FakeAdapter(
+        [
+            ("ok", {"status": "fail", "reasons": [NOTE]}),
+            ("ok", {"status": "fail", "reasons": [OTHER_NOTE]}),
+        ]
+    )
+    outcome = run_judge(
+        _sampled("all", tmp_path),
+        artifact,
+        [],
+        tmp_path / "work",
+        {"fake": adapter},
+    )
+
+    assert outcome.status == "pass"

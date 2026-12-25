@@ -393,3 +393,25 @@ def test_llm_is_skipped_after_deterministic_failure(tmp_path) -> None:
     assert report["checks"][1]["status"] == "skipped"
     assert called is False
     _validate(report)
+
+
+@pytest.mark.parametrize("status", ["PASS", "skipped", "", None])
+def test_an_unknown_judge_status_is_an_error_never_green(tmp_path, status) -> None:
+    artifact = tmp_path / "artifact.json"
+    artifact.write_text("{}")
+
+    verdict, report = run_gate(
+        _conn(),
+        module="test-module",
+        stage="curate",
+        run_id="run-1",
+        attempt=1,
+        artifact_path=artifact,
+        checks=[
+            NamedCheck("judge", "llm", lambda _raw, _ctx: JudgeOutcome(status, (), {}))
+        ],
+    )
+
+    assert verdict == "error"
+    assert report["checks"][0]["status"] == "error"
+    assert "Unknown judge status" in report["checks"][0]["reasons"][0]["message"]

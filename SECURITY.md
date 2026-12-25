@@ -32,7 +32,9 @@ What the design guarantees:
 - With the credential relay, the jail holds no real model credential. A relay on
   the host adds the credential to Anthropic API requests. The jail holds a
   per-run secret that works nowhere else, and the relay refuses other hosts,
-  paths and methods.
+  paths and methods. The relay applies only to a run that is given `--credential`
+  or has the `credential` key in its policy; the Archon plugin sends it once
+  `zai-core setup` has been run.
 - Network classes are explicit: `none`, `egress` (private network namespace, with
   nftables rules that block private, loopback and host addresses) and `host`.
   Missing tooling is an error before launch, not a fallback to the host network.
@@ -44,8 +46,10 @@ What it does not guarantee:
 - A running step can spend your model quota through the relay.
 - With `egress`, a step can send anything it can read to public hosts. A host
   allowlist for author web access is not built.
-- Without `zai-core setup` (no relay), a subscription setup token is passed into the
-  jail, and a step can read it.
+- Without the relay, a subscription setup token is passed into the jail, and a
+  step can read it.
+- The relay covers Anthropic only. A token file seeded into the jail for `agy`
+  stays readable to the step.
 - There is no jail on macOS or Windows. The jail needs a Linux kernel with
   unprivileged user namespaces.
 - A judge is a model. It lowers risk; it is not proof that a document is correct.

@@ -79,6 +79,18 @@ allowed set (a misspelt budget would otherwise fall back to its default):
 Budgets are positive integers; a boolean is refused (`true` is not a budget
 of 1).
 
+`rw_output` itself must not be a symlink. The supervisor keeps broker sockets in
+`zai-core` under the user runtime directory, or in `/tmp/zai-core-<uid>` without
+one, and refuses that folder unless it is a real directory owned by this user
+with no group or other access.
+
+## Run limits and teardown
+
+Stopping a run (wall-clock budget, abort, turn stall, probe failure) kills every
+process of the jail, not only pasta. The jail stays in the caller's process
+group, so killing that group ends it too. The runner keeps the last 32 MiB of
+each of stdout and stderr and marks a cut stream on its first line.
+
 ## Strict posture: `network_class: none`
 
 The jail stages immutable input copies under `/workspace/inputs`, binds only
@@ -167,6 +179,10 @@ explicit, opt-in choice; see `README.md`.
 
 No built-in caller uses this class any more: supervisor policies must name it
 outright (`net: host`), and judges run in `egress`.
+
+A networked jail, `egress` or `host`, gets a generated `/etc/resolv.conf` with
+only the host's `nameserver` and `options` lines, so it does not learn the
+host's search domain.
 
 The same project/database isolation and staged-input/output layout apply, but a
 full agent runtime needs outbound network access. Each invocation receives a

@@ -2,6 +2,7 @@ import os
 import shutil
 import subprocess
 import threading
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -618,3 +619,90 @@ def test_egress_cannot_reach_host_services_on_any_host_address(
     assert lines["FLUSH"] != "0"
     # DNS still resolves through the host stub resolver.
     assert lines["DNS"]
+
+
+def test_jail_refuses_a_symlinked_output_path(tmp_path: Path) -> None:
+    packet = tmp_path / "packet.json"
+    packet.write_text("{}")
+    target = tmp_path / "elsewhere"
+    target.mkdir()
+    output = tmp_path / "output"
+    output.symlink_to(target)
+
+    with pytest.raises(PolicyError, match="symlink"):
+        JailRunner().run(
+            ["/bin/sh", "-c", "printf x > /workspace/output/escaped"],
+            input_paths=(packet,),
+            policy=_policy(packet, output),
+        )
+
+    assert not (target / "escaped").exists()
+
+
+# --- bounded output (REV-L4-009) -----------------------------------------------
+
+
+def test_author_output_is_bounded_and_keeps_the_last_line(tmp_path: Path) -> None:
+    packet = tmp_path / "packet.json"
+    packet.write_text("{}")
+    flood = "head -c 67108864 /dev/zero | tr '\\0' a; echo; echo LAST-$0"
+    result = JailRunner().run(
+        ["/bin/sh", "-c", f"({flood}) ; ({flood}) >&2", "LINE"],
+        input_paths=(packet,),
+        policy=_policy(packet, tmp_path / "output"),
+    )
+
+    assert result.returncode == 0
+    for text in (result.stdout, result.stderr):
+        assert len(text) <= 32 * 1024 * 1024 + 200
+        assert text.startswith("[zai-core: output truncated")
+        assert text.endswith("\nLAST-LINE\n")
+
+
+def test_author_output_that_is_not_utf8_does_not_break_the_run(tmp_path: Path) -> None:
+    packet = tmp_path / "packet.json"
+    packet.write_text("{}")
+    result = JailRunner().run(
+        ["/bin/sh", "-c", "printf 'a\\377b\\r\\nlast'"],
+        input_paths=(packet,),
+        policy=_policy(packet, tmp_path / "output"),
+    )
+
+    assert result.stdout == "a\ufffdb\nlast"
+
+
+# --- the jail's resolver file (REV-P2-002) --------------------------------------
+
+
+@pytest.mark.parametrize("network_class", ["egress", "host"])
+def test_jail_resolv_conf_carries_no_search_domain(
+    tmp_path: Path, monkeypatch, network_class: str
+) -> None:
+    if network_class == "egress" and shutil.which("pasta") is None:
+        pytest.skip("requires the passt package")
+    host = tmp_path / "host-resolv.conf"
+    host.write_text(
+        "# managed by someone\n"
+        "nameserver 127.0.0.53\n"
+        "options edns0 trust-ad\n"
+        "search corp.example\n"
+        "domain corp.example\n"
+    )
+    monkeypatch.setattr(jail, "_RESOLV_CONF", host, raising=False)
+
+    packet = tmp_path / "packet.json"
+    packet.write_text("{}")
+    policy = replace(
+        _egress_policy(tmp_path, network_class),
+        allowed_inputs=(packet,),
+        output_path=tmp_path / "output",
+    )
+
+    result = JailRunner().run(
+        ["/bin/sh", "-c", "cat /etc/resolv.conf"],
+        input_paths=(packet,),
+        policy=policy,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "nameserver 127.0.0.53\noptions edns0 trust-ad\n"

@@ -15,9 +15,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.12", "3.13"]
+        python-version: ["3.12", "3.13", "3.14"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install system dependencies
         run: |
           sudo apt-get update
@@ -33,6 +33,11 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Sync locked development environment (all extras)
         run: uv sync --locked --all-extras
+      # The one ignored ID is a pillow advisory with no listed fixed version.
+      - name: Audit locked dependencies
+        run: |
+          uv export --locked --all-extras --all-groups --no-emit-project --no-hashes -q -o "$RUNNER_TEMP/requirements.txt"
+          uvx pip-audit@2.10.1 -r "$RUNNER_TEMP/requirements.txt" --no-deps --disable-pip --ignore-vuln CVE-2026-137940
       - name: Ruff
         run: uv run ruff check .
       - name: Build wheel and sdist
