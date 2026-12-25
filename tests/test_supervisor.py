@@ -1,3 +1,4 @@
+import functools
 import hashlib
 import json
 import os
@@ -15,6 +16,7 @@ import pytest
 
 import zai_core.sandbox.jail as jail
 import zai_core.sandbox.supervisor as supervisor
+from zai_core.sandbox._capture import BoundedCapture
 from zai_core.sandbox.broker import BrokerContext, CapabilityBroker
 from zai_core.sandbox.jail import AgentExecutionPolicy
 from zai_core.sandbox.supervisor import (
@@ -893,6 +895,91 @@ def test_turn_probe_uses_latest_conversation(tmp_path: Path) -> None:
     current.parent.mkdir(parents=True)
     current.write_text(json.dumps(_final_row()) + "\n")
     assert AgyTurnProbe(capture)()
+
+
+def test_turn_probe_does_not_wait_for_a_fifo_swapped_in(
+    tmp_path: Path, monkeypatch
+) -> None:
+    capture, transcript = _agy_capture(tmp_path)
+    transcript.parent.mkdir(parents=True)
+    os.mkfifo(transcript)
+    probe = AgyTurnProbe(capture)
+    # The author wins the race: the check saw a regular file, the open does not.
+    monkeypatch.setattr(probe, "_latest_transcript", lambda: transcript)
+    raised: list[BaseException] = []
+
+    def observe() -> None:
+        try:
+            probe()
+        except OSError as exc:
+            raised.append(exc)
+
+    thread = threading.Thread(target=observe, daemon=True)
+    thread.start()
+    thread.join(5)
+    assert not thread.is_alive()
+    assert "not a regular file" in str(raised[0])
+
+
+def test_finished_task_scan_is_linear_in_author_text(tmp_path: Path) -> None:
+    capture, transcript = _agy_capture(tmp_path)
+    row = _task_finished_row(1) | {"content": 'Task id "a/task-1"' * 50_000}
+    _append_rows(transcript, row, _final_row())
+    started = time.monotonic()
+    assert AgyTurnProbe(capture)()
+    assert time.monotonic() - started < 2
+
+
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        ('Task id "c/task-1" finished with result: x', [("c", 1)]),
+        ('Task id "c/task-1" a Task id "c/task-2" with result', [("c", 1)]),
+        (
+            'Task id "c/task-1" with result Task id "c/task-2" with result',
+            [("c", 1), ("c", 2)],
+        ),
+        ('Task id "c/task-1" finished\n with result', []),
+        ('Task id "c/task-1" with results', []),
+        (' with result Task id "c/task-1"', []),
+    ],
+)
+def test_finished_tasks_need_the_result_on_the_same_line(content, expected) -> None:
+    assert list(AgyTurnProbe._finished_tasks(content)) == expected
+
+
+@pytest.mark.parametrize("stop", ["budget", "abort"])
+def test_a_blocked_turn_probe_cannot_hold_up_the_limits(
+    tmp_path: Path, stop: str
+) -> None:
+    process = subprocess.Popen(
+        ["sleep", "60"], stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    )
+    release, abort = threading.Event(), threading.Event()
+    timer = threading.Timer(0.5, abort.set)
+    if stop == "abort":
+        timer.start()
+    started = time.monotonic()
+    try:
+        watch = functools.partial(
+            jail._watch,
+            BoundedCapture(process),
+            timeout=1 if stop == "budget" else 30,
+            abort_event=abort,
+            turn_complete=lambda: release.wait(60),
+            turn_exit_grace_s=20,
+        )
+        if stop == "budget":
+            with pytest.raises(subprocess.TimeoutExpired):
+                watch()
+        else:
+            watch()
+        assert process.returncode is not None
+        assert time.monotonic() - started < 10
+    finally:
+        release.set()
+        timer.cancel()
+        process.kill()
 
 
 def test_turn_probe_failure_fails_closed(tmp_path: Path, monkeypatch) -> None:
