@@ -1,48 +1,15 @@
 from __future__ import annotations
 
+import json
+import shutil
 import subprocess
-import time
 from pathlib import Path
 
-from zai_core.adapters import AntigravityAdapter, EngineRequest, _run_with_tool_fuse
+import pytest
+
+from zai_core import adapters
+from zai_core.adapters import AntigravityAdapter, ClaudeCliAdapter, EngineRequest
 from zai_core.sandbox.jail import AgentExecutionPolicy, JailRunner
-
-
-def test_tool_fuse_timeout_handles_partial_line() -> None:
-    child = [
-        "python3",
-        "-c",
-        (
-            "import sys,time; sys.stdout.write('{\"partial\": '); "
-            "sys.stdout.flush(); time.sleep(60)"
-        ),
-    ]
-    started = time.monotonic()
-
-    try:
-        _run_with_tool_fuse(child, Path("."), timeout_s=1)
-    except subprocess.TimeoutExpired:
-        elapsed = time.monotonic() - started
-    else:
-        raise AssertionError("expected a subprocess timeout")
-
-    assert 0.8 <= elapsed < 3
-
-
-def test_tool_fuse_detects_tool_call_without_a_newline() -> None:
-    child = [
-        "python3",
-        "-c",
-        (
-            'import sys,time; sys.stdout.write(\'{"type": "tool_call"\'); '
-            "sys.stdout.flush(); time.sleep(60)"
-        ),
-    ]
-
-    completed, blocked = _run_with_tool_fuse(child, Path("."), timeout_s=3)
-
-    assert blocked is True
-    assert completed.returncode != 0
 
 
 def test_execution_policy_failure_is_an_error(monkeypatch, tmp_path: Path) -> None:
@@ -117,3 +84,106 @@ def test_a_truncated_jailed_judge_output_is_an_error(
 
     assert result.status == "error"
     assert result.output_json is None
+
+
+@pytest.mark.parametrize("jailed", [False, True])
+def test_the_claude_prompt_goes_on_stdin_not_argv(
+    monkeypatch, tmp_path: Path, jailed: bool
+) -> None:
+    """Every local user can read a command line, so the artifact stays off it."""
+    stub = tmp_path / "claude"
+    stub.write_text(
+        "#!/usr/bin/python3\nimport json, sys\n"
+        "print(json.dumps({'argv': sys.argv[1:], 'stdin': sys.stdin.read()}))\n"
+    )
+    stub.chmod(0o755)
+    monkeypatch.setattr("zai_core.adapters.shutil.which", lambda _name: str(stub))
+    prompt = tmp_path / "prompt.md"
+    prompt.write_text("SECRET-ARTIFACT-TEXT ümlaut 漢字", encoding="utf-8")
+    seen: dict[str, object] = {}
+
+    class RecordingRunner:
+        def run(self, argv, *, stdin_path=None, **_kwargs):
+            with open(stdin_path or "/dev/null", "rb") as stdin:
+                return subprocess.run(
+                    argv, stdin=stdin, capture_output=True, text=True, check=False
+                )
+
+    monkeypatch.setattr("zai_core.adapters.JailRunner", RecordingRunner)
+    result = ClaudeCliAdapter().execute(
+        EngineRequest(
+            prompt_path=prompt,
+            input_paths=(prompt,),
+            workdir=tmp_path / "work",
+            model="small",
+            effort="medium",
+            execution_policy=_policy(tmp_path, prompt) if jailed else None,
+        )
+    )
+
+    sent = json.loads(result.raw_output_path.read_text(encoding="utf-8"))
+    assert sent["stdin"] == prompt.read_text(encoding="utf-8")
+    assert not any("SECRET" in argument for argument in sent["argv"])
+    assert sent["argv"][0] == "-p"
+
+
+def test_a_tool_call_without_a_jail_is_still_reported(
+    monkeypatch, tmp_path: Path
+) -> None:
+    prompt = tmp_path / "prompt.md"
+    prompt.write_text("judge")
+    stdout = '{"type": "tool_call"}'
+    monkeypatch.setattr(
+        AntigravityAdapter,
+        "argv",
+        lambda _self, _req, _prompt: ["/bin/echo", stdout],
+    )
+    result = AntigravityAdapter().execute(
+        EngineRequest(
+            prompt_path=prompt,
+            input_paths=(prompt,),
+            workdir=tmp_path / "work",
+            model="small",
+            effort="medium",
+            no_tools=True,
+        )
+    )
+    assert result.engine_meta["toolCallBlocked"] is True
+    assert not hasattr(adapters, "_run_with_tool_fuse")
+
+
+def _policy(tmp_path: Path, prompt: Path) -> AgentExecutionPolicy:
+    return AgentExecutionPolicy(
+        allowed_inputs=(prompt,),
+        output_path=tmp_path / "output",
+        network_class="none",
+        tool_names=frozenset(),
+        max_tool_calls=0,
+        max_result_bytes=1,
+        max_cumulative_result_bytes=1,
+        max_wall_time_s=20,
+    )
+
+
+@pytest.mark.skipif(shutil.which("bwrap") is None, reason="requires bwrap")
+def test_the_jailed_claude_call_reads_the_prompt_from_stdin(
+    monkeypatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(
+        ClaudeCliAdapter, "argv", lambda _self, _req, _prompt: ["/bin/cat"]
+    )
+    prompt = tmp_path / "prompt.md"
+    # Longer than one argv string may be.
+    prompt.write_text('{"structured_output": "' + "ü" * 100_000 + '"}', "utf-8")
+    result = ClaudeCliAdapter().execute(
+        EngineRequest(
+            prompt_path=prompt,
+            input_paths=(prompt,),
+            workdir=tmp_path / "work",
+            model="small",
+            effort="medium",
+            execution_policy=_policy(tmp_path, prompt),
+        )
+    )
+    assert result.engine_meta.get("error") is None
+    assert result.raw_output_path.read_text("utf-8") == prompt.read_text("utf-8")

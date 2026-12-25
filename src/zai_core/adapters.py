@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import selectors
 import shutil
 import subprocess
 import time
@@ -235,6 +234,10 @@ class AntigravityAdapter:
         )
         return argv
 
+    def stdin_path(self, req: EngineRequest) -> Path | None:
+        """The file the CLI reads on stdin; agy takes its prompt on argv."""
+        return None
+
     def _engine_output(
         self, stdout: str, schema: Mapping[str, object] | None
     ) -> dict[str, object] | None:
@@ -312,15 +315,16 @@ class AntigravityAdapter:
             prompt = req.prompt_path.read_text(encoding="utf-8")
             argv = list(self.argv(req, prompt))
             cwd = req.execution_cwd or req.workdir
+            stdin_path = self.stdin_path(req)
             if req.execution_policy is not None:
-                # JailRunner captures its child internally, so the streaming fuse cannot
-                # observe this path. The jail prevents tool use; inspect captured stdout
+                # The jail prevents tool use; the captured stdout is inspected
                 # afterward for direct tool-call evidence.
                 completed = JailRunner().run(
                     argv,
                     input_paths=req.input_paths,
                     policy=req.execution_policy,
                     timeout_s=req.timeout_s,
+                    **({} if stdin_path is None else {"stdin_path": stdin_path}),
                 )
                 meta["isolation"] = "jail"
                 if completed.stdout.startswith(TRUNCATED_PREFIX):
@@ -328,26 +332,22 @@ class AntigravityAdapter:
                         "engine output passed the capture limit, so it cannot be "
                         "inspected for tool calls"
                     )
-            elif req.no_tools:
-                completed, tool_call_blocked = _run_with_tool_fuse(
-                    argv, cwd, req.timeout_s
-                )
-                if tool_call_blocked:
-                    meta["toolCallBlocked"] = True
             else:
-                completed = subprocess.run(
-                    argv,
-                    cwd=cwd,
-                    timeout=req.timeout_s,
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
+                with open(stdin_path or os.devnull, "rb") as stdin:
+                    completed = subprocess.run(
+                        argv,
+                        cwd=cwd,
+                        timeout=req.timeout_s,
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                        stdin=stdin,
+                    )
             stdout = completed.stdout
             meta["returncode"] = completed.returncode
             if completed.stderr:
                 meta["stderr"] = completed.stderr
-            if req.execution_policy is not None and _TOOL_CALL_RE.search(stdout):
+            if (req.execution_policy or req.no_tools) and _TOOL_CALL_RE.search(stdout):
                 meta["toolCallBlocked"] = True
             envelope = _first_object(stdout)
             if isinstance(envelope, dict):
@@ -425,8 +425,8 @@ class ClaudeCliAdapter(AntigravityAdapter):
             raise PolicyError("Engine binary 'claude' is not on PATH")
         argv = [
             str(Path(claude).resolve()),
+            # No prompt argument: it is read from stdin (`stdin_path`).
             "-p",
-            prompt,
             "--model",
             req.model,
             "--effort",
@@ -444,6 +444,9 @@ class ClaudeCliAdapter(AntigravityAdapter):
                 ["--json-schema", json.dumps(req.output_schema, separators=(",", ":"))]
             )
         return argv
+
+    def stdin_path(self, req: EngineRequest) -> Path | None:
+        return req.prompt_path
 
     def prerequisites(self) -> AdapterPrereqs:
         quiet_env = (
@@ -546,93 +549,6 @@ def _reported_models(envelope: Mapping[str, object]) -> list[str]:
 _TOOL_CALL_RE = re.compile(
     r'"(?:type|event|kind)"\s*:\s*"(?:tool_use|tool_call|function_call)"'
 )
-
-
-def _run_with_tool_fuse(
-    argv: Sequence[str], cwd: Path, timeout_s: int
-) -> tuple[subprocess.CompletedProcess[str], bool]:
-    """Stop agy as soon as its streamed transport reports a tool call."""
-    process = subprocess.Popen(
-        list(argv),
-        cwd=cwd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-    assert process.stdout is not None and process.stderr is not None
-    streams = selectors.DefaultSelector()
-    streams.register(process.stdout, selectors.EVENT_READ, "stdout")
-    streams.register(process.stderr, selectors.EVENT_READ, "stderr")
-    for stream in (process.stdout, process.stderr):
-        os.set_blocking(stream.fileno(), False)
-    output = {"stdout": bytearray(), "stderr": bytearray()}
-    buffers = {"stdout": bytearray(), "stderr": bytearray()}
-    deadline = time.monotonic() + timeout_s
-    tool_call_blocked = False
-    try:
-        while streams.get_map():
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise subprocess.TimeoutExpired(argv, timeout_s)
-            events = streams.select(remaining)
-            if not events:
-                continue
-            for key, _ in events:
-                try:
-                    chunk = os.read(key.fileobj.fileno(), 4096)
-                except BlockingIOError:
-                    continue
-                if not chunk:
-                    streams.unregister(key.fileobj)
-                    continue
-                output[key.data].extend(chunk)
-                buffers[key.data].extend(chunk)
-                completed_lines = buffers[key.data].split(b"\n")
-                buffers[key.data] = bytearray(completed_lines.pop())
-                candidates = [
-                    line.decode("utf-8", errors="replace") for line in completed_lines
-                ]
-                # A transport stream need not be newline-delimited.  Scan its
-                # unfinished tail too, rather than waiting for a line boundary.
-                if buffers[key.data]:
-                    candidates.append(
-                        buffers[key.data].decode("utf-8", errors="replace")
-                    )
-                if key.data == "stdout" and any(
-                    _TOOL_CALL_RE.search(candidate) for candidate in candidates
-                ):
-                    tool_call_blocked = True
-                    process.terminate()
-                    break
-                if time.monotonic() >= deadline:
-                    raise subprocess.TimeoutExpired(argv, timeout_s)
-            if tool_call_blocked:
-                break
-        if tool_call_blocked:
-            try:
-                tail_stdout, tail_stderr = process.communicate(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                tail_stdout, tail_stderr = process.communicate(timeout=5)
-            output["stdout"].extend(tail_stdout.encode("utf-8"))
-            output["stderr"].extend(tail_stderr.encode("utf-8"))
-        else:
-            process.wait(timeout=max(0.1, deadline - time.monotonic()))
-    except BaseException:
-        process.kill()
-        process.communicate()
-        raise
-    finally:
-        streams.close()
-    return (
-        subprocess.CompletedProcess(
-            list(argv),
-            process.returncode,
-            output["stdout"].decode("utf-8", errors="replace"),
-            output["stderr"].decode("utf-8", errors="replace"),
-        ),
-        tool_call_blocked,
-    )
 
 
 ADAPTERS: dict[str, EngineAdapter] = {

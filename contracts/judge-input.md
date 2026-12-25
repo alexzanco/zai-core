@@ -20,7 +20,7 @@ input paths or a repository working directory to the model.
 field, prefixed with `sha256:`. The runner records the canonical manifest and
 its hash with the verdict.
 
-The data document is limited to 124 KiB of UTF-8, and the whole prompt to 131,071 B, because it reaches the engine as one argv string (Linux `MAX_ARG_STRLEN`); a larger prompt is refused with `JUDGE_INPUT_TOO_LARGE`. The limit was 64 KiB until 2026-11-01. Artifact content is exact and
+The data document is limited to 124 KiB of UTF-8, and the whole prompt to 131,071 B, because `antigravity` takes it as one argv string (Linux `MAX_ARG_STRLEN`; `claude` reads it from stdin, under the same limit); a larger prompt is refused with `JUDGE_INPUT_TOO_LARGE`. The limit was 64 KiB until 2026-11-01. Artifact content is exact and
 is never truncated. The rubric body, artifact, and JSON envelope are budgeted
 before source text; if they cannot fit, the runner refuses with
 `JUDGE_INPUT_TOO_LARGE`. Source text is sliced before dispatch, preserving every

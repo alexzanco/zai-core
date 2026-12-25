@@ -62,7 +62,8 @@ def test_argv_has_no_tools_no_persistence_and_inline_schema(
     monkeypatch.setenv("PATH", str(tmp_path))
     argv = list(ClaudeCliAdapter().argv(_request(tmp_path), "judge me"))
     assert argv[0] == str(binary.resolve())
-    assert argv[argv.index("-p") + 1] == "judge me"
+    assert argv[argv.index("-p") + 1] == "--model"  # the prompt is on stdin
+    assert "judge me" not in argv
     assert argv[argv.index("--model") + 1] == "claude-opus-5-5"
     assert argv[argv.index("--effort") + 1] == "high"
     assert argv[argv.index("--output-format") + 1] == "json"
