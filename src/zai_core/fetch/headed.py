@@ -20,12 +20,16 @@ operator asks. The caller is responsible for that, not this library.
 The fallback starts a browser on the host, keeps cookies between calls and can
 block for minutes, so it is never ambient: no environment variable turns it on.
 Trusted code passes a `HeadedFetch` naming the hosts it may be used for, per
-call. A brokered `source.fetch` from a jailed author gets it only if the
-consumer's own handler passes one.
+call. The hosts bound where the window may go: a redirect or script that takes
+the page elsewhere is refused before the request is sent, and popups load nothing.
+The profile is never expired or cleared by this library; delete its directory to
+drop the cookies it holds. A brokered `source.fetch` from a jailed author gets it
+only if the consumer's own handler passes one.
 """
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import os
 import select
@@ -77,6 +81,8 @@ UNAVAILABLE_CODES = frozenset(
         "headed-chrome-unavailable",
         "headed-profile-busy",
         "playwright-unavailable",
+        # The page led outside the permission: the headless answer stands.
+        "headed-redirect-not-allowed",
     }
 )
 
@@ -156,7 +162,10 @@ class HeadedFetch:
     @classmethod
     def for_url(cls, url: str, *, human_captcha_seconds: int = 0) -> HeadedFetch:
         """Permission for exactly the host of `url`."""
-        host = urlsplit(url).hostname
+        try:
+            host = urlsplit(url).hostname
+        except ValueError:
+            host = None
         if host is None:
             raise ValidationError(
                 "headed-host-invalid", f"No host in {url!r} to allow headed fetch for."
@@ -164,7 +173,10 @@ class HeadedFetch:
         return cls(frozenset({host}), human_captcha_seconds=human_captcha_seconds)
 
     def allows(self, url: str) -> bool:
-        parts = urlsplit(url)
+        try:
+            parts = urlsplit(url)
+        except ValueError:
+            return False
         host = (parts.hostname or "").lower()
         if parts.scheme not in {"http", "https"} or not host:
             return False
@@ -261,6 +273,78 @@ def _display(*, want_real: bool) -> Iterator[tuple[str, bool]]:
     )
 
 
+def _confine_main_frame(context, page, policy: HeadedFetch, error_type) -> list[str]:
+    """Refuse every main-frame request to a host `policy` does not allow.
+
+    Returns the list the refused hosts are added to. This needs the DevTools
+    protocol: Playwright's own routes see only the first URL of a redirect
+    chain. A request is held until it is answered here, so none goes out
+    unchecked.
+    """
+    session = context.new_cdp_session(page)
+    main_frame = session.send("Page.getFrameTree")["frameTree"]["frame"]["id"]
+    refused: list[str] = []
+
+    def check(event) -> None:
+        url = event["request"]["url"]
+        answer = ("Fetch.continueRequest", {"requestId": event["requestId"]})
+        if event["frameId"] == main_frame and not policy.allows(url):
+            refused.append(urlsplit(url).hostname or url)
+            # "204 No Content" cancels a navigation and leaves the page as it
+            # is, so it settles at once; a failed request leaves it pending.
+            answer = (
+                "Fetch.fulfillRequest",
+                {"requestId": event["requestId"], "responseCode": 204},
+            )
+        # The page may be closing under us.
+        with contextlib.suppress(error_type):
+            session.send(*answer)
+
+    session.on("Fetch.requestPaused", check)
+    session.send(
+        "Fetch.enable",
+        {"patterns": [{"resourceType": "Document", "requestStage": "Request"}]},
+    )
+    return refused
+
+
+def _refuse_popup_navigations(context, page, error_type) -> None:
+    """A popup is a page the main-frame check does not cover: it loads nothing."""
+
+    def check(route) -> None:
+        request = route.request
+        if request.is_navigation_request():
+            try:
+                own = request.frame.page is page
+            except error_type:  # the popup's frame does not exist yet
+                own = False
+            if not own:
+                route.abort("blockedbyclient")
+                return
+        route.fallback()
+
+    context.route("**/*", check)
+
+
+def _left_allowed_hosts(url: str, refused: list[str]) -> IoError:
+    return IoError(
+        "headed-redirect-not-allowed",
+        f"Headed fetch of {url} was stopped: it led to {refused[0]}, which the "
+        "headed permission does not cover.",
+    )
+
+
+def _wait_until_parsed(
+    page, error_type, refused: list[str], *, timeout_ms: int
+) -> None:
+    """Wait for the document, unless it was refused a navigation: then stop."""
+    deadline = time.monotonic() + timeout_ms / 1000
+    while not refused and time.monotonic() < deadline:
+        with contextlib.suppress(error_type):
+            page.wait_for_load_state("domcontentloaded", timeout=_POLL_MS)
+            return
+
+
 def _last(statuses: list[int]) -> int:
     return statuses[-1] if statuses else 0
 
@@ -312,6 +396,7 @@ def render_headed(
     ):
         playwright = None
         context = None
+        refused: list[str] = []
         try:
             playwright = sync_playwright().start()
             try:
@@ -334,6 +419,7 @@ def render_headed(
                 ) from exc
             guard_public_hosts(context)
             page = context.pages[0] if context.pages else context.new_page()
+            _refuse_popup_navigations(context, page, PlaywrightError)
             statuses: list[int] = []
 
             def note(response) -> None:
@@ -345,7 +431,11 @@ def render_headed(
                     statuses.append(response.status)
 
             page.on("response", note)
-            page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
+            refused = _confine_main_frame(context, page, policy, PlaywrightError)
+            # Not "domcontentloaded": a refused navigation started by the page
+            # while it parses would hold that back until the timeout.
+            page.goto(url, wait_until="commit", timeout=timeout_ms)
+            _wait_until_parsed(page, PlaywrightError, refused, timeout_ms=timeout_ms)
             html = _wait_out_wall(
                 page, PlaywrightError, statuses, seconds=_CHALLENGE_SECONDS
             )
@@ -372,6 +462,8 @@ def render_headed(
                 html = _content_after_navigation(
                     page, PlaywrightError, timeout_ms=_READ_TIMEOUT_MS
                 )
+            if refused:
+                raise _left_allowed_hosts(url, refused)
             observed_bytes = len(html.encode("utf-8"))
             if max_bytes is not None and observed_bytes > max_bytes:
                 raise ResourceLimitError(
@@ -388,6 +480,8 @@ def render_headed(
                 html=html, status_code=_last(statuses), final_url=page.url
             )
         except PlaywrightError as exc:
+            if refused:
+                raise _left_allowed_hosts(url, refused) from exc
             raise IoError(
                 "playwright-render-failed",
                 f"Could not render {url}: {exc}{refused_note(proxy)}",

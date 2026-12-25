@@ -186,6 +186,7 @@ def _new_visitor_page(browser, stealth_class):
         # graphics card.
         navigator_platform_override=platform,
         navigator_languages=False,
+        navigator_languages_override=None,
         webgl_vendor=False,
         # Would name "Google Chrome" while the `sec-ch-ua` request header still
         # names "HeadlessChrome".

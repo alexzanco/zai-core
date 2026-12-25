@@ -95,6 +95,12 @@ def test_for_url_allows_exactly_that_host() -> None:
     assert not policy.allows("https://captcha.example/a")
 
 
+def test_a_malformed_url_is_a_typed_error_and_never_allowed() -> None:
+    assert not ALLOW_X.allows("http://[")
+    with pytest.raises(ValidationError):
+        HeadedFetch.for_url("http://[")
+
+
 def test_render_headed_refuses_a_host_outside_the_policy() -> None:
     with pytest.raises(ValidationError, match="not allowed"):
         headed.render_headed("https://other.test/", ALLOW_X)
@@ -230,6 +236,7 @@ def test_a_clean_render_never_opens_a_window(monkeypatch) -> None:
         "headed-display-unavailable",
         "headed-chrome-unavailable",
         "headed-profile-busy",
+        "headed-redirect-not-allowed",
         "playwright-unavailable",
     ],
 )

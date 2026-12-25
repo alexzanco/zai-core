@@ -10,6 +10,7 @@ import base64
 import hashlib
 import http.client
 import json
+import shutil
 import socket
 import threading
 import time
@@ -21,7 +22,7 @@ import pytest
 
 import zai_core.netguard as netguard
 from zai_core.errors import IoError
-from zai_core.fetch import playwright_provider
+from zai_core.fetch import HeadedFetch, headed, playwright_provider
 from zai_core.fetch.browser_proxy import BrowserProxy
 
 PUBLIC = "127.0.0.2"
@@ -358,3 +359,99 @@ def test_raw_xml_is_returned_unchanged(chromium) -> None:
 
     with _site(PUBLIC, answer) as site:
         assert playwright_provider.fetch_xml(site.url) == (200, xml)
+
+
+# --- headed Chrome ------------------------------------------------------------
+
+OTHER = "127.0.0.3"
+
+
+@pytest.fixture
+def headed_chrome(chromium, monkeypatch, tmp_path):
+    """Real Chrome on a private display, with a throwaway profile."""
+    if not (shutil.which("Xvfb") and shutil.which("google-chrome")):
+        pytest.skip("headed rendering needs Xvfb and Google Chrome")
+    monkeypatch.delenv("DISPLAY", raising=False)
+    real = netguard.is_public_address
+    monkeypatch.setattr(
+        netguard, "is_public_address", lambda a: str(a) == OTHER or real(a)
+    )
+    monkeypatch.setattr(headed, "_CHALLENGE_SECONDS", 2.0)
+    return HeadedFetch(frozenset({PUBLIC}), profile_dir=tmp_path / "profile")
+
+
+@pytest.mark.parametrize(
+    "leave",
+    [
+        lambda url: (302, "", {"Location": url}),
+        lambda url: (200, f"<p>{FILLER}</p><script>location = '{url}'</script>", {}),
+    ],
+    ids=["redirect", "script"],
+)
+def test_headed_chrome_does_not_leave_the_allowed_hosts(headed_chrome, leave) -> None:
+    with _site(OTHER, lambda h: h.reply(SECRET, Set_Cookie="kept=1")) as other:
+        status, body, headers = leave(other.url + "/landing")
+
+        def answer(handler: _Handler) -> None:
+            if handler.path == "/hop":
+                handler.reply(status=302, Location=other.url + "/landing")
+            elif handler.path == "/two":
+                handler.reply(status=302, Location="/hop")
+            else:
+                handler.reply(body, status, **headers)
+
+        with _site(PUBLIC, answer) as site:
+            for path in ("/", "/two"):
+                with pytest.raises(IoError) as raised:
+                    headed.render_headed(site.url + path, headed_chrome)
+                assert raised.value.code == "headed-redirect-not-allowed"
+        assert [path for path, _ in other.seen] == []
+
+
+def test_headed_chrome_opens_no_popups(headed_chrome) -> None:
+    with _site(OTHER, lambda h: h.reply(SECRET)) as other:
+
+        def answer(handler: _Handler) -> None:
+            if handler.path == "/hop":
+                handler.reply(status=302, Location=other.url)
+            else:
+                handler.reply(f"<p>{FILLER}</p><script>window.open('/hop')</script>")
+
+        with _site(PUBLIC, answer) as site:
+            headed.render_headed(site.url, headed_chrome, scroll=True)
+        assert other.seen == []
+
+
+def test_headed_chrome_follows_redirects_within_the_allowed_hosts(
+    headed_chrome,
+) -> None:
+    def answer(handler: _Handler) -> None:
+        if handler.path == "/":
+            handler.reply(status=302, Location="/there")
+        else:
+            handler.reply(f"<p>{FILLER}</p>")
+
+    with _site(PUBLIC, answer) as site:
+        page = headed.render_headed(site.url, headed_chrome)
+    assert page.final_url == site.url + "/there"
+
+
+def test_headed_subresources_and_sockets_cannot_reach_a_private_host(
+    headed_chrome,
+) -> None:
+    with _site(PRIVATE, lambda h: h.reply(SECRET)) as private:
+        ws_url = private.url.replace("http", "ws")
+
+        def answer(handler: _Handler) -> None:
+            if handler.path == "/":
+                handler.reply(
+                    f"<p>{FILLER}</p><img src=/img><iframe src=/frame></iframe><script>"
+                    f"fetch('/hop').catch(() => 0); new WebSocket('{ws_url}');</script>"
+                )
+            else:
+                handler.reply(status=302, Location=private.url + handler.path)
+
+        with _site(PUBLIC, answer) as site:
+            headed.render_headed(site.url, headed_chrome, scroll=True)
+            assert {"/img", "/frame", "/hop"} <= {path for path, _ in site.seen}
+        assert private.seen == []

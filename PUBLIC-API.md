@@ -35,6 +35,16 @@ if it uses the jail).
   bot-walled render in headed Chrome: `fetch_url` and `render_url` take it as
   `headed=` and use it only for the hosts it names. Without it nothing changes
   but the render fallback's trigger, which is now HTTP 403, 405 or 503.
+  Since 0.11.0 the named hosts also bound the headed window: a redirect or
+  script that leads elsewhere is refused before the request is sent
+  (`headed-redirect-not-allowed`; `fetch_url` then keeps the headless answer),
+  and popups load nothing. The headed profile is never expired or cleared by the
+  library: delete its directory to drop its cookies.
+  Hiding browser automation is on by default: the browser drops
+  `navigator.webdriver` and the "Headless" label in its User-Agent, and
+  `playwright-stealth` adds the plugins and `window.chrome` a headless Chromium
+  lacks. The `sec-ch-ua` request header is the browser's own. Set
+  `ZAI_CORE_FETCH_HIDE_AUTOMATION=off` to turn all of this off (0.11.0).
   Responsible use: a bot wall says the site does not want automated traffic.
   Opt in only for pages you are allowed to fetch (check the site's terms and the
   law that applies to you), keep the request rate low, and stop if asked.
@@ -73,6 +83,18 @@ if it uses the jail).
   should check with it and connect to the returned addresses.
 - `zai_core.site`: site discovery/inspection models and functions,
   `cluster_balanced_urls`, `canonical_site_key`, and `SITE_USER_AGENT`.
+  0.11.0: `FetchedText` has `final_url` (default `None`), and relative links
+  resolve against it. `inspect_site`, `discover_site` and `discover_feed_urls`
+  take `per_host_limit` (default 1 request at a time per host) and
+  `request_delay` (seconds between request starts, default 0). A sitemap walk
+  makes at most 100 requests, failed ones included, and at most 20 advertised
+  feeds are probed. `same_site` ignores a trailing dot, a default port and the
+  spelling (Unicode or punycode) of an international name. `canonical_site_key`
+  ignores a trailing dot but keeps that spelling, because consumers store the
+  key. An unusable URL raises `ValidationError` (`site-url-invalid`, also a
+  `ValueError`).
+  `zfetch fetch` fetches a stored URL again when the stored result has an
+  `error_kind`, or with `--refresh`; the row keeps its id.
 - `zai_core.state`: `StageRuntime` and its request/result/report types,
   `VerdictRecord`, `SINGLETON_ITEM_KEY`, `RestrictedWriter`, and
   `ensure_state_schema`. `StageRuntime.verdict_history` returns raw per-verdict

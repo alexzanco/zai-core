@@ -4,6 +4,37 @@ What changed in `zai-core` (named `zanco` before 0.8.0) and when it was proven. 
 incompatible changes; [PUBLIC-API.md](PUBLIC-API.md) has the full interface
 text.
 
+## 0.11.0 — unreleased
+
+Malformed input and site discovery:
+
+- One malformed link, feed or sitemap address is skipped instead of ending link
+  extraction, metadata, BFS discovery or the sitemap walk. Unusable URLs and
+  redirect targets give the documented errors, not a raw `ValueError`,
+  `UnicodeError` or `httpx.InvalidURL`. An impossible sitemap date is ignored.
+- Feeds with a byte order mark and `.gz` sitemaps sent with
+  `Content-Encoding: gzip` are read; all members of a gzip file are.
+- Relative links resolve against the URL the page was served from.
+- A sitemap walk counts requests, not successes, against its limit of 100, and
+  at most 20 advertised feeds are probed.
+- Discovery asks one host one thing at a time (`per_host_limit`,
+  `request_delay`). Behavior change: feed probing was 4 in parallel.
+- A trailing dot no longer splits a site; an explicit default port is the same
+  site.
+- `zfetch fetch` fetches a stored result with an `error_kind` again, and has
+  `--refresh`. Parallel first use of a workspace no longer fails with "database
+  is locked".
+
+Browser:
+
+- Headed Chrome stays on the hosts its permission names, redirects and scripts
+  included, and popups load nothing.
+- `playwright-stealth` is now applied to the page; the earlier call did nothing.
+  It uses the browser's real platform and leaves languages, WebGL and
+  `userAgentData` as they are.
+- `ZAI_CORE_FETCH_HIDE_AUTOMATION=off` turns off the hiding of automation, which
+  stays on by default.
+
 ## 0.10.2 — 2026-12-25
 
 - Antigravity judges work with AGY 1.6, which keeps its login in
