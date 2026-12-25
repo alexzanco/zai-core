@@ -1763,3 +1763,89 @@ def test_an_auth_failure_names_the_credential_in_use(tmp_path) -> None:
         "code": "JUDGE_ENGINE_UNAUTHENTICATED",
         "message": "Judge engine authentication failed (credential: oauth-token).",
     }
+
+
+# A post-sized draft in text of two, three and four bytes per character.
+_SENTENCES = (
+    "Η άδεια διαμονής ισχύει για τρία χρόνια από την ημέρα έκδοσης.",
+    "申請には身分証明書と住民票の写しが必要です。",
+    "Über die Gebühren entscheidet die zuständige Behörde. 🙂",
+)
+
+
+def _long_draft(size: int) -> str:
+    lines, total, number = [], 0, 0
+    while total < size:
+        line = f"{number}. {_SENTENCES[number % len(_SENTENCES)]}"
+        lines.append(line)
+        total += len(line.encode("utf-8")) + 1
+        number += 1
+    return "\n".join(lines)
+
+
+@pytest.mark.parametrize("padding", [0, 1, 2, 3])
+def test_multibyte_sources_are_cut_to_the_byte_budget(tmp_path, padding) -> None:
+    artifact = tmp_path / "draft.mdx"
+    artifact.write_text("a" * padding + _long_draft(40 * 1024), encoding="utf-8")
+    docs = [
+        JudgeSourceDoc(
+            f"s{number}",
+            "https://example.test",
+            _long_draft(90 * 1024),
+            stage="research",
+        )
+        for number in range(3)
+    ]
+    adapter = FakeAdapter([("ok", {"status": "pass", "reasons": []})])
+
+    outcome = run_judge(
+        replace(_rubric(tmp_path), upstream=("research",)),
+        artifact,
+        docs,
+        tmp_path / "work",
+        {"fake": adapter},
+    )
+
+    assert outcome.status == "pass"
+    used = outcome.judge_meta["inputBytes"]
+    # Nearly the whole budget is used; newline escapes leave a little over.
+    assert 0.95 * judge.MAX_INLINE_INPUT_BYTES < used <= judge.MAX_INLINE_INPUT_BYTES
+    prompt = adapter.requests[0].prompt_path.read_bytes()
+    assert len(prompt) <= judge.MAX_PROMPT_BYTES
+    assert "\ufffd" not in prompt.decode("utf-8")
+    sources = outcome.judge_meta["inputManifest"]["sources"]
+    assert all(source["truncated"] for source in sources)
+    assert all(source["suppliedBytes"] > 20_000 for source in sources)
+
+
+def test_multibyte_quotes_of_a_long_draft_merge_across_samples(tmp_path) -> None:
+    artifact = tmp_path / "draft.mdx"
+    artifact.write_text(_long_draft(60 * 1024), encoding="utf-8")
+
+    def finding(message: str) -> dict[str, str]:
+        return {"code": "FALSE_CLAIM", "message": message}
+
+    first = [
+        finding("Falsch: «申請には身分証明書と住民票の写しが必要です»"),
+        finding("Unbelegt: «Η άδεια διαμονής ισχύει για τρία χρόνια»"),
+    ]
+    second = [
+        finding("Die Frist fehlt: «άδεια διαμονής ισχύει για τρία χρόνια»"),
+    ]
+    adapter = FakeAdapter(
+        [
+            ("ok", {"status": "fail", "reasons": first}),
+            ("ok", {"status": "fail", "reasons": second}),
+        ]
+    )
+
+    outcome = run_judge(
+        replace(_rubric(tmp_path), samples=2),
+        artifact,
+        [],
+        tmp_path / "work",
+        {"fake": adapter},
+    )
+
+    assert outcome.status == "fail"
+    assert outcome.reasons == (first[1],)
