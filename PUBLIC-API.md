@@ -28,7 +28,7 @@ reaches a verdict makes each open item be judged again once.
 that is not listed under Names, a name that is not listed under its module, and
 the framework's SQL. Private things may change in any release.
 
-## Install and extras
+## Install and extras (0.9.0)
 
 `pip install zai-core-python` installs only the light core: `httpx`, `pydantic` and
 `zcap-python` (`>=0.7,<1`). `import zai_core`, `zai_core.sandbox`,
