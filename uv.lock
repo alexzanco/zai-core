@@ -1658,7 +1658,7 @@ requires-dist = [
     { name = "playwright-stealth", marker = "extra == 'fetch'" },
     { name = "py3langid", marker = "extra == 'fetch'" },
     { name = "pydantic", specifier = ">=2" },
-    { name = "readability-lxml", marker = "extra == 'fetch'" },
+    { name = "readability-lxml", marker = "extra == 'fetch'", specifier = "<0.9" },
     { name = "selectolax", marker = "extra == 'fetch'", specifier = ">=0.4,<1" },
     { name = "zcap-python", specifier = ">=0.7,<1" },
 ]
