@@ -1,4 +1,7 @@
-"""Configuration for the standalone zfetch capability."""
+"""Configuration for the standalone zfetch capability.
+
+Experimental: may change in a minor release.
+"""
 
 from pathlib import Path
 

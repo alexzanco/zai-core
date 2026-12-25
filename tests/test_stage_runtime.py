@@ -121,55 +121,6 @@ def test_stage_runtime_evaluate_emits_no_deprecation_warnings(tmp_path: Path) ->
     ]
 
 
-def test_raw_lifecycle_helpers_still_emit_deprecation_warnings(tmp_path: Path) -> None:
-    from zai_core.state import (
-        finish_attempt,
-        latest_verdict,
-        open_run,
-        record_artifact,
-        record_verdict,
-        recover_interrupted_attempts,
-        start_attempt,
-    )
-
-    raw = b"{}"
-    artifact = tmp_path / "artifact.json"
-    artifact.write_bytes(raw)
-    artifact_hash = "sha256:" + __import__("hashlib").sha256(raw).hexdigest()
-    conn = _connection()
-    open_run(conn, run_id="run-1", module="test", workflow="test")
-    with pytest.warns(DeprecationWarning):
-        start_attempt(conn, run_id="run-1", stage="curate", attempt=1)
-    with pytest.warns(DeprecationWarning):
-        finish_attempt(conn, run_id="run-1", stage="curate", attempt=1, status="green")
-    with pytest.warns(DeprecationWarning):
-        record_artifact(
-            conn,
-            run_id="run-1",
-            stage="curate",
-            path=artifact,
-            content_hash=artifact_hash,
-            byte_size=len(raw),
-            attempt=1,
-        )
-    with pytest.warns(DeprecationWarning):
-        record_verdict(
-            conn,
-            run_id="run-1",
-            stage="curate",
-            attempt=1,
-            artifact_hash=artifact_hash,
-            verdict="green",
-            report={},
-            gate_definition_fingerprint="gate",
-            semantic_input_fingerprint="input",
-        )
-    with pytest.warns(DeprecationWarning):
-        latest_verdict(conn, "curate", artifact_hash)
-    with pytest.warns(DeprecationWarning):
-        recover_interrupted_attempts(conn)
-
-
 def test_evaluate_terminalizes_its_attempt_when_the_gate_raises(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -181,7 +132,7 @@ def test_evaluate_terminalizes_its_attempt_when_the_gate_raises(
     def fail_gate(*_args: object, **_kwargs: object) -> None:
         raise RuntimeError("gate failed")
 
-    monkeypatch.setattr("zai_core.gate.run_gate", fail_gate)
+    monkeypatch.setattr("zai_core.gate._run_gate", fail_gate)
     with pytest.raises(RuntimeError, match="gate failed"):
         runtime.evaluate(_request(artifact))
 

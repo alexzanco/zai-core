@@ -29,11 +29,11 @@ from zai_core.judge import (
     MAX_ENGINE_META_VALUE_BYTES,
     JudgeOutcome,
     JudgeSourceDoc,
-    _agreed_samples,
     _judge_runtime,
+    _run_judge,
     _same_finding,
     _slice_source_docs,
-    run_judge,
+    merge_samples,
 )
 from zai_core.rubric import Rubric
 from zai_core.sandbox.jail import JailRunner, runtime_bind_parents
@@ -100,7 +100,7 @@ def test_sampling_requires_shared_blocking_finding(tmp_path) -> None:
             ("ok", {"status": "fail", "reasons": [revised]}),
         ]
     )
-    outcome = run_judge(rubric, artifact, [], tmp_path / "work", {"fake": adapter})
+    outcome = _run_judge(rubric, artifact, [], tmp_path / "work", {"fake": adapter})
     assert outcome.status == "fail"
     assert outcome.reasons == (reason,)
     assert adapter.calls == 2
@@ -124,7 +124,7 @@ def test_sampling_disagreement_passes_without_unagreed_reasons(tmp_path) -> None
             ),
         ]
     )
-    outcome = run_judge(rubric, artifact, [], tmp_path / "work", {"fake": adapter})
+    outcome = _run_judge(rubric, artifact, [], tmp_path / "work", {"fake": adapter})
     assert outcome.status == "pass"
     assert outcome.reasons == ()
     assert adapter.calls == 2
@@ -165,7 +165,7 @@ def test_sampling_agrees_on_quoted_phrase_across_codes_and_paths(tmp_path) -> No
             ("ok", {"status": "fail", "reasons": [second]}),
         ]
     )
-    outcome = run_judge(rubric, artifact, [], tmp_path / "work", {"fake": adapter})
+    outcome = _run_judge(rubric, artifact, [], tmp_path / "work", {"fake": adapter})
     assert outcome.status == "fail"
     assert outcome.reasons == (first,)
     assert outcome.judge_meta["sampleReasonCounts"] == [2, 1]
@@ -190,7 +190,7 @@ def test_sampling_two_failures_without_a_shared_phrase_fail_with_both(
             ("ok", {"status": "fail", "reasons": [second]}),
         ]
     )
-    outcome = run_judge(rubric, artifact, [], tmp_path / "work", {"fake": adapter})
+    outcome = _run_judge(rubric, artifact, [], tmp_path / "work", {"fake": adapter})
     assert outcome.status == "fail"
     assert outcome.reasons == (first, second)
     assert outcome.judge_meta["sampleDisagreement"] is True
@@ -208,7 +208,7 @@ def test_short_quotes_match_only_exactly(tmp_path) -> None:
             ("ok", {"status": "fail", "reasons": [second]}),
         ]
     )
-    outcome = run_judge(rubric, artifact, [], tmp_path / "work", {"fake": adapter})
+    outcome = _run_judge(rubric, artifact, [], tmp_path / "work", {"fake": adapter})
     # Not one finding, so neither is shared and both reach the author.
     assert outcome.reasons == (first, second)
     assert outcome.judge_meta["sampleDisagreement"] is True
@@ -248,7 +248,7 @@ def test_parallel_adapter_runs_samples_concurrently(tmp_path) -> None:
             "sample-2": {"status": "fail", "reasons": [{**reason, "path": "/b"}]},
         }
     )
-    outcome = run_judge(rubric, artifact, [], tmp_path / "work", {"fake": adapter})
+    outcome = _run_judge(rubric, artifact, [], tmp_path / "work", {"fake": adapter})
     assert outcome.status == "fail"
     assert outcome.reasons == (reason,)
     assert outcome.judge_meta["sampleRawOutputPaths"] == [
@@ -270,7 +270,7 @@ def test_sampling_retries_malformed_output_without_counting_it_as_a_vote(
             ("ok", {"status": "pass", "reasons": []}),
         ]
     )
-    outcome = run_judge(rubric, artifact, [], tmp_path / "work", {"fake": adapter})
+    outcome = _run_judge(rubric, artifact, [], tmp_path / "work", {"fake": adapter})
     assert outcome.status == "pass"
     assert adapter.calls == 3
     assert outcome.judge_meta["retried"] is True
@@ -291,7 +291,7 @@ def test_sampling_keeps_agreed_advisory_without_blocking(tmp_path) -> None:
         ("ok", {"status": "fail", "reasons": [advisory]}),
         ("ok", {"status": "fail", "reasons": [{**advisory, "message": "Other"}]}),
     ]
-    outcome = run_judge(
+    outcome = _run_judge(
         rubric, artifact, [], tmp_path / "work", {"fake": FakeAdapter(outputs)}
     )
     assert outcome.status == "pass"
@@ -318,7 +318,7 @@ def test_sampling_records_each_samples_findings_without_changing_the_verdict(
             ("ok", {"status": "fail", "reasons": [second]}),
         ]
     )
-    outcome = run_judge(rubric, artifact, [], tmp_path / "work", {"fake": adapter})
+    outcome = _run_judge(rubric, artifact, [], tmp_path / "work", {"fake": adapter})
     assert outcome.status == "fail"
     assert outcome.reasons == (first, second)
     assert outcome.judge_meta["sampleReasons"] == [[first], [second]]
@@ -355,8 +355,8 @@ def _merge(rule: str, tmp_path, first, second, text=ARTIFACT) -> JudgeOutcome:
     def outcome(reasons):
         return JudgeOutcome("fail" if reasons else "pass", tuple(reasons), {})
 
-    return _agreed_samples(
-        [outcome(first), outcome(second)], _sampled(rule, tmp_path), {}, text
+    return merge_samples(
+        [outcome(first), outcome(second)], _sampled(rule, tmp_path), text
     )
 
 
@@ -420,7 +420,7 @@ def test_sample_rule_any_through_run_judge(tmp_path) -> None:
             ("ok", {"status": "fail", "reasons": [LONE]}),
         ]
     )
-    outcome = run_judge(
+    outcome = _run_judge(
         _sampled("any", tmp_path), artifact, [], tmp_path / "work", {"fake": adapter}
     )
     assert outcome.status == "fail"
@@ -501,7 +501,7 @@ def test_sampling_error_refuses_to_vote(tmp_path, monkeypatch) -> None:
             ("error", None),
         ]
     )
-    outcome = run_judge(rubric, artifact, [], tmp_path / "work", {"fake": adapter})
+    outcome = _run_judge(rubric, artifact, [], tmp_path / "work", {"fake": adapter})
     assert outcome.status == "error"
     assert outcome.reasons[0]["code"] == "JUDGE_EXECUTION_ERROR"
     assert adapter.calls == 3
@@ -511,7 +511,7 @@ def test_pass_and_fail(tmp_path) -> None:
     artifact = tmp_path / "entity.json"
     artifact.write_text("{}")
     adapter = FakeAdapter([("ok", {"status": "pass", "reasons": []})])
-    outcome = run_judge(
+    outcome = _run_judge(
         _rubric(tmp_path), artifact, [], tmp_path / "work", {"fake": adapter}
     )
     assert outcome.status == "pass"
@@ -528,7 +528,7 @@ def test_prompt_inlines_bounded_source_data_without_paths(tmp_path) -> None:
     artifact.write_text('{"name":"Example"}')
     adapter = FakeAdapter([("ok", {"status": "pass", "reasons": []})])
     workdir = tmp_path / "work"
-    run_judge(
+    _run_judge(
         _rubric(tmp_path),
         artifact,
         [JudgeSourceDoc("11", "https://example.test/source", "source text")],
@@ -553,7 +553,7 @@ def test_refuses_symlinked_prompt_without_touching_victim(tmp_path) -> None:
     victim.write_text("unchanged")
     (workdir / "honesty-prompt.md").symlink_to(victim)
 
-    outcome = run_judge(
+    outcome = _run_judge(
         _rubric(tmp_path), artifact, [], workdir, {"fake": FakeAdapter([])}
     )
 
@@ -569,7 +569,7 @@ def test_refuses_symlinked_judge_workdir(tmp_path) -> None:
     workdir = tmp_path / "work-link"
     workdir.symlink_to(target, target_is_directory=True)
 
-    outcome = run_judge(
+    outcome = _run_judge(
         _rubric(tmp_path), artifact, [], workdir, {"fake": FakeAdapter([])}
     )
 
@@ -583,7 +583,7 @@ def test_fence_injection_cannot_close_the_json_data_block(tmp_path) -> None:
     adapter = FakeAdapter([("ok", {"status": "pass", "reasons": []})])
     workdir = tmp_path / "work"
 
-    run_judge(_rubric(tmp_path), artifact, [], workdir, {"fake": adapter})
+    _run_judge(_rubric(tmp_path), artifact, [], workdir, {"fake": adapter})
 
     encoded = adapter.requests[0].prompt_path.read_text().split("```json\n", 1)[1]
     encoded = encoded.split("\n```", 1)[0]
@@ -595,7 +595,7 @@ def test_oversized_artifact_refuses_with_its_real_cause(tmp_path) -> None:
     artifact.write_text("x" * (130 * 1024))
     adapter = FakeAdapter([])
 
-    outcome = run_judge(
+    outcome = _run_judge(
         _rubric(tmp_path), artifact, [], tmp_path / "work", {"fake": adapter}
     )
 
@@ -610,7 +610,7 @@ def test_a_70_kib_artifact_is_judged(tmp_path) -> None:
     artifact.write_text("x" * (70 * 1024))
     adapter = FakeAdapter([("ok", {"status": "pass", "reasons": []})])
 
-    outcome = run_judge(
+    outcome = _run_judge(
         _rubric(tmp_path), artifact, [], tmp_path / "work", {"fake": adapter}
     )
 
@@ -625,7 +625,7 @@ def test_prompt_over_one_argv_string_refuses(tmp_path, monkeypatch) -> None:
     artifact.write_text("x" * 2_000)
     adapter = FakeAdapter([])
 
-    outcome = run_judge(
+    outcome = _run_judge(
         _rubric(tmp_path), artifact, [], tmp_path / "work", {"fake": adapter}
     )
 
@@ -640,7 +640,7 @@ def test_upstream_stage_mismatch_refuses_before_engine_execution(tmp_path) -> No
     adapter = FakeAdapter([])
     rubric = replace(_rubric(tmp_path), upstream=("curate",))
 
-    outcome = run_judge(rubric, artifact, [], tmp_path / "work", {"fake": adapter})
+    outcome = _run_judge(rubric, artifact, [], tmp_path / "work", {"fake": adapter})
 
     assert outcome.reasons[0]["code"] == "JUDGE_UPSTREAM_MISMATCH"
     assert outcome.judge_meta["upstreamDeclared"] == ["curate"]
@@ -655,7 +655,7 @@ def test_wrong_document_provenance_refuses_before_engine_execution(tmp_path) -> 
     rubric = replace(_rubric(tmp_path), upstream=("curate",))
     docs = [JudgeSourceDoc("11", "https://example.test", "source", "inspect")]
 
-    outcome = run_judge(rubric, artifact, docs, tmp_path / "work", {"fake": adapter})
+    outcome = _run_judge(rubric, artifact, docs, tmp_path / "work", {"fake": adapter})
 
     assert outcome.reasons[0]["code"] == "JUDGE_UPSTREAM_MISMATCH"
     assert outcome.judge_meta["upstreamSupplied"] == ["inspect"]
@@ -669,7 +669,7 @@ def test_tagged_document_provenance_satisfies_upstream(tmp_path) -> None:
     rubric = replace(_rubric(tmp_path), upstream=("curate",))
     docs = [JudgeSourceDoc("11", "https://example.test", "source", "curate")]
 
-    outcome = run_judge(rubric, artifact, docs, tmp_path / "work", {"fake": adapter})
+    outcome = _run_judge(rubric, artifact, docs, tmp_path / "work", {"fake": adapter})
 
     assert outcome.status == "pass"
     assert outcome.judge_meta["upstreamSupplied"] == ["curate"]
@@ -685,7 +685,7 @@ def test_missing_token_file_refuses_before_antigravity_execution(
     rubric = replace(_rubric(tmp_path), provider="antigravity")
     monkeypatch.setenv("HOME", str(tmp_path / "no-login-home"))
 
-    outcome = run_judge(
+    outcome = _run_judge(
         rubric, artifact, [], tmp_path / "work", {"antigravity": adapter}
     )
 
@@ -740,7 +740,7 @@ def test_scope_is_included_in_the_prompt_preamble(tmp_path) -> None:
     adapter = FakeAdapter([("ok", {"status": "pass", "reasons": []})])
     rubric = replace(_rubric(tmp_path), scope="source honesty and completeness")
 
-    run_judge(rubric, artifact, [], tmp_path / "work", {"fake": adapter})
+    _run_judge(rubric, artifact, [], tmp_path / "work", {"fake": adapter})
 
     assert (
         adapter.requests[0]
@@ -755,7 +755,7 @@ def test_manifest_records_full_and_supplied_source_digests(tmp_path) -> None:
     adapter = FakeAdapter([("ok", {"status": "pass", "reasons": []})])
     source = JudgeSourceDoc("11", "https://example.test", "x" * (130 * 1024))
 
-    outcome = run_judge(
+    outcome = _run_judge(
         _rubric(tmp_path), artifact, [source], tmp_path / "work", {"fake": adapter}
     )
 
@@ -806,7 +806,7 @@ def test_invalid_code_and_too_many_reasons_are_rejected(tmp_path) -> None:
             ("ok", {"status": "fail", "reasons": many_reasons}),
         ]
     )
-    outcome = run_judge(
+    outcome = _run_judge(
         _rubric(tmp_path), artifact, [], tmp_path / "work", {"fake": adapter}
     )
     assert outcome.status == "error"
@@ -828,7 +828,7 @@ def test_malformed_retries_once_then_accepts(tmp_path) -> None:
             ),
         ]
     )
-    outcome = run_judge(
+    outcome = _run_judge(
         _rubric(tmp_path), artifact, [], tmp_path / "work", {"fake": adapter}
     )
     assert outcome.status == "fail"
@@ -846,7 +846,7 @@ def test_engine_meta_is_bounded_before_recording(tmp_path) -> None:
         [("ok", {"status": "pass", "reasons": []}, {"stderr": "x" * (1024 * 1024)})]
     )
 
-    outcome = run_judge(
+    outcome = _run_judge(
         _rubric(tmp_path), artifact, [], tmp_path / "work", {"fake": adapter}
     )
 
@@ -864,7 +864,7 @@ def test_empty_fail_and_second_malformed_become_error(tmp_path) -> None:
             ("malformed", None),
         ]
     )
-    outcome = run_judge(
+    outcome = _run_judge(
         _rubric(tmp_path), artifact, [], tmp_path / "work", {"fake": adapter}
     )
     assert outcome.status == "error"
@@ -877,7 +877,7 @@ def test_adapter_error_is_retried_once_then_refused(tmp_path, monkeypatch) -> No
     artifact.write_text("{}")
     monkeypatch.setattr("zai_core.judge._sleep", lambda _s: None)
     adapter = FakeAdapter([("error", None), ("error", None)])
-    outcome = run_judge(
+    outcome = _run_judge(
         _rubric(tmp_path), artifact, [], tmp_path / "work", {"fake": adapter}
     )
     assert outcome.status == "error"
@@ -891,7 +891,7 @@ def test_authentication_engine_error_is_a_typed_refusal(tmp_path) -> None:
         [("error", None, {"returncode": 1, "stderr": "Authentication required"})]
     )
 
-    outcome = run_judge(
+    outcome = _run_judge(
         _rubric(tmp_path), artifact, [], tmp_path / "work", {"fake": adapter}
     )
 
@@ -918,7 +918,7 @@ def test_schema_retry_turns_do_not_refuse_the_verdict(tmp_path) -> None:
         ]
     )
 
-    outcome = run_judge(
+    outcome = _run_judge(
         replace(
             _rubric(tmp_path),
             codes=("FALSE_SOURCE_DISMISSAL", "MISLEADING_EXCERPT"),
@@ -950,7 +950,7 @@ def test_tool_marker_refuses_the_verdict_at_one_turn(tmp_path) -> None:
         ]
     )
 
-    outcome = run_judge(
+    outcome = _run_judge(
         _rubric(tmp_path), artifact, [], tmp_path / "work", {"fake": adapter}
     )
 
@@ -974,7 +974,7 @@ def test_unavailable_jail_fails_closed_to_an_error_verdict(
         "zai_core.adapters.JailRunner", lambda: JailRunner("/not/a/bwrap/binary")
     )
 
-    outcome = run_judge(
+    outcome = _run_judge(
         replace(_rubric(tmp_path), provider="antigravity", allow_unsafe_judge=True),
         artifact,
         [],
@@ -1007,7 +1007,7 @@ def test_agy_judge_is_refused_without_the_unsafe_opt_in(tmp_path) -> None:
         },
     )()
 
-    outcome = run_judge(
+    outcome = _run_judge(
         replace(_rubric(tmp_path), provider="antigravity"),
         artifact,
         [],
@@ -1029,7 +1029,7 @@ def test_capability_gap_refuses_without_engine_execution(tmp_path) -> None:
     artifact.write_text("{}")
     adapter = FakeAdapter([])
     adapter.supports_schema = False
-    outcome = run_judge(
+    outcome = _run_judge(
         _rubric(tmp_path), artifact, [], tmp_path / "work", {"fake": adapter}
     )
     assert outcome.status == "error"
@@ -1052,7 +1052,7 @@ def test_advisory_only_findings_do_not_fail_the_verdict(tmp_path) -> None:
     reason = {"code": "OMITTED_LOCATION", "message": "Source names a district."}
     adapter = FakeAdapter([("ok", {"status": "fail", "reasons": [reason]})])
 
-    outcome = run_judge(
+    outcome = _run_judge(
         _advisory_rubric(tmp_path), artifact, [], tmp_path / "work", {"fake": adapter}
     )
 
@@ -1072,7 +1072,7 @@ def test_one_blocking_code_keeps_the_failure(tmp_path) -> None:
     ]
     adapter = FakeAdapter([("ok", {"status": "fail", "reasons": reasons})])
 
-    outcome = run_judge(
+    outcome = _run_judge(
         _advisory_rubric(tmp_path), artifact, [], tmp_path / "work", {"fake": adapter}
     )
 
@@ -1086,7 +1086,7 @@ def test_a_rubric_without_advisory_codes_is_unchanged(tmp_path) -> None:
     reason = {"code": "FALSE_CLAIM", "message": "Dismissal is false."}
     adapter = FakeAdapter([("ok", {"status": "fail", "reasons": [reason]})])
 
-    outcome = run_judge(
+    outcome = _run_judge(
         _rubric(tmp_path), artifact, [], tmp_path / "work", {"fake": adapter}
     )
 
@@ -1126,7 +1126,7 @@ def test_judge_waits_out_a_spent_quota(tmp_path, monkeypatch) -> None:
             ("ok", {"status": "pass", "reasons": []}),
         ]
     )
-    outcome = run_judge(
+    outcome = _run_judge(
         _rubric(tmp_path), artifact, [], tmp_path / "w", {"fake": adapter}
     )
     assert outcome.status == "pass"
@@ -1145,7 +1145,7 @@ def test_judge_gives_up_after_bounded_quota_waits(
     monkeypatch.setattr("zai_core.judge._sleep", slept.append)
     quota = ("error", None, {"isolation": "jail", "stderr": stderr})
     adapter = QuotaAdapter([quota] * 4)
-    outcome = run_judge(
+    outcome = _run_judge(
         _rubric(tmp_path), artifact, [], tmp_path / "w", {"fake": adapter}
     )
     assert outcome.status == "error"
@@ -1167,7 +1167,7 @@ def test_plain_engine_error_is_retried_once(tmp_path, monkeypatch) -> None:
             ("ok", {"status": "pass", "reasons": []}),
         ]
     )
-    outcome = run_judge(
+    outcome = _run_judge(
         _rubric(tmp_path), artifact, [], tmp_path / "w", {"fake": adapter}
     )
     assert outcome.status == "pass" and slept == [5.0] and adapter.calls == 2
@@ -1180,7 +1180,7 @@ def test_repeated_engine_error_reports_engine_message(tmp_path, monkeypatch) -> 
     monkeypatch.setattr("zai_core.judge._sleep", lambda _s: None)
     boom = ("error", None, {"isolation": "jail", "error": "boom"})
     adapter = QuotaAdapter([boom, boom])
-    outcome = run_judge(
+    outcome = _run_judge(
         _rubric(tmp_path), artifact, [], tmp_path / "w", {"fake": adapter}
     )
     assert outcome.status == "error" and adapter.calls == 2
@@ -1195,7 +1195,7 @@ def test_daily_quota_fails_at_once_with_reset_time(tmp_path, monkeypatch) -> Non
     monkeypatch.setattr("zai_core.judge._sleep", slept.append)
     daily = "RESOURCE_EXHAUSTED (code 429): quota. Resets in 2h33m58s."
     adapter = QuotaAdapter([("error", None, {"isolation": "jail", "stderr": daily})])
-    outcome = run_judge(
+    outcome = _run_judge(
         _rubric(tmp_path), artifact, [], tmp_path / "w", {"fake": adapter}
     )
     assert outcome.status == "error" and slept == [] and adapter.calls == 1
@@ -1255,7 +1255,7 @@ def test_every_judge_engine_runs_in_the_egress_network_class(
     adapter.id = provider
     adapter.prerequisites = lambda: AdapterPrereqs("none", "not-required")
 
-    outcome = run_judge(
+    outcome = _run_judge(
         replace(_rubric(tmp_path), provider=provider, allow_unsafe_judge=True),
         artifact,
         [],
@@ -1287,7 +1287,7 @@ def test_missing_pasta_refuses_the_judge_instead_of_using_host_network(
     monkeypatch.setattr(judge, "_sleep", lambda _s: None)
     adapter = _JailedProbeAdapter(["/bin/true"])
 
-    outcome = run_judge(
+    outcome = _run_judge(
         replace(_rubric(tmp_path), provider="claude"),
         artifact,
         [],
@@ -1325,7 +1325,7 @@ def _jail_supports_egress() -> bool:
 )
 @pytest.mark.parametrize("provider", ["claude", "antigravity"])
 def test_a_jailed_judge_cannot_reach_host_services(tmp_path, provider) -> None:
-    """REV-P1-009 end to end through run_judge, the adapter and JailRunner.
+    """REV-P1-009 end to end through _run_judge, the adapter and JailRunner.
 
     A stand-in judge tries a host-loopback TCP service, the same service on
     every host-owned address, and the host's abstract unix sockets, then
@@ -1392,7 +1392,7 @@ def test_a_jailed_judge_cannot_reach_host_services(tmp_path, provider) -> None:
     artifact = tmp_path / "entity.json"
     artifact.write_text("{}")
     try:
-        outcome = run_judge(
+        outcome = _run_judge(
             replace(_rubric(tmp_path), provider=provider, allow_unsafe_judge=True),
             artifact,
             [],
@@ -1451,7 +1451,7 @@ def test_judge_runs_behind_a_relay_and_the_jail_never_sees_the_credential(
     artifact.write_text("{}")
     adapter = RelayAdapter([("ok", {"status": "pass", "reasons": []})])
     try:
-        outcome = run_judge(
+        outcome = _run_judge(
             _rubric(tmp_path), artifact, [], tmp_path / "work", {"fake": adapter}
         )
     finally:
@@ -1491,7 +1491,7 @@ def test_judge_refuses_when_the_relayed_credential_is_unusable(
     artifact = tmp_path / "entity.json"
     artifact.write_text("{}")
     adapter = RelayAdapter([])
-    outcome = run_judge(
+    outcome = _run_judge(
         _rubric(tmp_path), artifact, [], tmp_path / "work", {"fake": adapter}
     )
     assert outcome.reasons[0]["code"] == "JUDGE_ENGINE_UNAUTHENTICATED"
@@ -1554,7 +1554,7 @@ def test_sample_rule_all_one_passing_sample_clears_a_lone_finding(
             ("ok", {"status": "fail" if second else "pass", "reasons": second}),
         ]
     )
-    outcome = run_judge(
+    outcome = _run_judge(
         _sampled("all", tmp_path),
         artifact,
         [],
@@ -1574,7 +1574,7 @@ def test_sample_rule_all_advisory_only_disagreement_passes(tmp_path) -> None:
             ("ok", {"status": "fail", "reasons": [OTHER_NOTE]}),
         ]
     )
-    outcome = run_judge(
+    outcome = _run_judge(
         _sampled("all", tmp_path),
         artifact,
         [],
@@ -1636,7 +1636,7 @@ def test_one_sample_on_another_model_flags_the_verdict(tmp_path) -> None:
             ("ok", green, {"reportedModels": ["claude-sonnet-5-5"]}),
         ]
     )
-    outcome = run_judge(rubric, artifact, [], tmp_path / "work", {"fake": adapter})
+    outcome = _run_judge(rubric, artifact, [], tmp_path / "work", {"fake": adapter})
     assert outcome.status == "pass"
     assert outcome.judge_meta["modelMismatch"] == {
         "requested": "claude-opus-5-5",
@@ -1651,7 +1651,7 @@ def _judged_meta(tmp_path, requested: str, reported: list[str]) -> dict[str, obj
         [("ok", {"status": "pass", "reasons": []}, {"reportedModels": reported})]
     )
     rubric = replace(_rubric(tmp_path), model=requested)
-    return run_judge(
+    return _run_judge(
         rubric, artifact, [], tmp_path / "work", {"fake": adapter}
     ).judge_meta
 
@@ -1667,7 +1667,7 @@ def test_judge_folders_ignore_tmpdir(tmp_path, monkeypatch, runtime_dir) -> None
     artifact = tmp_path / "artifact.md"
     artifact.write_text("draft")
     adapter = FakeAdapter([("ok", {"status": "pass", "reasons": []})])
-    outcome = run_judge(
+    outcome = _run_judge(
         _rubric(tmp_path), artifact, [], tmp_path / "work", {"fake": adapter}
     )
     assert outcome.status == "pass"
@@ -1700,7 +1700,7 @@ def test_old_judge_work_folders_are_removed_by_age(tmp_path, monkeypatch) -> Non
         os.utime(folder, (past, past))
     os.utime(link, (past, past), follow_symlinks=False)
     monkeypatch.setattr(
-        "zai_core.judge.run_judge",
+        "zai_core.judge._run_judge",
         lambda *_a, **_k: JudgeOutcome("pass", (), {}),
     )
     artifact = tmp_path / "artifact.md"
@@ -1739,7 +1739,7 @@ def test_the_retry_names_the_defect_of_a_refused_verdict(
             ("ok", {"status": "pass", "reasons": []}),
         ]
     )
-    outcome = run_judge(
+    outcome = _run_judge(
         _rubric(tmp_path), artifact, [], tmp_path / "work", {"fake": adapter}
     )
     assert outcome.judge_meta["retryReason"] == defect
@@ -1756,7 +1756,7 @@ def test_an_auth_failure_names_the_credential_in_use(tmp_path) -> None:
             return AdapterPrereqs("oauth-token", "ok")
 
     error = ("error", None, {"stderr": "Authentication required"})
-    outcome = run_judge(
+    outcome = _run_judge(
         _rubric(tmp_path), artifact, [], tmp_path / "w", {"fake": TokenAdapter([error])}
     )
     assert outcome.reasons[0] == {
@@ -1798,7 +1798,7 @@ def test_multibyte_sources_are_cut_to_the_byte_budget(tmp_path, padding) -> None
     ]
     adapter = FakeAdapter([("ok", {"status": "pass", "reasons": []})])
 
-    outcome = run_judge(
+    outcome = _run_judge(
         replace(_rubric(tmp_path), upstream=("research",)),
         artifact,
         docs,
@@ -1839,7 +1839,7 @@ def test_multibyte_quotes_of_a_long_draft_merge_across_samples(tmp_path) -> None
         ]
     )
 
-    outcome = run_judge(
+    outcome = _run_judge(
         replace(_rubric(tmp_path), samples=2),
         artifact,
         [],

@@ -49,7 +49,7 @@ def test_execution_policy_doc_states_the_supervisor_defaults(tmp_path) -> None:
         )
     )
     assert {name: int(value) for name, value in documented.items()} == {
-        "max_tool_calls": policy.max_tool_calls,
+        "max_broker_calls": policy.max_broker_calls,
         "max_result_bytes": policy.max_result_bytes,
         "max_cumulative_result_bytes": policy.max_cumulative_result_bytes,
         "max_wall_time_s": policy.max_wall_time_s,

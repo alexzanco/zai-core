@@ -13,7 +13,7 @@ def _policy(tmp_path: Path, **changes: object) -> AgentExecutionPolicy:
         "output_path": tmp_path / "output",
         "network_class": "none",
         "tool_names": frozenset({"source.get-slice"}),
-        "max_tool_calls": 2,
+        "max_broker_calls": 2,
         "max_result_bytes": 100,
         "max_cumulative_result_bytes": 200,
         "max_wall_time_s": 10,
@@ -29,7 +29,7 @@ def test_execution_policy_accepts_explicit_supported_authority(tmp_path: Path) -
 def test_execution_policy_allows_zero_tool_calls_for_toolless_judges(
     tmp_path: Path,
 ) -> None:
-    _policy(tmp_path, tool_names=frozenset(), max_tool_calls=0).validate()
+    _policy(tmp_path, tool_names=frozenset(), max_broker_calls=0).validate()
 
 
 @pytest.mark.parametrize(

@@ -4,6 +4,47 @@ What changed in `zai-core` (named `zanco` before 0.8.0) and when it was proven. 
 incompatible changes; [PUBLIC-API.md](PUBLIC-API.md) has the full interface
 text.
 
+## Unreleased
+
+The interface is cut for 1.0. [PUBLIC-API.md](PUBLIC-API.md) lists every
+supported name, the stability promise for 1.x and one table of exit codes.
+
+- New: `zai_core.judge.merge_samples`, `quoted_phrases` and `artifact_headings`;
+  `zai_core.sandbox.supervisor_exit_code`; `EARNED_BY_PATTERN` in
+  `zai_core.rubric`.
+- zfetch, token accounting and gate governance are experimental: they may change
+  in a minor release.
+
+### Upgrading to 1.0
+
+Every break is in this table. The state store and stored verdicts do not change.
+
+| Old | New |
+|---|---|
+| `zai_core.state.open_run` | `StageRuntime(conn).evaluate(StageEvaluationRequest(...))` opens the run. |
+| `zai_core.state.finish_run(conn, run_id, status)` | `StageRuntime(conn).finish_run(run_id, module=..., status=...)` |
+| `zai_core.state.commit_guard` | `StageRuntime(conn).commit(StageCommitRequest(...))` |
+| `zai_core.state.stage_instance_id` | No replacement. Name a stage instance by `run_id`, `stage` and `item_key`. |
+| `zai_core.state.start_attempt`, `finish_attempt`, `record_artifact`, `record_verdict` | `StageRuntime.evaluate` |
+| `zai_core.state.latest_verdict` | `StageRuntime.report` or `StageRuntime.verdict_history` |
+| `zai_core.state.recover_interrupted_attempts` | `StageRuntime.finish_running_runs`; `evaluate` also closes a stranded attempt. |
+| `zai_core.gate.run_gate` | `StageRuntime.evaluate` |
+| `zai_core.judge.run_judge`, `zai_core.run_judge` | `zai_core.gate.judge_check(rubric)`, used as the function of an `llm` `NamedCheck`. `rubric` is a path or a loaded `Rubric`. |
+| `zai_core.judge.judge_output_schema`, `zai_core.judge_output_schema` | No replacement. The judge builds the schema itself. |
+| `zai_core.gate._judge_check(rubric, fn)` (private) | `zai_core.gate.judge_check(rubric, fn)` |
+| `zai_core.judge._agreed_samples(outcomes, rubric, meta, text)` (private) | `zai_core.judge.merge_samples(outcomes, rubric, text)`. The merge's keys are on the result's `judge_meta`; no `meta` argument is changed. |
+| `zai_core.judge._quoted_phrases(reason, headings)` (private) | `zai_core.judge.quoted_phrases(reason, headings)` |
+| `zai_core.judge._artifact_headings(text)` (private) | `zai_core.judge.artifact_headings(text)` |
+| Sandbox policy key `max_tool_calls` | `max_broker_calls`. The old key is refused. |
+| `AgentExecutionPolicy(max_tool_calls=...)` | `AgentExecutionPolicy(max_broker_calls=...)` |
+| `budget: max_tool_calls` in an Archon workflow node | No change. It counts the tool calls of the author's CLI, not broker calls. |
+| `zai-core-sandbox` exit 2 for `SANDBOX_FAIL_CLOSED` | 120 |
+| `zai-core-sandbox` exit 3 for `BROKER_FAILED` | 121 |
+| `zai-core-sandbox` exit 2 for `AUTHOR_EXIT_NONZERO` | 122 |
+| `zai-core-sandbox` exit 2 for any other failure | 123 |
+| Exit 2 for a command-line usage error; 0, 124 and 125 | No change. |
+| A supervisor executable with its own exit-code mapping | Return `zai_core.sandbox.supervisor_exit_code(result)`; report a `PolicyError` as `SANDBOX_FAIL_CLOSED`. |
+
 ## 0.12.0 — 2026-12-25
 
 ### Gate, judge and broker

@@ -97,7 +97,7 @@ def _remove_old_workdirs(base: str) -> None:
                     shutil.rmtree(entry.path, ignore_errors=True)
 
 
-def judge_output_schema(codes: Sequence[str]) -> dict[str, object]:
+def _judge_output_schema(codes: Sequence[str]) -> dict[str, object]:
     """Return an output schema bound to one rubric's finite code vocabulary."""
     return {
         "properties": {
@@ -218,7 +218,7 @@ class _JudgeInputTooLarge(ValueError):
 
 
 class _JudgeRefusal(Exception):
-    """A judge refusal category, carried to run_judge's single exit handler."""
+    """A judge refusal category, carried to _run_judge's single exit handler."""
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
@@ -689,7 +689,7 @@ def _run_attempts(
 ) -> JudgeOutcome:
     """Run the retry loop; print timeout < subprocess timeout < jail wall time."""
     prompt_path = judge_dir / f"{rubric.id}-prompt.md"
-    output_schema = judge_output_schema(rubric.codes)
+    output_schema = _judge_output_schema(rubric.codes)
     with (
         tempfile.TemporaryDirectory(
             prefix=f"{_WORKDIR_PREFIX}runtime-", dir=_judge_base()
@@ -730,7 +730,7 @@ def _run_attempts(
                 output_path=judge_dir,
                 network_class=JUDGE_NETWORK_CLASS,
                 tool_names=frozenset(),
-                max_tool_calls=0,
+                max_broker_calls=0,
                 max_result_bytes=64 * 1024,
                 max_cumulative_result_bytes=64 * 1024,
                 max_wall_time_s=JUDGE_JAIL_WALL_TIME_S,
@@ -852,7 +852,8 @@ _QUOTED = re.compile(r"[«\"“„]([^«»\"“”„]{3,300})[»\"”“]")
 _MIN_CONTAINED_QUOTE = 8
 
 
-def _artifact_headings(artifact_text: str) -> frozenset[str]:
+def artifact_headings(artifact_text: str) -> frozenset[str]:
+    """The artifact's Markdown headings, lower-cased with single spaces."""
     return frozenset(
         " ".join(line.lstrip("#").casefold().split())
         for line in artifact_text.splitlines()
@@ -860,8 +861,15 @@ def _artifact_headings(artifact_text: str) -> frozenset[str]:
     )
 
 
-def _quoted_phrases(reason: Reason, headings: frozenset[str]) -> frozenset[str]:
-    """Quoted text of a finding, minus section names cited only as locations."""
+def quoted_phrases(
+    reason: Reason, headings: frozenset[str] = frozenset()
+) -> frozenset[str]:
+    """The quoted phrases of one finding's message, lower-cased.
+
+    `headings` (see `artifact_headings`) are left out: a section name cited as
+    the location of a finding is not a quote of the text. Phrases shorter than
+    3 characters are left out too.
+    """
     phrases = set()
     for raw in _QUOTED.findall(str(reason.get("message", ""))):
         # A reader may shorten a quote with "..."; the rest must still match.
@@ -929,8 +937,8 @@ def _same_finding(
     never matches one that quotes only other text; when neither quotes the
     artifact, all their quotes are compared.
     """
-    left_quotes = {_clean_quote(q) for q in _quoted_phrases(left, headings)}
-    right_quotes = {_clean_quote(q) for q in _quoted_phrases(right, headings)}
+    left_quotes = {_clean_quote(q) for q in quoted_phrases(left, headings)}
+    right_quotes = {_clean_quote(q) for q in quoted_phrases(right, headings)}
     left_quotes.discard("")
     right_quotes.discard("")
     if not (left_quotes and right_quotes):
@@ -948,13 +956,20 @@ def _same_finding(
     )
 
 
-def _agreed_samples(
-    outcomes: list[JudgeOutcome],
+def merge_samples(
+    outcomes: Sequence[JudgeOutcome],
     rubric: Rubric,
-    meta: dict[str, object],
     artifact_text: str = "",
 ) -> JudgeOutcome:
     """Merge independent samples by the rubric's `sampleRule`.
+
+    Pass at least one outcome, each a finished verdict (`pass` or `fail`): an
+    `error` sample is not a verdict and must be handled before merging. Pass the
+    judged artifact's text so that only quotes of it count when two findings are
+    compared. The result's `judge_meta` holds only what the merge decided:
+    `sampleRule`, `sampleReasonCounts` and, when every sample failed without a
+    shared blocking finding, `sampleDisagreement`. The samples' own meta is not
+    changed or copied.
 
     `all` (default): keep every finding all samples share; block on shared ones,
     taking the blocking version where one sample filed it as advisory. When every
@@ -971,7 +986,7 @@ def _agreed_samples(
     blocking finding replaces an earlier advisory one on the same phrase. Requiring
     agreement also dropped correct legal findings one reader caught.
     """
-    headings = _artifact_headings(artifact_text)
+    headings = artifact_headings(artifact_text)
     searchable = _searchable(artifact_text)
     advisory = set(rubric.advisory_codes)
     first, others = outcomes[0], outcomes[1:]
@@ -1023,7 +1038,7 @@ def _agreed_samples(
                 )
             if reason not in reasons:
                 reasons.append(reason)
-    meta["sampleRule"] = rubric.sample_rule
+    meta: dict[str, object] = {"sampleRule": rubric.sample_rule}
     blocking = any(reason["code"] not in advisory for reason in reasons)
     if not blocking and all(outcome.status == "fail" for outcome in outcomes):
         # Every sample blocked, only not on the same words. Passing that would
@@ -1038,7 +1053,7 @@ def _agreed_samples(
     )
 
 
-def run_judge(
+def _run_judge(
     rubric: Rubric,
     artifact_path: str | Path,
     upstream_docs: Sequence[JudgeSourceDoc],
@@ -1158,7 +1173,9 @@ def run_judge(
             for key in ("retried", "engineRetries", "quotaWaits"):
                 if sample_meta.get(key):
                     meta[key] = sample_meta[key]
-        return _agreed_samples(outcomes, rubric, meta, artifact_text)
+        merged = merge_samples(outcomes, rubric, artifact_text)
+        meta.update(merged.judge_meta)
+        return JudgeOutcome(merged.status, merged.reasons, meta)
     except _JudgeRefusal as refusal:
         return JudgeOutcome(
             "error",
@@ -1170,6 +1187,7 @@ def run_judge(
 __all__ = [
     "JudgeOutcome",
     "JudgeSourceDoc",
-    "judge_output_schema",
-    "run_judge",
+    "artifact_headings",
+    "merge_samples",
+    "quoted_phrases",
 ]

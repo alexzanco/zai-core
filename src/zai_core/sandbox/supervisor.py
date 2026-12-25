@@ -80,7 +80,7 @@ POLICY_KEYS = frozenset(
         "allow_host_network",
         "engine",
         "fail_closed",
-        "max_tool_calls",
+        "max_broker_calls",
         "max_result_bytes",
         "max_cumulative_result_bytes",
         "max_wall_time_s",
@@ -135,6 +135,11 @@ class SupervisorPolicy:
             raise SupervisorError(f"invalid sandbox policy: {path}") from exc
         if not isinstance(raw, Mapping):
             raise SupervisorError("sandbox policy must be a JSON object")
+        if "max_tool_calls" in raw:
+            raise SupervisorError(
+                "sandbox policy key max_tool_calls was renamed to max_broker_calls; "
+                "it counts broker calls only"
+            )
         unknown = sorted(set(raw) - POLICY_KEYS)
         if unknown:
             # A misspelt budget (max_wall_time for max_wall_time_s) would
@@ -196,7 +201,7 @@ class SupervisorPolicy:
                     network_class=_network_class(values.get("net")),
                     allowed_hosts=_allowed_hosts(values.get("net")),
                     tool_names=frozenset(_required_strings(values, "capabilities")),
-                    max_tool_calls=_positive_int(values, "max_tool_calls", 12),
+                    max_broker_calls=_positive_int(values, "max_broker_calls", 12),
                     max_result_bytes=_positive_int(values, "max_result_bytes", 8192),
                     max_cumulative_result_bytes=_positive_int(
                         values, "max_cumulative_result_bytes", 32768
@@ -240,6 +245,27 @@ class SupervisorResult:
     stderr: str = ""
     # `net: {"allow": [...]}` only: destinations the author was refused.
     refused_hosts: list[str] = field(default_factory=list)
+
+
+# The process exit code of each status. 2 is left to command-line usage errors
+# (argparse), and nothing here collides with zcap's codes.
+_EXIT_CODES = {
+    "ok": 0,
+    "SANDBOX_FAIL_CLOSED": 120,
+    "BROKER_FAILED": 121,
+    "AUTHOR_EXIT_NONZERO": 122,
+    "BUDGET_ABORT": 124,
+    "AUTHOR_TURN_EXIT_STALLED": 125,
+}
+_OTHER_FAILURE_EXIT_CODE = 123
+
+
+def supervisor_exit_code(result: SupervisorResult) -> int:
+    """The exit code a supervisor executable should end with for `result`.
+
+    The JSON envelope with the typed `status` stays the primary signal.
+    """
+    return _EXIT_CODES.get(result.status, _OTHER_FAILURE_EXIT_CODE)
 
 
 BrokerFactory = Callable[[SupervisorPolicy, AgentExecutionPolicy], CapabilityBroker]
@@ -949,17 +975,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         signal.signal(signal.SIGTERM, previous_term)
         signal.signal(signal.SIGINT, previous_int)
     print(json.dumps(result.__dict__, separators=(",", ":")))
-    return (
-        0
-        if result.status == "ok"
-        else 124
-        if result.status == "BUDGET_ABORT"
-        else 3
-        if result.status == "BROKER_FAILED"
-        else 125
-        if result.status == "AUTHOR_TURN_EXIT_STALLED"
-        else 2
-    )
+    return supervisor_exit_code(result)
 
 
 if __name__ == "__main__":

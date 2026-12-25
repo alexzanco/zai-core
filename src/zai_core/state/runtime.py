@@ -209,9 +209,9 @@ class StageRuntime:
         kinds = None if request.mode == "authoritative" else {"deterministic"}
         try:
             # Import lazily because runtime -> gate -> state is a real cycle.
-            from zai_core.gate import run_gate
+            from zai_core.gate import _run_gate
 
-            verdict, report = run_gate(
+            verdict, report = _run_gate(
                 self._conn,
                 module=request.module,
                 stage=request.stage,

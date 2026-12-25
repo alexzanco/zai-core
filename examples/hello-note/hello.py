@@ -101,7 +101,7 @@ def cmd_stage(run: str) -> dict:
         # "host" also needs the explicit opt-in.
         "allow_host_network": NET == "host",
         "fail_closed": True,
-        "max_tool_calls": 12,
+        "max_broker_calls": 12,
         "max_wall_time_s": 600,
     }
     (d / "policy.json").write_text(json.dumps(policy))

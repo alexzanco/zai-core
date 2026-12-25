@@ -86,3 +86,10 @@ def public_addresses(host: str, port: int | None = None) -> list[str]:
     if not addresses or not all(is_public_address(a) for a in addresses):
         raise NonPublicHostError(f"{host} is not a public host")
     return list(dict.fromkeys(str(address) for address in addresses))
+
+
+__all__ = [
+    "NonPublicHostError",
+    "is_public_address",
+    "public_addresses",
+]

@@ -125,7 +125,7 @@ def _judge_check(rubric: Rubric, upstream_docs_fn: UpstreamDocsFn | None) -> Che
         _WORKDIR_PREFIX,
         _judge_base,
         _remove_old_workdirs,
-        run_judge,
+        _run_judge,
     )
 
     def prepare(ctx: dict[str, object]) -> Callable[[], object]:
@@ -159,7 +159,7 @@ def _judge_check(rubric: Rubric, upstream_docs_fn: UpstreamDocsFn | None) -> Che
                 )
                 / rubric.id
             )
-            return run_judge(
+            return _run_judge(
                 rubric,
                 artifact_path,
                 upstream,
@@ -253,7 +253,7 @@ def _validate_reasons(reasons: object) -> list[Reason]:
     return result
 
 
-def run_gate(
+def _run_gate(
     conn: sqlite3.Connection,
     *,
     module: str,
@@ -520,5 +520,4 @@ __all__ = [
     "NamedCheck",
     "judge_check",
     "judge_named_check",
-    "run_gate",
 ]

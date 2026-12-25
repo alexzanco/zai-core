@@ -1,4 +1,7 @@
-"""Private SQLite store owned only by the standalone zfetch CLI."""
+"""Private SQLite store owned only by the standalone zfetch CLI.
+
+Experimental: may change in a minor release.
+"""
 
 from __future__ import annotations
 

@@ -5,8 +5,9 @@ import sqlite3
 import pytest
 
 from zai_core.errors import ValidationError
-from zai_core.gate import NamedCheck, run_gate
-from zai_core.state import ensure_state_schema, open_run
+from zai_core.gate import NamedCheck, _run_gate
+from zai_core.state import ensure_state_schema
+from zai_core.state._ledger import open_run
 
 
 def _conn() -> sqlite3.Connection:
@@ -36,8 +37,8 @@ def test_filtered_run_executes_matches_without_cache_or_persistence(tmp_path) ->
         "checks": [NamedCheck("schema", "deterministic", passing)],
         "kinds": {"deterministic"},
     }
-    assert run_gate(conn, **kwargs)[0] == "green"
-    assert run_gate(conn, **kwargs)[0] == "green"
+    assert _run_gate(conn, **kwargs)[0] == "green"
+    assert _run_gate(conn, **kwargs)[0] == "green"
     assert calls == ["called", "called"]
     assert conn.execute("SELECT COUNT(*) FROM zai_artifacts").fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM zai_verdicts").fetchone()[0] == 0
@@ -48,7 +49,7 @@ def test_empty_filter_result_raises(tmp_path) -> None:
     artifact = tmp_path / "artifact.json"
     artifact.write_text("{}")
     with pytest.raises(ValidationError, match="requested kinds"):
-        run_gate(
+        _run_gate(
             conn,
             module="test",
             stage="curate",
@@ -79,8 +80,8 @@ def test_full_scope_run_persists_and_is_hash_idempotent(tmp_path) -> None:
         "artifact_path": artifact,
         "checks": [NamedCheck("schema", "deterministic", passing, cacheable=True)],
     }
-    assert run_gate(conn, **kwargs)[0] == "green"
-    assert run_gate(conn, **kwargs)[0] == "green"
+    assert _run_gate(conn, **kwargs)[0] == "green"
+    assert _run_gate(conn, **kwargs)[0] == "green"
     assert calls == 1
     assert conn.execute("SELECT COUNT(*) FROM zai_artifacts").fetchone()[0] == 1
     assert conn.execute("SELECT COUNT(*) FROM zai_verdicts").fetchone()[0] == 1

@@ -12,8 +12,11 @@ from zai_core.sandbox import (
     BrokerContext,
     CapabilityBroker,
     CredentialSpec,
+    PolicyError,
     SupervisorPolicy,
+    SupervisorResult,
     run_supervised,
+    supervisor_exit_code,
 )
 
 
@@ -70,25 +73,26 @@ def main() -> int:
     abort = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: abort.set())
     signal.signal(signal.SIGINT, lambda *_: abort.set())
-    result = run_supervised(
-        SupervisorPolicy.from_file(a.policy),
-        a.agent[1:],
-        broker_factory=broker,
-        abort_event=abort,
-        capture_root=a.capture_root,
-        seed_files=a.seed_file,
-        reuse_capture_root=a.reuse_capture_root,
-        pass_env=a.pass_env,
-        credential=CredentialSpec.parse_flag(a.credential) if a.credential else None,
-        stdin_path=a.stdin_file,
-    )
+    try:
+        result = run_supervised(
+            SupervisorPolicy.from_file(a.policy),
+            a.agent[1:],
+            broker_factory=broker,
+            abort_event=abort,
+            capture_root=a.capture_root,
+            seed_files=a.seed_file,
+            reuse_capture_root=a.reuse_capture_root,
+            pass_env=a.pass_env,
+            credential=CredentialSpec.parse_flag(a.credential)
+            if a.credential
+            else None,
+            stdin_path=a.stdin_file,
+        )
+    except PolicyError as exc:
+        # A refused policy is a documented status, not a crash.
+        result = SupervisorResult("SANDBOX_FAIL_CLOSED", None, stderr=str(exc))
     print(json.dumps(result.__dict__, separators=(",", ":")))
-    return {
-        "ok": 0,
-        "BUDGET_ABORT": 124,
-        "BROKER_FAILED": 3,
-        "AUTHOR_TURN_EXIT_STALLED": 125,
-    }.get(result.status, 2)
+    return supervisor_exit_code(result)
 
 
 if __name__ == "__main__":

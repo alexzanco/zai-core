@@ -17,8 +17,8 @@ from zai_core.state import (
     StageEvaluationRequest,
     StageRuntime,
     ensure_state_schema,
-    finish_run,
 )
+from zai_core.state._ledger import finish_run
 from zai_core.state.migrations import MIGRATIONS
 
 _OPEN = """

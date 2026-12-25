@@ -1,4 +1,7 @@
-"""Declared zcap capability for standalone source fetching."""
+"""Declared zcap capability for standalone source fetching.
+
+Experimental: may change in a minor release.
+"""
 
 from __future__ import annotations
 

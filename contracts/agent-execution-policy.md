@@ -75,7 +75,7 @@ allowed set (a misspelt budget would otherwise fall back to its default):
 | `engine` | no | `agy`, `claude` or `other`. `agy` turns on turn-stall detection for `--print` runs. Without it the command's file name decides (deprecated). |
 | `fail_closed` | no | Default `true`; only a literal `false` relaxes it. |
 | `credential` | no | `{"kind": "anthropic-api-key" \| "claude-setup-token", "path": "<host file>"}`: relay this host credential instead of passing it into the jail; see [Credential relay](#credential-relay). Needs `net: true` or an allowlist. `zai-core-sandbox run --credential KIND:PATH` supplies the same value. |
-| `max_tool_calls` | no | Default 12. |
+| `max_broker_calls` | no | Default 12. |
 | `max_result_bytes` | no | Default 8192. |
 | `max_cumulative_result_bytes` | no | Default 32768. |
 | `max_wall_time_s` | no | Default 300. |
@@ -94,8 +94,12 @@ An author's output path is never `/`, a system folder (`/boot`, `/dev`, `/etc`,
 folder in the home (`.ssh`, `.gnupg`, `.config`, `.aws`, `.claude`, `.gemini`,
 the keyring), or the root of a git work tree.
 
+`max_broker_calls` counts the author's calls to the broker, not the tool calls of
+the author's own CLI. The old key `max_tool_calls` is refused.
+
 A policy or capture root that is refused makes `zai-core-sandbox` print a
-`SANDBOX_FAIL_CLOSED` status and exit 2.
+`SANDBOX_FAIL_CLOSED` status and exit 120. All exit codes are in
+[PUBLIC-API.md](../PUBLIC-API.md#exit-codes).
 
 Files seeded with `--seed-file` (and the copies agy makes of its login) are in
 the capture root only while a run is in progress. The host remembers their

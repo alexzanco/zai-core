@@ -44,7 +44,7 @@ def _policy(
         output_path=tmp_path / "output",
         network_class="none",
         tool_names=names or frozenset({"source.get-slice"}),
-        max_tool_calls=4,
+        max_broker_calls=4,
         max_result_bytes=128,
         max_cumulative_result_bytes=256,
         max_wall_time_s=10,
@@ -188,7 +188,7 @@ def test_broker_charges_denied_calls_against_the_budget(tmp_path: Path) -> None:
     policy = AgentExecutionPolicy(
         **{
             **policy.__dict__,
-            "max_tool_calls": 3,
+            "max_broker_calls": 3,
             "max_result_bytes": 10,
             "max_cumulative_result_bytes": 30,
         }
@@ -253,7 +253,7 @@ def test_broker_meters_transmitted_json_not_repr(tmp_path: Path) -> None:
     policy = AgentExecutionPolicy(
         **{
             **_policy(tmp_path, frozenset({"source.get-slice"})).__dict__,
-            "max_tool_calls": 1,
+            "max_broker_calls": 1,
             "max_result_bytes": 200,
             "max_cumulative_result_bytes": 200,
         }
@@ -276,7 +276,7 @@ def test_broker_exhausts_its_cumulative_byte_budget(tmp_path: Path) -> None:
     policy = AgentExecutionPolicy(
         **{
             **_policy(tmp_path, frozenset({"source.get-slice"})).__dict__,
-            "max_tool_calls": 3,
+            "max_broker_calls": 3,
             "max_cumulative_result_bytes": 150,
         }
     )
@@ -311,7 +311,7 @@ def test_broker_charges_known_but_ungranted_capabilities(tmp_path: Path) -> None
     policy = AgentExecutionPolicy(
         **{
             **_policy(tmp_path, frozenset({"source.get-slice"})).__dict__,
-            "max_tool_calls": 1,
+            "max_broker_calls": 1,
         }
     )
     broker = _broker(tmp_path, policy=policy)
@@ -328,7 +328,7 @@ def test_broker_rejects_oversized_and_cumulative_results(tmp_path: Path) -> None
     policy = AgentExecutionPolicy(
         **{
             **policy.__dict__,
-            "max_tool_calls": 3,
+            "max_broker_calls": 3,
             "max_result_bytes": 32,
             "max_cumulative_result_bytes": 80,
         }
@@ -357,7 +357,7 @@ def test_broker_refuses_fetches_aimed_at_the_host_itself(tmp_path: Path) -> None
     """
     # Denied calls charge budget, so this needs room for every probe below.
     policy = dataclasses.replace(
-        _policy(tmp_path, frozenset({"source.fetch"})), max_tool_calls=12
+        _policy(tmp_path, frozenset({"source.fetch"})), max_broker_calls=12
     )
     broker = CapabilityBroker(
         context=BrokerContext(

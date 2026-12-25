@@ -1,4 +1,7 @@
-"""Mechanical provenance validation for consumer gate registries."""
+"""Mechanical provenance validation for consumer gate registries.
+
+Experimental: may change in a minor release.
+"""
 
 from __future__ import annotations
 
@@ -11,11 +14,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from zai_core.errors import ValidationError
+from zai_core.rubric import EARNED_BY_PATTERN
 
 _REVISION = re.compile(r"^(?:v[1-9][0-9]*|sha256:[0-9a-f]{64})$")
-EARNED_BY_PATTERN = re.compile(
-    r"^(?:[^#\s]+/)?DECISIONS\.md#\d{4}-\d{2}-\d{2}(?:-[a-z0-9-]+)?$"
-)
 _TIERS = frozenset({"schema", "integrity", "budget", "policy", "judgment"})
 
 

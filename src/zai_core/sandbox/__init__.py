@@ -27,6 +27,7 @@ from zai_core.sandbox.supervisor import (
     SupervisorPolicy,
     SupervisorResult,
     run_supervised,
+    supervisor_exit_code,
 )
 
 __all__ = [
@@ -54,4 +55,5 @@ __all__ = [
     "gate_feedback",
     "report_feedback",
     "run_supervised",
+    "supervisor_exit_code",
 ]

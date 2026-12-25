@@ -194,7 +194,7 @@ class CapabilityBroker:
 
     def _charge_call(self, capability: str) -> None:
         """Authorize a capability request and consume one tool-call budget unit."""
-        if self._calls >= self.policy.max_tool_calls:
+        if self._calls >= self.policy.max_broker_calls:
             raise BrokerDenied("tool-call budget exhausted")
         # Denied requests consume budget too, so capability probing is not free.
         self._calls += 1
@@ -240,7 +240,7 @@ class CapabilityBroker:
     def budget_remaining(self) -> dict[str, int]:
         """Return the author-visible balance after every charged request."""
         return {
-            "calls": max(0, self.policy.max_tool_calls - self._calls),
+            "calls": max(0, self.policy.max_broker_calls - self._calls),
             "bytes": max(0, self.policy.max_cumulative_result_bytes - self._bytes),
         }
 

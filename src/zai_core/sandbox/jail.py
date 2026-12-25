@@ -434,7 +434,7 @@ class AgentExecutionPolicy:
     output_path: Path
     network_class: str
     tool_names: frozenset[str]
-    max_tool_calls: int
+    max_broker_calls: int
     max_result_bytes: int
     max_cumulative_result_bytes: int
     max_wall_time_s: int
@@ -491,8 +491,8 @@ class AgentExecutionPolicy:
             raise PolicyError(
                 "unsupported capability names: " + ", ".join(sorted(unsupported))
             )
-        if self.max_tool_calls < 0:
-            raise PolicyError("max_tool_calls cannot be negative")
+        if self.max_broker_calls < 0:
+            raise PolicyError("max_broker_calls cannot be negative")
         for field in (
             "max_result_bytes",
             "max_cumulative_result_bytes",

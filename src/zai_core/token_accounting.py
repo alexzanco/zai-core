@@ -1,4 +1,7 @@
-"""Decode AGY ``gen_metadata`` SQLite accounting into JSON-ready metrics."""
+"""Decode AGY ``gen_metadata`` SQLite accounting into JSON-ready metrics.
+
+Experimental: may change in a minor release.
+"""
 
 from __future__ import annotations
 
@@ -113,3 +116,9 @@ def workflow_metrics(
         return metrics
     finally:
         connection.close()
+
+
+__all__ = [
+    "collect",
+    "workflow_metrics",
+]
