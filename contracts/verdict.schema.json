@@ -395,7 +395,7 @@
         },
         "sampleDisagreement": {
           "const": true,
-          "description": "Every sample failed but no finding survived the merge."
+          "description": "Every sample failed but no blocking finding was shared."
         },
         "sampleRawOutputPaths": {
           "type": "array",

@@ -872,8 +872,11 @@ def _agreed_samples(
 ) -> JudgeOutcome:
     """Merge independent samples by the rubric's `sampleRule`.
 
-    `all` (default): keep every finding all samples share; block on shared ones.
-    Issue 081 keeps a lone reader's finding from blocking. The 2026-10-01 news
+    `all` (default): keep every finding all samples share; block on shared ones,
+    taking the blocking version where one sample filed it as advisory. When every
+    sample failed and no blocking finding is shared, fail with all of their
+    blocking findings. Issue 081 keeps a lone reader's finding from blocking when
+    another sample passed. The 2026-10-01 news
     runs showed the old exact code/path match hid most shared findings: both
     readers quoted 5–14 of the same phrases while the author saw 1–4, so each
     revision fixed a few and the next verdict "found" ones it had seen before.
@@ -889,22 +892,26 @@ def _agreed_samples(
     advisory = set(rubric.advisory_codes)
     first, others = outcomes[0], outcomes[1:]
     reasons: list[Reason] = []
+    def add_sample(found: Sequence[Reason]) -> None:
+        """Append what earlier samples did not report; blocking beats advisory."""
+        earlier = len(reasons)
+        for reason in found:
+            same = [
+                index
+                for index in range(earlier)
+                if _same_finding(reason, reasons[index], headings, searchable)
+            ]
+            if not same:
+                reasons.append(reason)
+            elif reason["code"] not in advisory and all(
+                reasons[index]["code"] in advisory for index in same
+            ):
+                reasons[same[0]] = reason
+
     if rubric.sample_rule == "any":
         reasons.extend(first.reasons)
         for outcome in others:
-            earlier = len(reasons)
-            for reason in outcome.reasons:
-                same = [
-                    index
-                    for index in range(earlier)
-                    if _same_finding(reason, reasons[index], headings, searchable)
-                ]
-                if not same:
-                    reasons.append(reason)
-                elif reason["code"] not in advisory and all(
-                    reasons[index]["code"] in advisory for index in same
-                ):
-                    reasons[same[0]] = reason
+            add_sample(outcome.reasons)
     else:
         for reason in first.reasons:
             matches = [
@@ -933,8 +940,13 @@ def _agreed_samples(
                 reasons.append(reason)
     meta["sampleRule"] = rubric.sample_rule
     blocking = any(reason["code"] not in advisory for reason in reasons)
-    if all(outcome.status == "fail" for outcome in outcomes) and not reasons:
+    if not blocking and all(outcome.status == "fail" for outcome in outcomes):
+        # Every sample blocked, only not on the same words. Passing that would
+        # turn the judge's strongest "no" into a green verdict.
         meta["sampleDisagreement"] = True
+        for outcome in outcomes:
+            add_sample([r for r in outcome.reasons if r["code"] not in advisory])
+        blocking = any(reason["code"] not in advisory for reason in reasons)
     meta["sampleReasonCounts"] = [len(outcome.reasons) for outcome in outcomes]
     return JudgeOutcome(
         "fail" if blocking else "pass", tuple(reasons[:MAX_REASONS]), meta
