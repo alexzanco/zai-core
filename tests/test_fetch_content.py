@@ -61,6 +61,7 @@ _CONTROLS = (
     "<button>BUTTONLABEL</button>"
     '<label for="q">FIELDLABEL</label><input id="q" name="q">'
     "<label><input type='radio' name='r'> RADIOLABEL</label>"
+    "<p><label>BARELABEL</label> <input name='n'></p>"
 )
 _CHROME_WORDS = (
     "HIDDENSTATE",
@@ -72,6 +73,7 @@ _CHROME_WORDS = (
     "BUTTONLABEL",
     "FIELDLABEL",
     "RADIOLABEL",
+    "BARELABEL",
 )
 
 
@@ -117,6 +119,7 @@ def _article_with(form: str) -> str:
         '<select name="topic"><option>OPTIONALPHA</option></select>'
         '<textarea name="m">TEXTAREADEFAULT</textarea>'
         '<input type="hidden" name="t" value="HIDDENSTATE">'
+        "<p><label>BARELABEL</label></p>"
         "<button type='submit'>BUTTONLABEL</button></form>",
         '<form role="search" action="/s"><label for="s">FIELDLABEL</label>'
         '<input id="s" type="search" placeholder="SEARCHHINT">'
@@ -376,3 +379,84 @@ def test_zfetch_reports_a_block_page_as_fetch_quality(tmp_path, monkeypatch) -> 
     assert payload["result"]["error_kind"] == "blocked"
     assert (tmp_path / payload["result"]["raw_path"]).read_bytes() == page
     assert invoke("list")[1]["result"]["sources"] == []
+
+
+# Cookie consent banners are often forms: they stay out.
+
+_BANNER_SENTENCE = "We use BANNERWORD technology to improve your visit. "
+_BANNER_TEXT = f"<p>{_BANNER_SENTENCE * 17}</p>"
+_BANNER_INNER = f"<h2>Cookie preferences</h2>{_BANNER_TEXT}<a href='/privacy'>p</a>"
+_BANNERS = {
+    "form-id": f"<form id='cookie-preferences'>{_BANNER_INNER}</form>",
+    "aria-label": f"<form aria-label='Cookie Preferences'>{_BANNER_INNER}</form>",
+    "far-ancestor": "<div id='CookieBox'><div><div><div><div><form>"
+    f"{_BANNER_INNER}</form></div></div></div></div></div>",
+    "gdpr-class": f"<div class='gdpr-wrapper'><form>{_BANNER_INNER}</form></div>",
+    "dialog": f"<div role='dialog'><form>{_BANNER_INNER}</form></div>",
+    "input-name": "<form class='t1__categories'><label><input type='checkbox' "
+    f"name='cookie_type'> Analytics</label>{_BANNER_INNER}</form>",
+}
+
+
+@pytest.mark.parametrize("banner", _BANNERS.values(), ids=_BANNERS)
+def test_consent_form_adds_no_banner_text(banner: str) -> None:
+    plain = extract_html(_article_with("")).markdown
+
+    assert extract_html(_article_with(banner)).markdown == plain
+
+
+@pytest.mark.parametrize("banner", _BANNERS.values(), ids=_BANNERS)
+def test_shell_with_only_a_consent_form_is_still_thin(
+    monkeypatch, banner: str
+) -> None:
+    shell = (
+        "<html><head><title>App</title></head><body><div id='app'></div>"
+        f"{banner}<script src='app.js'></script></body></html>"
+    )
+    rendered: list[str] = []
+
+    def no_render(url: str, **_kwargs):
+        rendered.append(url)
+        raise IoError("playwright-render-failed", "timeout")
+
+    _serve(monkeypatch, shell.encode(), "text/html")
+    monkeypatch.setattr(core, "render", no_render)
+
+    assert "BANNERWORD" not in extract_html(shell).markdown
+    result = core.fetch_url("https://example.com")
+
+    assert rendered
+    assert result.error_kind in {"parse_empty", "parse_thin"}
+
+
+_SENTENCES = "".join(
+    f"<p>Section {i}: a cookie is a small file the browser keeps; consent rules "
+    "say when a site may set one.</p>"
+    for i in range(12)
+)
+_PAGE_SHAPES = {
+    "headline": f"<h1>About cookies</h1>{_SENTENCES}",
+    "article": f"<article>{_SENTENCES}</article>",
+    "main": f"<div><main>{_SENTENCES}</main></div>",
+    "navigation": f"<nav><a href='/'>Home</a></nav>{_SENTENCES}",
+    "links": "".join(f"<a href='/p{i}'>Page {i}</a> " for i in range(20))
+    + _SENTENCES,
+}
+
+
+@pytest.mark.parametrize("marked", ["body", "form"])
+@pytest.mark.parametrize("content", _PAGE_SHAPES.values(), ids=_PAGE_SHAPES)
+def test_page_in_one_form_with_a_cookie_class_keeps_its_content(
+    content: str, marked: str
+) -> None:
+    body_class = " class='cookie-notice-visible'" if marked == "body" else ""
+    form_class = " class='cookie-consent-page'" if marked == "form" else ""
+    html = (
+        f"<html><body{body_class}><form id='aspnetForm'{form_class}>{content}"
+        "</form></body></html>"
+    )
+
+    markdown = extract_html(html).markdown
+
+    for i in range(12):
+        assert f"Section {i}:" in markdown

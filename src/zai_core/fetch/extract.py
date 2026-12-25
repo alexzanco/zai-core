@@ -30,7 +30,21 @@ _SKIP_ANCESTOR_TAGS = {
 _FORM_TAG = re.compile(r"<form\b", re.IGNORECASE)
 # What a form shows that is not the page speaking: fields, option lists, values
 # and button captions. Everything else inside a form is page content.
-_FORM_CONTROLS = ["input", "button", "select", "datalist", "textarea", "option"]
+_FORM_CONTROLS = [
+    "input",
+    "button",
+    "select",
+    "datalist",
+    "textarea",
+    "option",
+    "label",
+]
+# A cookie banner is often a form. What names one, on the form or around it.
+_CONSENT_MARKER = re.compile(r"cookie|consent|gdpr|dsgvo", re.IGNORECASE)
+_MARKER_ATTRIBUTES = ("id", "class", "aria-label")
+# A form with any of these, or this many link targets, is laid out as a page.
+_PAGE_LANDMARKS = "h1, main, article, nav"
+_PAGE_LINK_TARGETS = 15
 # Codecs Python counts as text encodings that no web page is written in.
 # `undefined` always raises; `punycode` is quadratic on a long input.
 _REFUSED_CODECS = frozenset(
@@ -278,8 +292,58 @@ def _inside_content_section(node: Any) -> bool:
     return False
 
 
+def _has_consent_marker(form: Any) -> bool:
+    # Input names too: some site builders name only the checkboxes.
+    if any(
+        "cookie" in (node.attributes.get("name") or "").lower()
+        for node in form.css("input")
+    ):
+        return True
+    node = form
+    while node is not None and node.tag not in {"body", "html"}:
+        attributes = node.attributes
+        if (attributes.get("role") or "").lower() in {"dialog", "alertdialog"}:
+            return True
+        if any(
+            _CONSENT_MARKER.search(attributes.get(name) or "")
+            for name in _MARKER_ATTRIBUTES
+        ):
+            return True
+        node = node.parent
+    return False
+
+
+def _visible_word_count(node: Any) -> int:
+    words = len(node.text(separator=" ", strip=True).split())
+    for hidden in node.css("script, style, noscript, template"):
+        words -= len(hidden.text(separator=" ", strip=True).split())
+    return words
+
+
+def _is_consent_banner(form: Any, body_words: int) -> bool:
+    """A form that is a cookie banner or dialog, not the page.
+
+    It must carry a marker: `cookie`, `consent`, `gdpr` or `dsgvo` in the id,
+    class or aria-label of the form or an ancestor below `body`, a dialog role
+    there, or an input named for cookies.
+
+    A marked form is still the page when it holds more than half of the body's
+    words and is laid out as one: it has an `h1`, `main`, `article` or `nav`, or
+    links to at least 15 targets. Size alone cannot tell, because on a
+    JavaScript shell the banner is all the text there is.
+    """
+    if not _has_consent_marker(form):
+        return False
+    if 2 * _visible_word_count(form) <= body_words:
+        return True
+    targets = {link.attributes.get("href") for link in form.css("a[href]")}
+    return form.css_first(_PAGE_LANDMARKS) is None and len(targets) < _PAGE_LINK_TARGETS
+
+
 def _unwrap_forms(html: str) -> str:
     """Remove form elements but keep what they contain.
+
+    A cookie banner goes with its content (see `_is_consent_banner`).
 
     ASP.NET WebForms puts the whole page inside one form; dropping the form
     dropped the page, and readability drops forms too.
@@ -289,11 +353,11 @@ def _unwrap_forms(html: str) -> str:
     tree = HTMLParser(html)
     if tree.css_first("form") is None:
         return html
-    # Last first: a node is handled before any ancestor that would free it.
-    for node in reversed(tree.css("form label")):
-        # A field's caption goes with the field; any other label is text.
-        if "for" in node.attributes or node.css_first("input, select, textarea"):
-            node.decompose()
+    body_words = _visible_word_count(tree.body) if tree.body else 0
+    for form in reversed(tree.css("form")):
+        if _is_consent_banner(form, body_words):
+            form.decompose()
+    # Last first: a nested node is handled before the ancestor that would free it.
     for form in reversed(tree.css("form")):
         form.strip_tags(_FORM_CONTROLS, recursive=True)
         form.unwrap()

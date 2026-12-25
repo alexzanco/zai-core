@@ -231,6 +231,12 @@ gained an optional `credential` field; `AgentExecutionPolicy` an optional
 | `pdf_too_large` | pdf | The file is over `PDF_MAX_BYTES`. |
 | `conversion_limit` | pdf, docx, epub, zip | Converting the file ran past a resource limit; its text is not returned (added in 0.11.0). |
 
+- Extraction keeps what a form contains, but not its fields, option lists, labels
+  or buttons. A form that is a cookie banner or dialog is left out whole: it is
+  marked `cookie`, `consent`, `gdpr` or `dsgvo` (id, class or aria-label, on it
+  or an ancestor below `body`), sits in a dialog, or has inputs named for
+  cookies. A marked form that holds most of the page and is laid out as one (an
+  `h1`, `main`, `article`, `nav`, or 15 link targets) is kept.
 - A binary content type decides how a response is read. The URL suffix (`.pdf`,
   `.epub`, `.zip`, `.docx`) counts only when the content type is missing or
   generic (such as `application/octet-stream`), or when the body starts with that
