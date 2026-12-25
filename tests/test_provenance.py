@@ -55,7 +55,7 @@ def test_migration_004_then_005_add_nullable_column_and_keeps_old_attempts() -> 
     row = conn.execute("SELECT provenance_json FROM zai_stage_attempts").fetchone()
     assert row[0] is None
     assert (
-        conn.execute("SELECT MAX(version) FROM zai_schema_version").fetchone()[0] == 5
+        conn.execute("SELECT MAX(version) FROM zai_schema_version").fetchone()[0] == 6
     )
 
 
