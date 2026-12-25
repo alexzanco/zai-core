@@ -100,7 +100,6 @@ def test_the_claude_prompt_goes_on_stdin_not_argv(
     monkeypatch.setattr("zai_core.adapters.shutil.which", lambda _name: str(stub))
     prompt = tmp_path / "prompt.md"
     prompt.write_text("SECRET-ARTIFACT-TEXT ümlaut 漢字", encoding="utf-8")
-    seen: dict[str, object] = {}
 
     class RecordingRunner:
         def run(self, argv, *, stdin_path=None, **_kwargs):

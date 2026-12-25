@@ -176,6 +176,18 @@ if it uses the jail).
   an argument). `git_state` and `file_sha256` are its parts.
 - `zai_core.gate`: `NamedCheck`, `CheckOutcome`, `judge_check`, `judge_named_check`,
   and `run_gate`.
+  `judge_check(rubric, upstream_docs_fn=None)` takes a rubric path or a loaded
+  `Rubric` (0.12.0), for example one with `model` replaced. The function it
+  returns carries the rubric's hash, provider, model, effort and samples, and
+  `NamedCheck` takes them over, so the check reuses a verdict only while all of
+  them are unchanged. A wrapper function around it carries nothing: give the
+  `NamedCheck` your own `revision` for what the wrapper adds (incompatible in
+  0.12.0: the judge function's identity wins over values passed to
+  `NamedCheck`). Every llm check is also bound to zai-core's judge runtime
+  revision: when the judge's prompt, schema, merge or engine call changes a
+  verdict, a release bumps it, says so in the changelog, and each open item is
+  judged again once (0.12.0 does). Judge work folders older than 7 days are
+  removed by a later judge call (0.12.0).
   Every check receives the artifact bytes the verdict hash covers as
   `ctx["artifact_bytes"]` (0.4.0, incompatible): the gate reads the artifact
   once, refusing symlinks and non-regular files, and checks must not re-read
@@ -196,7 +208,13 @@ if it uses the jail).
   ran; `claude` names it, `antigravity` exposes none) next to the requested
   `model`, and `tokenUsage` summed over every engine call of the check, retries
   and every sample included, with `engineCalls`, `usageReportedCalls` and, for
-  multi-sample rubrics, `sampleTokenUsage`. Every judge jail, whatever its engine, runs in
+  multi-sample rubrics, `sampleTokenUsage`. `modelMismatch` (0.12.0,
+  `{"requested", "reported"}`) is present when an engine call reported none of
+  the requested model; family aliases (`sonnet`, `opus`, `haiku`, `fable`,
+  `opusplan`), `[1m]` and date stamps are resolved, `default` and `best` are not
+  compared. It does not change the status, and a flagged verdict is reused like
+  any other. `antigravity` reports no model, so it is never flagged. A rate limit
+  or quota that outlasts the waits is `JUDGE_QUOTA_EXHAUSTED` (0.12.0). Every judge jail, whatever its engine, runs in
   `network_class="egress"` (it was `host`): the engine reaches public internet
   hosts, its model API included, but no host-loopback service, host-owned
   address, LAN host or host abstract unix socket. Judging therefore needs pasta
@@ -208,7 +226,8 @@ if it uses the jail).
   rubric frontmatter (`Rubric.allow_unsafe_judge`) is the opt-in for a judge
   engine whose adapter declares `safe_for_untrusted_input = False`; without it
   `run_judge` returns an error outcome with code `JUDGE_ENGINE_UNSAFE` before
-  the engine runs (incompatible, unreleased: `antigravity` rubrics must opt in).
+  the engine runs. A rubric with an empty body is refused (0.12.0,
+  `invalid-rubric`) (incompatible, unreleased: `antigravity` rubrics must opt in).
 - `zai_core.cli`: `ModuleCapability`, `StageAdapter`, and `StageBinding` are the
   complete module-CLI surface. `ModuleCapability` declares the framework
   `red` (1) exit code; `not_found` (3) is reserved by zcap and is not
@@ -235,7 +254,12 @@ if it uses the jail).
   a keyword `result` model, the built-ins use `SourceFetchResult`, `SourceSlice`,
   `GateFeedback` and `GateReportFeedback`, and `gate_feedback` /
   `report_feedback` project verdict and stage reports onto the gate models.
-  `BrokerResult` is a closed base class for consumer models. For AGY `--print` with a private capture
+  `BrokerResult` is a closed base class for consumer models. From 0.12.0
+  (incompatible) `gate_feedback` and `report_feedback` replace the text of
+  internal errors (`CHECK_EXECUTION_ERROR`, `JUDGE_EXECUTION_ERROR`,
+  `JUDGE_ENGINE_UNAUTHENTICATED`, `JUDGE_UNSAFE_WORKDIR`) with the check id and
+  error type, and the broker's byte budgets count the UTF-8 it sends, no longer
+  `\uXXXX` escapes. For AGY `--print` with a private capture
   root, `run_supervised` watches a completed final transcript response and allows
   `turn_exit_grace_s` (default 20 seconds) for normal exit. A stalled process is
   reaped and returns `SupervisorResult.status == "AUTHOR_TURN_EXIT_STALLED"` with
@@ -258,6 +282,10 @@ if it uses the jail).
   `False` (agy has no tools-off switch and runs with
   `--dangerously-skip-permissions`), `ClaudeCliAdapter` declares `True`
   (`--tools ""`). An adapter without the attribute is treated as safe.
+  From 0.12.0 (incompatible) `ClaudeCliAdapter.argv` holds no prompt: the CLI
+  reads it on stdin, from the file `stdin_path(req)` names. `AntigravityAdapter`
+  returns `None` there and keeps the prompt on argv. A subclass that replaces
+  `argv` inherits this.
 
 The console commands `zfetch`, `stage`, `zai-core`, `zai-core-sandbox`, and
 `zai-core-gate-inventory` are supported package entry points. `zai-core setup` is the

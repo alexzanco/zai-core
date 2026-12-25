@@ -4,6 +4,61 @@ What changed in `zai-core` (named `zanco` before 0.8.0) and when it was proven. 
 incompatible changes; [PUBLIC-API.md](PUBLIC-API.md) has the full interface
 text.
 
+## 0.12.0 — unreleased
+
+### Gate, judge and broker
+
+**The first run of each open item after the upgrade pays for its judge again.**
+Every stored verdict of a gate with an llm check is void, once: the gate
+fingerprint now carries a judge runtime revision. A green that was evaluated but
+not yet committed has to be evaluated again before `commit`. After that, an
+unchanged rubric, model and runtime reuse a verdict as before. Gates with only
+deterministic checks keep their verdicts.
+
+- A check built as `NamedCheck(..., judge_check(rubric))` did not carry the
+  rubric into the fingerprint, so an edited rubric reused the old green
+  (REV2-R7-003). `judge_check` also takes a loaded `Rubric` now.
+- A verdict whose engine reports another model than the requested one gets
+  `judge.modelMismatch` (REV-P1-033). Its status does not change.
+- Exception text, host paths included, reached the author through gate feedback
+  (REV2-R7-006).
+- A rubric with an empty body loaded and was sent with no instructions
+  (REV2-R7-007).
+- Judge work folders were never removed (REV-L2-002). The gate removes those
+  older than 7 days.
+- Jailed judges failed on every call with `TMPDIR` outside `/tmp` and the
+  runtime dir (REV2-R1-009).
+- A rate limit or quota that outlasted the waits ended as
+  `JUDGE_EXECUTION_ERROR` (REV-P1-004).
+- The claude judge's prompt, artifact and sources included, was on its command
+  line, readable by every local user; it is on stdin now (REV-L4-015). `agy`
+  still takes it as an argument.
+- The broker counted and sent non-ASCII text as `\uXXXX` escapes and refused
+  results well under the budget (REV2-R7-004).
+- A refused verdict was always retried as "unknown code" (REV-L7-006); three
+  messages and docstrings were wrong (REV-L7-004).
+- Removed an unused tool-call watcher that could block forever on timeout
+  (REV-L5-006, REV-L7-010).
+
+Breaking changes:
+
+- Gate feedback and stage reports for the author
+  (`sandbox.broker_results.gate_feedback`, `report_feedback`) replace the text of
+  `CHECK_EXECUTION_ERROR`, `JUDGE_EXECUTION_ERROR`,
+  `JUDGE_ENGINE_UNAUTHENTICATED` and `JUDGE_UNSAFE_WORKDIR` with the check id and
+  error type. The stored report keeps the full text.
+- `JUDGE_QUOTA_EXHAUSTED` also covers a short rate limit that did not clear.
+- `ClaudeCliAdapter.argv` no longer contains the prompt. A subclass or a stand-in
+  for `claude` must read it from stdin (`EngineAdapter` subclasses name the file
+  in `stdin_path`).
+- `load_rubric` refuses an empty body (`invalid-rubric`).
+- `NamedCheck` takes rubric hash, provider, model, effort and samples from a
+  judge function, over values passed to it.
+- With `no_tools=True` and no execution policy, `agy` is no longer killed at its
+  first tool call; the call is reported as `toolCallBlocked` after it ends.
+- Broker results with non-ASCII text are smaller, so some that were refused now
+  pass, and the client prints UTF-8.
+
 ## 0.11.1 — 2026-12-25
 
 - The `fetch` extra stays below `readability-lxml` 0.9, which drops contact details,

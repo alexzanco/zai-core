@@ -155,9 +155,7 @@ def _judge_check(rubric: Rubric, upstream_docs_fn: UpstreamDocsFn | None) -> Che
             _remove_old_workdirs(base)
             workdir = (
                 Path(
-                    tempfile.mkdtemp(
-                        prefix=f"{_WORKDIR_PREFIX}{rubric.id}-", dir=base
-                    )
+                    tempfile.mkdtemp(prefix=f"{_WORKDIR_PREFIX}{rubric.id}-", dir=base)
                 )
                 / rubric.id
             )
