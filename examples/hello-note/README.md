@@ -17,7 +17,7 @@ command below runs from this directory.
 | `.archon/config.yaml` | Project config: the `claude-cli` provider with a small model. |
 | `hello.py` | The consumer code: `stage`, `promote`, `gate`, `commit`, built on `zai_core.state` and `zai_core.gate`. |
 | `supervisor.py` | The jail supervisor. It exposes one broker capability, `gate.run-deterministic`, and accepts `--credential KIND:PATH`. |
-| `hello-sandbox` | Shell wrapper that starts `supervisor.py`. Its path is what the workflow passes as `supervisor_bin`. |
+| `hello-sandbox` | Shell wrapper that starts `supervisor.py`. Its path is what the workflow passes as `supervisor_bin`, and what your Archon config must trust (`zai-core setup --supervisor`). |
 | `jail.py` | Copies the staged policy to where the Archon plugin looks for it, and removes it afterwards. |
 | `rubrics/hello-note.md` | The judge's rubric: three failure codes. |
 | `DECISIONS.md` | The record the rubric's `earnedBy` field points to. |

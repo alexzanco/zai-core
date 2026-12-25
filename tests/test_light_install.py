@@ -63,7 +63,7 @@ def _zcap_requirement() -> str:
     source = Path(zcap.__file__).resolve().parents[2]
     if (source / "pyproject.toml").is_file():
         return str(source)
-    return "zcap-python>=0.6,<0.8"
+    return "zcap-python>=0.7,<1"
 
 
 @pytest.fixture(scope="module")

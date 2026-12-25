@@ -28,20 +28,21 @@ running on the host.
 
 ## Quickstart
 
-On Linux, with the [host requirements](#requirements) in place:
+On Linux, with the [host requirements](#requirements), uv, Claude Code, Archon
+and the Archon plugin in place:
 
 ```bash
 git clone https://github.com/alexzanco/zai-core.git
-cd zai-core && uv sync
-uv run zai-core setup
-uv sync --project examples/hello-note
-archon project add --path examples/hello-note --folder --name hello-note
+cd zai-core/examples/hello-note
+uv sync
+uv run zai-core setup --supervisor "$PWD/hello-sandbox"
+archon project add --path . --folder --name hello-note
 archon workflow run --workflow hello-note --project hello-note --no-worktree --message "first run"
 ```
 
-The last command makes paid model calls. Archon and the Archon plugin must be
-installed first; [docs/quickstart.md](docs/quickstart.md) covers every step,
-what you should see, and troubleshooting.
+The last command makes paid model calls. [docs/quickstart.md](docs/quickstart.md)
+covers every step, including installing the plugin, what you should see, and
+troubleshooting.
 
 ## How it fits together
 
@@ -141,8 +142,10 @@ Check a host with `/usr/bin/bwrap --unshare-user --ro-bind / / true && echo ok`.
 
 `zai-core setup` stores one model credential, mode 0600, under `~/.config/zai-core/`,
 and adds `assistants.claude-cli` to `~/.archon/config.yaml` after showing you the
-diff. It does not set `supervisorBin`: point that at your own supervisor
-executable ([example](examples/hello-note/supervisor.py)).
+diff. With `--supervisor PATH` it also sets `supervisorBin` to your supervisor
+executable. The plugin runs only a supervisor your config trusts, and
+`zai-core-sandbox` alone refuses every run because it has no broker:
+[docs/jailed-node.md](docs/jailed-node.md).
 
 - **API key (default, recommended).** An Anthropic API key.
 - **Subscription relay (opt-in).** A `claude setup-token` token. `zai-core setup`
@@ -178,6 +181,8 @@ so set and enforce your own retention period. This is not legal advice.
 ## Documentation
 
 - [docs/quickstart.md](docs/quickstart.md): zero to a first gated run
+- [docs/jailed-node.md](docs/jailed-node.md): from the library to a jailed Archon node: the packet, your supervisor, the workflow
+- [docs/operations.md](docs/operations.md): logs, failed runs, resuming, backups, quota
 - [examples/hello-note](examples/hello-note): the smallest working consumer
 - [PLAYBOOK.md](PLAYBOOK.md): principles, the gated-stage pattern, revision loop, judges, rubrics, build checklist
 - [PUBLIC-API.md](PUBLIC-API.md): the supported Python interface

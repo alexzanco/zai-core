@@ -196,20 +196,39 @@ def _read_secret_file(path: Path, label: str) -> str:
 
 
 SUPERVISOR_NOTE = """\
-Set supervisorBin yourself (or supervisor_bin on a node) to your own supervisor
-executable: the one that gives the jail its broker. `zai-core-sandbox` alone has
-none and refuses every run, so setup does not write it. Until it is set, the
-plugin refuses jailed nodes. See docs/quickstart.md and
-examples/hello-note/supervisor.py."""
+No supervisor is configured yet, so the plugin refuses jailed nodes. Set
+supervisorBin to your own supervisor executable, the one that gives the jail its
+broker: run `zai-core setup --supervisor PATH`, or add the key by hand.
+The plugin runs only a supervisor this config trusts: the supervisorBin file, or
+an executable below a supervisorPaths folder. supervisor_bin on a node does not
+grant that trust. `zai-core-sandbox` alone has no broker and refuses every run.
+See docs/jailed-node.md."""
 
 
-def archon_snippet(auth: str, key_path: Path | None, token_path: Path | None) -> str:
+def archon_snippet(
+    auth: str,
+    key_path: Path | None,
+    token_path: Path | None,
+    supervisor: Path | None = None,
+) -> str:
     lines = ["  claude-cli:"]
     if auth == claude_auth.AUTH_API_KEY:
         lines += ["    auth: api-key", f"    apiKeyPath: {key_path}"]
     else:
         lines += ["    auth: subscription-relay", f"    oauthTokenPath: {token_path}"]
+    if supervisor is not None:
+        # A JSON string is a YAML string, whatever the path contains.
+        lines.append(f"    supervisorBin: {json.dumps(str(supervisor))}")
     return "\n".join(lines) + "\n"
+
+
+def _supervisor_path(value: str | None) -> Path | None:
+    if value is None:
+        return None
+    path = Path(value).expanduser().absolute()
+    if not path.is_file() or not os.access(path, os.X_OK):
+        raise SetupError(f"--supervisor must be an executable file: {path}")
+    return path
 
 
 def patch_archon_config(existing: str | None, snippet: str) -> str | None:
@@ -296,6 +315,7 @@ class Prompter:
 
 def run_setup(args: argparse.Namespace, ui: Prompter) -> int:
     ui.say("zai-core setup\n")
+    supervisor = _supervisor_path(args.supervisor)
     # 1. host checks
     if args.skip_host_checks:
         ui.say("Host checks skipped (--skip-host-checks).")
@@ -362,7 +382,7 @@ def run_setup(args: argparse.Namespace, ui: Prompter) -> int:
     )
 
     # 3. Archon plugin config
-    _archon_config(args, ui, auth, key_path, token_path)
+    _archon_config(args, ui, auth, key_path, token_path, supervisor)
 
     # 4. summary
     ui.say("\n" + EXPLANATION)
@@ -411,6 +431,7 @@ def _archon_config(
     auth: str,
     key_path: Path,
     token_path: Path,
+    supervisor: Path | None,
 ) -> None:
     if args.skip_archon_config:
         return
@@ -419,7 +440,7 @@ def _archon_config(
         or Path(os.environ.get("ARCHON_HOME") or "~/.archon").expanduser()
         / "config.yaml"
     ).expanduser()
-    snippet = archon_snippet(auth, key_path, token_path)
+    snippet = archon_snippet(auth, key_path, token_path, supervisor)
     try:
         # newline="" keeps CRLF files as they are.
         existing = None
@@ -436,7 +457,7 @@ def _archon_config(
             "one setup\n  will not change. Set these keys under assistants yourself:"
         )
         ui.say(snippet)
-        ui.say(SUPERVISOR_NOTE)
+        _say_supervisor_note(ui, supervisor)
         return
     diff = difflib.unified_diff(
         (existing or "").splitlines(keepends=True),
@@ -447,7 +468,7 @@ def _archon_config(
     ui.say("".join(diff) or snippet)
     if not ui.confirm("Write this change?", False):
         ui.say("Config not changed. Add the snippet above when you are ready.")
-        ui.say(SUPERVISOR_NOTE)
+        _say_supervisor_note(ui, supervisor)
         return
     mode = path.stat().st_mode & 0o777 if existing is not None else 0o600
     if existing is not None:
@@ -459,7 +480,12 @@ def _archon_config(
     write_private(path, updated)
     os.chmod(path, mode)
     ui.say("Wrote the plugin config.")
-    ui.say(SUPERVISOR_NOTE)
+    _say_supervisor_note(ui, supervisor)
+
+
+def _say_supervisor_note(ui: Prompter, supervisor: Path | None) -> None:
+    if supervisor is None:
+        ui.say(SUPERVISOR_NOTE)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -481,6 +507,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="acknowledge the subscription-mode notice (required non-interactively)",
     )
     setup.add_argument("--archon-config", help="Archon config.yaml (default ~/.archon)")
+    setup.add_argument(
+        "--supervisor",
+        metavar="PATH",
+        help="your supervisor executable; written as supervisorBin, which trusts it",
+    )
     setup.add_argument("--skip-archon-config", action="store_true")
     setup.add_argument("--skip-host-checks", action="store_true")
     return parser

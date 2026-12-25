@@ -6,10 +6,18 @@ import subprocess
 import sys
 from pathlib import Path
 
+REPO = Path(__file__).resolve().parent.parent
+
 
 def test_documented_imports_from_installed_wheel(tmp_path: Path) -> None:
-    wheels = sorted(Path("dist").glob("zai_core_python-*.whl"))
-    assert wheels, "run `uv build` before the wheel-level public API test"
+    dist = tmp_path / "dist"
+    subprocess.run(
+        ["uv", "build", "--wheel", "--out-dir", str(dist), str(REPO)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    (wheel,) = dist.glob("zai_core_python-*.whl")
     target = tmp_path / "installed"
     subprocess.run(
         [
@@ -21,7 +29,7 @@ def test_documented_imports_from_installed_wheel(tmp_path: Path) -> None:
             "--target",
             str(target),
             "--no-deps",
-            str(wheels[-1]),
+            str(wheel),
         ],
         check=True,
         capture_output=True,

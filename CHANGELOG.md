@@ -4,6 +4,21 @@ What changed in `zai-core` (named `zanco` before 0.8.0) and when it was proven. 
 incompatible changes; [PUBLIC-API.md](PUBLIC-API.md) has the full interface
 text.
 
+## Unreleased
+
+- `zai-core setup --supervisor PATH` writes your supervisor as `supervisorBin`.
+  The Archon plugin runs only a supervisor its config trusts, and setup's output
+  now says so.
+- The quickstart runs as written. It names the supervisor trust step, runs from
+  the example's folder, and CI runs its commands from the built wheel with a stub
+  model.
+- New [docs/jailed-node.md](docs/jailed-node.md) (packet, supervisor, workflow)
+  and [docs/operations.md](docs/operations.md) (logs, failed runs, resume,
+  backups, quota).
+- Every direct dependency has a lower bound, tested in CI with
+  `uv sync --resolution lowest-direct`.
+- `uv run pytest` works in a fresh clone without `uv build` first.
+
 ## 0.12.0 — 2026-12-25
 
 ### Gate, judge and broker

@@ -50,6 +50,74 @@ jobs:
       - name: Test
         run: dbus-run-session -- uv run pytest -q -rs
 
+  # Every direct dependency at its declared lower bound.
+  lowest-direct:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap passt nftables dbus
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo sh -c 'printf "#!/bin/sh\nexit 0\n" > /usr/local/bin/agy'
+          sudo chmod +x /usr/local/bin/agy
+          sudo rm -f /etc/resolv.conf
+          printf "nameserver 8.8.8.8\nnameserver 1.1.1.1\n" | sudo tee /etc/resolv.conf
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          python-version: "3.12"
+      # Resolves again, so the lock file is not used.
+      - name: Sync the lowest direct versions
+        run: uv sync --all-extras --resolution lowest-direct
+      - name: Install Chromium
+        run: uv run --no-sync playwright install --with-deps chromium
+      - name: Ruff
+        run: uv run --no-sync ruff check .
+      - name: Test
+        run: dbus-run-session -- uv run --no-sync pytest -q -rs
+
+  # The quickstart as a reader types it, from the built wheel, outside the
+  # checkout, with a stub `claude`: a real Archon, the released plugin and a real
+  # jailed turn, but no paid model call.
+  quickstart:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap passt nftables git sqlite3
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: coleam00/Archon
+          ref: ab9e3062a45bc5dc77533fbad55538b1cc0ed251 # v0.20.2
+          path: archon-host
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+      - name: Install Archon and put `archon` on PATH
+        run: |
+          (cd archon-host && bun install --frozen-lockfile)
+          mkdir -p "$RUNNER_TEMP/bin"
+          printf '#!/bin/sh\nexec bun %s/archon-host/packages/cli/src/cli.ts "$@"\n' \
+            "$GITHUB_WORKSPACE" >"$RUNNER_TEMP/bin/archon"
+          chmod +x "$RUNNER_TEMP/bin/archon"
+          echo "$RUNNER_TEMP/bin" >>"$GITHUB_PATH"
+      - name: Build the wheel
+        run: uv build --wheel
+      - name: Run the quickstart
+        run: |
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/runtime"
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          scripts/quickstart_ci.sh dist/zai_core_python-*.whl
+
   live-workflow-proof:
     if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest

@@ -39,8 +39,8 @@ classifiers = [
     "Topic :: Software Development :: Libraries",
 ]
 dependencies = [
-    "httpx",
-    "pydantic>=2",
+    "httpx>=0.27",
+    "pydantic>=2.9",
     "zcap-python>=0.7,<1",
 ]
 
@@ -49,15 +49,15 @@ dependencies = [
 # and raise an ImportError naming it when it is missing (see zai_core._extras).
 [project.optional-dependencies]
 fetch = [
-    "idna",
-    "markitdown[docx]",
-    "pdfminer.six",
-    "pdfplumber",
-    "playwright",
-    "playwright-stealth",
-    "py3langid",
+    "idna>=3.7",
+    "markitdown[docx]>=0.1.10",
+    "pdfminer.six>=20231228",
+    "pdfplumber>=0.11.0",
+    "playwright>=1.45",
+    "playwright-stealth>=2.0.3",
+    "py3langid>=0.2.2",
     # 0.9 drops contact details, lists and prices from about one real page in ten.
-    "readability-lxml<0.9",
+    "readability-lxml>=0.8.4.1,<0.9",
     # selectolax 1.0 removed `selectolax.parser`, which zai_core.fetch and zai_core.site import.
     # The lock pins 0.4.x, so only a fresh resolve (a consumer) sees 1.0.
     "selectolax>=0.4,<1",
@@ -82,17 +82,17 @@ zai-core-gate-inventory = "zai_core.gate_governance:main"
 
 [dependency-groups]
 dev = [
-    "pytest",
-    "ruff",
+    "pytest>=8.4",
+    "ruff>=0.13",
 ]
 
 # Extractor-comparison candidates for scripts/compare_extractors.py only.
 # Never imported by src/zai_core; install with `uv run --group compare ...`.
 compare = [
-    "trafilatura",
-    "html-to-markdown",
-    "markdownify",
-    "html2text",
+    "trafilatura>=2",
+    "html-to-markdown>=2",
+    "markdownify>=1",
+    "html2text>=2024.2.26",
 ]
 
 [tool.pytest.ini_options]
