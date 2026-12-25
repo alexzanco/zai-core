@@ -16,6 +16,8 @@ from pathlib import Path
 
 import pytest
 
+from test_light_examples import check_examples
+
 REPO = Path(__file__).resolve().parent.parent
 
 # Every third-party package that belongs to the `fetch` extra.
@@ -152,6 +154,15 @@ def test_fetch_packages_name_the_extra_when_it_is_missing(
 
     assert isinstance(errors, dict)
     assert "zai-core-python[fetch]" in errors[module]
+
+
+def test_the_light_examples_run_from_the_wheel_alone(
+    light_venv: Path, tmp_path: Path
+) -> None:
+    """No zcap, jail tools, fetch packages or Archon: only the wheel."""
+    if not (REPO / "examples" / "extract-price").is_dir():
+        pytest.skip("needs a repository checkout")
+    check_examples(str(light_venv / "bin" / "python"), tmp_path)
 
 
 def test_the_zfetch_script_names_the_extra(light_venv: Path) -> None:
