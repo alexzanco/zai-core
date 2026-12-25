@@ -11,6 +11,7 @@ from io import BytesIO
 from typing import Any
 
 from zai_core.errors import ResourceLimitError
+from zai_core.fetch.quality import _CONTACT_FACT
 
 try:
     from selectolax.parser import HTMLParser
@@ -57,6 +58,9 @@ _CHARSET_RE = re.compile(r"charset\s*=\s*[\"']?([\w.-]+)", re.IGNORECASE)
 # share of the full-page conversion's words; landing pages where the article
 # heuristic over-prunes (observed: 43 of 1681 words) fall back to the baseline.
 MAIN_CONTENT_WORD_RATIO = 0.5
+# Below this many words a page has little chrome to remove, so a main-content
+# result that loses a contact fact is not worth what it saves.
+CONTACT_GUARD_WORD_CEILING = 100
 
 
 @dataclass(frozen=True)
@@ -542,12 +546,28 @@ def _detect_language(markdown: str, html_lang: str | None) -> str | None:
     return lang or None
 
 
+def _loses_contact_fact(baseline: str, main: str) -> bool:
+    """True when a short page's email or postal address is missing from `main`.
+
+    The baseline has already dropped `nav` and page-level header and footer, so
+    a fact found only in those does not count.
+    """
+    if len(baseline.split()) >= CONTACT_GUARD_WORD_CEILING:
+        return False
+
+    def facts(text: str) -> set[str]:
+        return {" ".join(m.group().split()) for m in _CONTACT_FACT.finditer(text)}
+
+    return bool(facts(baseline) - facts(main))
+
+
 def extract_html(html: str) -> ExtractionResult:
     """Extract markdown text and source metadata from an HTML document.
 
     The faithful full-page conversion (chrome-stripped markitdown) is the
     baseline; readability's main-content extraction replaces it only when it
-    passes the MAIN_CONTENT_WORD_RATIO guard. The tag walk remains the last
+    passes the MAIN_CONTENT_WORD_RATIO guard and does not lose a short page's
+    contact details. The tag walk remains the last
     resort when markitdown fails entirely.
     """
     html = _unwrap_forms(html)
@@ -557,7 +577,11 @@ def extract_html(html: str) -> ExtractionResult:
         baseline = ""
     main = _readability_markdown(html)
 
-    if main and len(main.split()) >= MAIN_CONTENT_WORD_RATIO * len(baseline.split()):
+    if (
+        main
+        and len(main.split()) >= MAIN_CONTENT_WORD_RATIO * len(baseline.split())
+        and not _loses_contact_fact(baseline, main)
+    ):
         markdown = main
     elif baseline:
         markdown = baseline

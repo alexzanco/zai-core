@@ -12,6 +12,8 @@ Fetching keeps a page's content or names what went wrong.
   without an error. Forms are now unwrapped; fields, option lists, field labels
   and buttons are still left out, and a form that is a cookie banner or dialog is
   left out whole (REV2-R3-001).
+- On a page under 100 words, the main-content step could drop the email or postal
+  address. The full-page text is now kept in that case.
 - A PDF over the converter's text limits was reported as `pdf_scanned`
   (REV2-R3-004).
 - A broken or cut-off docx, epub or zip came back as successful text made of its

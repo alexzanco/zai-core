@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 import zai_core.fetch.core as core
+import zai_core.fetch.extract as extract
 import zai_core.zfetch.capability as capability
 from zai_core.errors import IoError, ResourceLimitError
 from zai_core.fetch.extract import (
@@ -460,3 +461,76 @@ def test_page_in_one_form_with_a_cookie_class_keeps_its_content(
 
     for i in range(12):
         assert f"Section {i}:" in markdown
+
+
+# The main-content step may drop chrome, but not a short page's contact details.
+
+
+def _contact_page(contact: str) -> str:
+    def column(body: str) -> str:
+        return f'<div class="col">{body}</div>'
+
+    return (
+        "<html><head><title>Contact</title></head><body>"
+        '<header><form role="search"><input name="s"><button>Go</button></form>'
+        '</header><div class="row">'
+        + column(
+            "<h2>Head office</h2><p>Example Services Ltd, 12 Sample Street, second "
+            "floor, rear building, Exampletown, next to the old market hall.</p>"
+        )
+        + column(
+            "<h2>Workshop</h2><p>Example Services Ltd, 98 Placeholder Road, ground "
+            "floor, yard entrance, Sampleville, opposite the railway station.</p>"
+        )
+        + '</div><div class="row">'
+        + column(
+            "<h3>Opening hours</h3><ul><li>Monday to Friday 9 to 17</li>"
+            "<li>Saturday 10 to 13</li></ul>"
+        )
+        + column(f"<h3>Complaints</h3><p>{contact}</p>")
+        + '</div><form action="/contact"><p>Send us a message and we will answer '
+        "within two working days.</p><input name='n'><textarea></textarea>"
+        "<button>Send</button></form></body></html>"
+    )
+
+
+@pytest.mark.parametrize(
+    ("contact", "fact"),
+    [
+        (
+            '<a href="mailto:complaints@example.com">complaints@example.com</a>',
+            "complaints@example.com",
+        ),
+        ("Postfach 100, 12345 Exampletown", "12345 Exampletown"),
+    ],
+    ids=["email", "postal-address"],
+)
+def test_short_contact_page_keeps_its_contact_details(
+    contact: str, fact: str
+) -> None:
+    markdown = extract_html(_contact_page(contact)).markdown
+
+    assert fact in markdown
+    assert "Saturday 10 to 13" in markdown
+
+
+@pytest.mark.parametrize(
+    ("baseline_words", "main", "kept"),
+    [
+        (60, "word " * 40, "baseline"),
+        (60, "word " * 40 + "a@example.com", "main"),
+        (99, "word " * 60, "baseline"),
+        (100, "word " * 60, "main"),
+    ],
+    ids=["fact-lost", "fact-kept", "just-short", "long-enough"],
+)
+def test_contact_guard_applies_only_to_short_pages(
+    monkeypatch, baseline_words: int, main: str, kept: str
+) -> None:
+    baseline = "word " * (baseline_words - 1) + "a@example.com"
+    monkeypatch.setattr(extract, "_markitdown_markdown", lambda _html: baseline)
+    monkeypatch.setattr(extract, "_readability_markdown", lambda _html: main)
+
+    markdown = extract.extract_html("<p>x</p>").markdown
+
+    assert markdown == {"baseline": baseline, "main": main}[kept]
