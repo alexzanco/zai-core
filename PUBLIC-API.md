@@ -28,13 +28,27 @@ if it uses the jail).
   value types/functions, fetch quality vocabulary, HTTP fetch, and
   content-addressed raw-path helpers used by consumers. `html_blocked` detects
   block pages; `"blocked"` is an HTML `error_kind` alongside `parse_empty` and
-  `parse_thin` (a compatible 0.1.x addition). `ProbeAnswer`, `ProbeUnanswered`,
+  `parse_thin` (a compatible 0.1.x addition). The `error_kind` values are listed
+  under "Fetch outcomes" below. `ProbeAnswer`, `ProbeUnanswered`,
   and `probe_url` provide a reachability probe: HEAD followed by a ranged GET
   when needed, on the fetch transport. `ProbeUnanswered` chains the root cause.
   `HeadedFetch` (a compatible 0.3.x addition) is the opt-in for retrying a
   bot-walled render in headed Chrome: `fetch_url` and `render_url` take it as
   `headed=` and use it only for the hosts it names. Without it nothing changes
   but the render fallback's trigger, which is now HTTP 403, 405 or 503.
+  Since 0.11.0 the named hosts also bound the headed window: a redirect or
+  script that leads elsewhere is refused before the request is sent
+  (`headed-redirect-not-allowed`; `fetch_url` then keeps the headless answer),
+  and popups load nothing. A named host covers its subdomains, and a `www.`
+  host also covers the bare domain (`www.example.org` covers `example.org`, not
+  `other.example.org`). The headed profile is never expired or cleared by the
+  library: delete its directory to drop its cookies.
+  Hiding browser automation is on by default: the browser drops
+  `navigator.webdriver` and the "Headless" label in its User-Agent and brands
+  (`sec-ch-ua`, `navigator.userAgentData`), and
+  `playwright-stealth` adds the plugins and `window.chrome` a headless Chromium
+  lacks. Everything else it says about itself is its own. Set
+  `ZAI_CORE_FETCH_HIDE_AUTOMATION=off` to turn all of this off (0.11.0).
   Responsible use: a bot wall says the site does not want automated traffic.
   Opt in only for pages you are allowed to fetch (check the site's terms and the
   law that applies to you), keep the request rate low, and stop if asked.
@@ -102,6 +116,18 @@ if it uses the jail).
   should check with it and connect to the returned addresses.
 - `zai_core.site`: site discovery/inspection models and functions,
   `cluster_balanced_urls`, `canonical_site_key`, and `SITE_USER_AGENT`.
+  0.11.0: `FetchedText` has `final_url` (default `None`), and relative links
+  resolve against it. `inspect_site`, `discover_site` and `discover_feed_urls`
+  take `per_host_limit` (default 1 request at a time per host) and
+  `request_delay` (seconds between request starts, default 0). A sitemap walk
+  makes at most 100 requests, failed ones included, and at most 20 advertised
+  feeds are probed. `same_site` ignores a trailing dot, a default port and the
+  spelling (Unicode or punycode) of an international name. `canonical_site_key`
+  ignores a trailing dot but keeps that spelling, because consumers store the
+  key. An unusable URL raises `ValidationError` (`site-url-invalid`, also a
+  `ValueError`).
+  `zfetch fetch` fetches a stored URL again when the stored result has an
+  `error_kind`, or with `--refresh`; the row keeps its id.
 - `zai_core.state`: `StageRuntime` and its request/result/report types,
   `VerdictRecord`, `SINGLETON_ITEM_KEY`, `RestrictedWriter`, and
   `ensure_state_schema`. `StageRuntime.verdict_history` returns raw per-verdict
@@ -253,6 +279,38 @@ file and is opened without following a symlink; anything else is a refused run
 (`SANDBOX_FAIL_CLOSED`). The jail gets a private read-only copy, never a
 descriptor of the host file. A consumer's own supervisor executable that wants to
 serve long prompts must accept the flag and pass it on as `stdin_path`.
+
+## Fetch outcomes
+
+`FetchResult.error_kind` is `None` or one of this closed set:
+
+| `error_kind` | Medium | Meaning |
+|---|---|---|
+| `blocked` | html | A block or challenge page, not the document asked for. |
+| `parse_empty` | html, docx, epub, zip | No text came out: an empty page, or a file that could not be converted. |
+| `parse_thin` | html | Too few words to trust as the whole page. |
+| `pdf_scanned` | pdf | Almost no text layer. |
+| `pdf_too_large` | pdf | The file is over `PDF_MAX_BYTES`. |
+| `conversion_limit` | pdf, docx, epub, zip | Converting the file ran past a resource limit; its text is not returned (added in 0.11.0). |
+
+- Extraction keeps what a form contains, but not its fields, option lists, labels
+  or buttons. A form that is a cookie banner or dialog is left out whole: it is
+  marked `cookie`, `consent`, `gdpr` or `dsgvo` (id, class or aria-label, on it
+  or an ancestor below `body`), sits in a dialog, or has inputs named for
+  cookies. A marked form that holds most of the page and is laid out as one (an
+  `h1`, `main`, `article`, `nav`, or 15 link targets) is kept.
+- A binary content type decides how a response is read. The URL suffix (`.pdf`,
+  `.epub`, `.zip`, `.docx`) counts only when the content type is missing or
+  generic (such as `application/octet-stream`), or when the body starts with that
+  format's signature. `binary_kind` takes the body as `content=` for the last rule.
+- `extract_via_markitdown` returns empty markdown for a payload it cannot convert
+  and raises `ResourceLimitError` for one over a resource limit.
+- The `fetch` extra reads Word documents (`.docx`) since 0.11.0.
+- A render that `fetch_url` tries on its own (a thin page, or HTTP 403, 405 or
+  503) and that fails to load keeps the HTTP answer: the page is classified as
+  above, or the HTTP status raises `fetch-non-2xx`. `render=True` still raises.
+- `zfetch fetch` (experimental) answers a block page with status `fetch_quality`
+  (exit 5). The bytes are kept under `raw_path`; no source row is written.
 
 ## Compatibility and internal paths
 

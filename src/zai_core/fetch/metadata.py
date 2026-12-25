@@ -38,6 +38,13 @@ def _meta(tree: HTMLParser, key: str) -> str | None:
     return None
 
 
+def _absolute(base_url: str, href: str) -> str | None:
+    try:
+        return urljoin(base_url, href)
+    except ValueError:
+        return None
+
+
 def extract_page_metadata(html: bytes, base_url: str) -> PageMetadata:
     """Extract declared metadata without language detection or extras."""
     tree = HTMLParser(cap_depth(decode_html_bytes(html)))
@@ -50,8 +57,7 @@ def extract_page_metadata(html: bytes, base_url: str) -> PageMetadata:
         rel = (node.attributes.get("rel") or "").casefold().split()
         if "canonical" in rel:
             href = _clean(node.attributes.get("href"))
-            if href:
-                canonical = urljoin(base_url, href)
+            if href and (canonical := _absolute(base_url, href)):
                 break
     image = _meta(tree, "og:image")
     return PageMetadata(
@@ -61,5 +67,5 @@ def extract_page_metadata(html: bytes, base_url: str) -> PageMetadata:
         canonical_url=canonical,
         og_title=_meta(tree, "og:title"),
         og_description=_meta(tree, "og:description"),
-        og_image=urljoin(base_url, image) if image else None,
+        og_image=_absolute(base_url, image) if image else None,
     )

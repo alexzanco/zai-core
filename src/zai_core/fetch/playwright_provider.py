@@ -47,16 +47,26 @@ def _unavailable_error(message: str) -> IoError:
 
 # Chromium's own automation self-identification. Headless Chromium announces
 # itself twice: `HeadlessChrome/<version>` in the User-Agent header and
-# `navigator.webdriver === true` in the DOM. `playwright_stealth` is applied
-# to look like the browser a visitor uses, but at 2.0.3 it patches neither, so
-# the disguise never held: one government site (F5 TSPD) resets the socket on the
-# header alone, and with the header fixed its JS challenge reads `webdriver`
-# and serves a 19-word shell for good. The visitor sees the page; the fetch
-# should see what the visitor sees. The version in the User-Agent stays the
-# real one — only the "Headless" self-label is dropped.
+# `navigator.webdriver === true` in the DOM. One government site (F5 TSPD)
+# resets the socket on the header alone, and with the header fixed its JS
+# challenge reads `webdriver` and serves a 19-word shell for good. The launch
+# flag and the User-Agent below answer both. The visitor sees the page; the
+# fetch should see what the visitor sees. The version in the User-Agent stays
+# the real one; only the "Headless" self-label is dropped. `playwright_stealth`
+# adds what headless Chromium lacks in the DOM (plugins, `window.chrome`).
 _LAUNCH_ARGS = ("--disable-blink-features=AutomationControlled",)
 _HEADLESS_UA_TOKEN = "HeadlessChrome/"
 _VISITOR_UA_TOKEN = "Chrome/"
+_HIDE_AUTOMATION_ENV = "ZAI_CORE_FETCH_HIDE_AUTOMATION"
+
+
+def automation_hidden() -> bool:
+    """The browser poses as a visitor's unless the operator switched that off."""
+    return os.environ.get(_HIDE_AUTOMATION_ENV, "").strip().lower() != "off"
+
+
+def launch_args() -> tuple[str, ...]:
+    return _LAUNCH_ARGS if automation_hidden() else ()
 
 
 def visitor_user_agent(default_user_agent: str) -> str:
@@ -112,7 +122,7 @@ def _launch(playwright, proxy: BrowserProxy):
     try:
         return playwright.chromium.launch(
             headless=True,
-            args=[*_LAUNCH_ARGS, *proxy.chromium_args],
+            args=[*launch_args(), *proxy.chromium_args],
             chromium_sandbox=sandbox_enabled(),
             env=browser_env(),
         )
@@ -160,23 +170,69 @@ def guard_public_hosts(context) -> None:
     context.route("**/*", check)
 
 
-def _new_visitor_page(browser, stealth):
+_BRANDS_URL = "https://brands.invalid/"
+_READ_BRANDS = """async () => ({
+    ...await navigator.userAgentData.getHighEntropyValues([
+        "architecture", "bitness", "fullVersionList", "model", "platformVersion",
+        "wow64"]),
+})"""
+
+
+def _visitor_metadata(probe) -> dict:
+    """The browser's own client hints without the headless brand.
+
+    They are readable only on a secure origin, so an empty page is served from
+    memory; nothing goes over the network.
+    """
+    probe.route(
+        "**/*", lambda route: route.fulfill(content_type="text/html", body="")
+    )
+    probe.goto(_BRANDS_URL)
+    metadata = probe.evaluate(_READ_BRANDS)
+    for key in ("brands", "fullVersionList"):
+        metadata[key] = [
+            entry for entry in metadata[key] if "Headless" not in entry["brand"]
+        ]
+    return metadata
+
+
+def _new_visitor_page(browser, stealth_class):
     """Open a page in a context whose header UA matches the visitor's browser.
 
     The context user agent is fixed at creation, and Chromium only reveals its
     default through a live page, so a throwaway page reads it first.
     """
+    if not automation_hidden():
+        context = browser.new_context(service_workers="block")
+        guard_public_hosts(context)
+        return context.new_page()
     probe = browser.new_page()
     try:
         default_ua = probe.evaluate("navigator.userAgent")
+        platform = probe.evaluate("navigator.platform")
+        metadata = _visitor_metadata(probe)
     finally:
         probe.close()
-    context = browser.new_context(
-        user_agent=visitor_user_agent(default_ua), service_workers="block"
-    )
+    user_agent = visitor_user_agent(default_ua)
+    context = browser.new_context(user_agent=user_agent, service_workers="block")
     guard_public_hosts(context)
     page = context.new_page()
-    stealth.use_sync(page)
+    # Sets the `sec-ch-ua` request headers and `navigator.userAgentData` alike.
+    context.new_cdp_session(page).send(
+        "Emulation.setUserAgentOverride",
+        {"userAgent": user_agent, "userAgentMetadata": metadata},
+    )
+    stealth_class(
+        # Keep what the browser says about itself where the package would
+        # contradict it: its defaults are Windows, two languages and a macOS
+        # graphics card.
+        navigator_platform_override=platform,
+        navigator_languages=False,
+        navigator_languages_override=None,
+        webgl_vendor=False,
+        # Would name "Google Chrome"; the override above keeps the real brand.
+        navigator_user_agent_data=False,
+    ).apply_stealth_sync(page)
     return page
 
 
@@ -379,7 +435,7 @@ def render(
         try:
             playwright = sync_playwright().start()
             browser = _launch(playwright, proxy)
-            page = _new_visitor_page(browser, Stealth())
+            page = _new_visitor_page(browser, Stealth)
             limit_bytes(page, url, proxy, watchdog, max_bytes)
 
             def check() -> None:
@@ -494,7 +550,7 @@ def fetch_xml(
         try:
             playwright = sync_playwright().start()
             browser = _launch(playwright, proxy)
-            page = _new_visitor_page(browser, Stealth())
+            page = _new_visitor_page(browser, Stealth)
             limit_bytes(page, url, proxy, watchdog, max_bytes)
             response = page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
             response = _settle_document_response(

@@ -314,6 +314,18 @@
           "description": "Emit JSON."
         },
         {
+          "name": "--refresh",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "schema": {
+            "default": false,
+            "description": "Fetch again although the URL is stored. A stored result with an error_kind is fetched again without it.",
+            "type": "boolean"
+          },
+          "description": "Fetch again although the URL is stored. A stored result with an error_kind is fetched again without it."
+        },
+        {
           "name": "--url",
           "type": "string",
           "required": true,

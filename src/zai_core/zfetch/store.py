@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import sqlite3
+import time
 from pathlib import Path
 
 from zai_core.atomic import write_bytes_atomic
-from zai_core.errors import IoError, ValidationError
+from zai_core.errors import FetchQualityError, IoError, ValidationError
 from zai_core.fetch import FetchResult
 from zai_core.fetch.rawstore import raw_file, relative_raw_path
 
@@ -26,14 +27,27 @@ CREATE TABLE IF NOT EXISTS sources (
 """
 
 
+def _switch_to_wal(conn: sqlite3.Connection) -> None:
+    """SQLite does not apply the busy timeout to this switch, so wait here."""
+    deadline = time.monotonic() + 5
+    while True:
+        try:
+            conn.execute("PRAGMA journal_mode = WAL")
+            return
+        except sqlite3.OperationalError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.02)
+
+
 def _connect(data_dir: Path) -> sqlite3.Connection:
     try:
         data_dir.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(data_dir / "sources.sqlite")
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA busy_timeout = 5000")
+        conn.execute("PRAGMA foreign_keys = ON")
+        _switch_to_wal(conn)
         conn.executescript(SCHEMA)
         return conn
     except (OSError, sqlite3.Error) as exc:
@@ -69,7 +83,36 @@ def get_by_url(data_dir: Path, url: str) -> dict | None:
         conn.close()
 
 
+def _refuse_blocked(data_dir: Path, url: str, result: FetchResult) -> None:
+    """Keep a block page's bytes for review, never as a source.
+
+    See `contracts/fetch-receipt.md`: a rejected fetch has no source row.
+    """
+    path = relative_raw_path(result.content_hash, result.suffix)
+    try:
+        snapshot = raw_file(data_dir, result.content_hash, result.suffix)
+        if not snapshot.exists():
+            write_bytes_atomic(snapshot, result.content)
+    except OSError as exc:
+        raise IoError(
+            "store-write-failed",
+            f"Could not store fetched source in {data_dir}: {exc}",
+        ) from exc
+    raise FetchQualityError(
+        "fetch-quality",
+        f"Extraction blocked for {url}: the site answered with a block page.",
+        {
+            "url": url,
+            "error_kind": result.error_kind,
+            "content_hash": result.content_hash,
+            "raw_path": path,
+        },
+    )
+
+
 def store_result(data_dir: Path, url: str, result: FetchResult) -> dict:
+    if result.error_kind == "blocked":
+        _refuse_blocked(data_dir, url, result)
     conn = _connect(data_dir)
     path = relative_raw_path(result.content_hash, result.suffix)
     source: dict[str, object] = {
@@ -94,14 +137,22 @@ def store_result(data_dir: Path, url: str, result: FetchResult) -> dict:
                 :url, :title, :fetched_at, :medium, :language, :content_hash,
                 :raw_path, :error_kind, :text
             )
+            ON CONFLICT (url) DO UPDATE SET
+                title = excluded.title, fetched_at = excluded.fetched_at,
+                medium = excluded.medium, language = excluded.language,
+                content_hash = excluded.content_hash,
+                raw_path = excluded.raw_path, error_kind = excluded.error_kind,
+                text = excluded.text
+            RETURNING id
             """,
             source,
         )
+        source_id = int(cursor.fetchone()[0])
         snapshot = raw_file(data_dir, result.content_hash, result.suffix)
         if not snapshot.exists():
             write_bytes_atomic(snapshot, result.content)
         conn.commit()
-        return _summary({**source, "id": int(cursor.lastrowid)}, existing=False)
+        return _summary({**source, "id": source_id}, existing=False)
     except (OSError, sqlite3.Error) as exc:
         conn.rollback()
         raise IoError(

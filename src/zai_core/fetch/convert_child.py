@@ -225,10 +225,29 @@ def _causes(exc: BaseException) -> Any:
                 pending.append(attempt.exc_info[1])
 
 
-def _markitdown(data: bytes, request: dict[str, Any]) -> dict[str, Any]:
+def _document_converter(extension: str) -> Any:
+    """A MarkItDown that cannot fall back to reading a container as plain text."""
     from markitdown import MarkItDown
 
-    converter = MarkItDown(enable_plugins=False)
+    if extension not in {".docx", ".epub", ".zip"}:
+        return MarkItDown(enable_plugins=False)
+    from markitdown.converters import DocxConverter, EpubConverter, ZipConverter
+
+    strict = MarkItDown(enable_builtins=False, enable_plugins=False)
+    if extension == ".docx":
+        strict.register_converter(DocxConverter())
+    elif extension == ".epub":
+        strict.register_converter(EpubConverter())
+    else:
+        # The files inside an archive still get every converter.
+        strict.register_converter(
+            ZipConverter(markitdown=MarkItDown(enable_plugins=False))
+        )
+    return strict
+
+
+def _markitdown(data: bytes, request: dict[str, Any]) -> dict[str, Any]:
+    converter = _document_converter(request["extension"])
     result = converter.convert_stream(
         BytesIO(data), file_extension=request["extension"]
     )

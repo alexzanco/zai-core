@@ -7,11 +7,11 @@ from dataclasses import asdict
 from pathlib import Path
 
 from pydantic import BaseModel, Field
-from zcap import Capability
+from zcap import Capability, OperationOutcome
 from zcap.errors import ConfigError, VendorError, ZcapError
 from zcap.runtime import CapabilityConfiguration
 
-from zai_core.errors import IoError, ValidationError
+from zai_core.errors import FetchQualityError, IoError, ValidationError
 from zai_core.fetch import HeadedFetch, fetch_url
 from zai_core.site import discover_site, inspect_site
 from zai_core.zfetch.config import ZfetchConfig
@@ -28,6 +28,13 @@ zfetch = Capability(
 class FetchArgs(BaseModel):
     url: str
     data_dir: Path | None = None
+    refresh: bool = Field(
+        default=False,
+        description=(
+            "Fetch again although the URL is stored. A stored result with an "
+            "error_kind is fetched again without it."
+        ),
+    )
     headed: bool = Field(
         default=False,
         description=(
@@ -123,15 +130,17 @@ def _translate_store_error(error: Exception) -> ZcapError:
 )
 def fetch(
     args: FetchArgs, binding: CapabilityConfiguration[ZfetchConfig]
-) -> dict[str, object]:
+) -> dict[str, object] | OperationOutcome:
     """Fetch and store one URL in the standalone workspace."""
     data_dir = _data_dir(args.data_dir, binding)
     headed = _headed_policy(args)
     try:
         existing = get_by_url(data_dir, args.url)
-        if existing is not None:
+        if existing is not None and not (args.refresh or existing["error_kind"]):
             return existing
         return store_result(data_dir, args.url, fetch_url(args.url, headed=headed))
+    except FetchQualityError as error:
+        return OperationOutcome(error.payload, status="fetch_quality")
     except (IoError, ValidationError) as error:
         raise _translate_store_error(error) from error
 

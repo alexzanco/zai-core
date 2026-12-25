@@ -12,6 +12,7 @@ from typing import Any
 
 from zai_core.fetch.convert_child import run_conversion
 from zai_core.fetch.nesting import cap_depth
+from zai_core.fetch.quality import _CONTACT_FACT
 
 try:
     from selectolax.parser import HTMLParser
@@ -26,15 +27,41 @@ _SKIP_ANCESTOR_TAGS = {
     "header",
     "aside",
     "noscript",
-    "form",
     "button",
 }
+_FORM_TAG = re.compile(r"<form\b", re.IGNORECASE)
+# What a form shows that is not the page speaking: fields, option lists, values
+# and button captions. Everything else inside a form is page content.
+_FORM_CONTROLS = [
+    "input",
+    "button",
+    "select",
+    "datalist",
+    "textarea",
+    "option",
+    "label",
+]
+# A cookie banner is often a form. What names one, on the form or around it.
+_CONSENT_MARKER = re.compile(r"cookie|consent|gdpr|dsgvo", re.IGNORECASE)
+_MARKER_ATTRIBUTES = ("id", "class", "aria-label")
+# A form with any of these, or this many link targets, is laid out as a page.
+_PAGE_LANDMARKS = "h1, main, article, nav"
+_PAGE_LINK_TARGETS = 15
+# Codecs Python counts as text encodings that no web page is written in.
+# `undefined` always raises; `punycode` is quadratic on a long input.
+_REFUSED_CODECS = frozenset(
+    {"idna", "punycode", "undefined", "unicode-escape", "raw-unicode-escape"}
+)
+
 _CHARSET_RE = re.compile(r"charset\s*=\s*[\"']?([\w.-]+)", re.IGNORECASE)
 
 # Readability's main-content extraction wins only when it keeps at least this
 # share of the full-page conversion's words; landing pages where the article
 # heuristic over-prunes (observed: 43 of 1681 words) fall back to the baseline.
 MAIN_CONTENT_WORD_RATIO = 0.5
+# Below this many words a page has little chrome to remove, so a main-content
+# result that loses a contact fact is not worth what it saves.
+CONTACT_GUARD_WORD_CEILING = 100
 
 
 @dataclass(frozen=True)
@@ -56,14 +83,28 @@ def text_hash(markdown: str) -> str:
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
-def _decode_with_encoding(content: bytes, encoding: str) -> str | None:
+def text_codec(encoding: str) -> str | None:
+    """The codec for a charset label, or None unless it decodes web text.
+
+    The label comes from the server or the page: `base64`, `rot13` and
+    `undefined` are codec names too.
+    """
     try:
         codec = lookup(encoding.strip())
-    except LookupError:
+    except (LookupError, ValueError):
+        return None
+    if not getattr(codec, "_is_text_encoding", True):
+        return None
+    return None if codec.name in _REFUSED_CODECS else codec.name
+
+
+def _decode_with_encoding(content: bytes, encoding: str) -> str | None:
+    codec = text_codec(encoding)
+    if codec is None:
         return None
     try:
-        return content.decode(codec.name)
-    except UnicodeDecodeError:
+        return content.decode(codec)
+    except UnicodeError:
         return None
 
 
@@ -256,11 +297,83 @@ def _inside_content_section(node: Any) -> bool:
     return False
 
 
+def _has_consent_marker(form: Any) -> bool:
+    # Input names too: some site builders name only the checkboxes.
+    if any(
+        "cookie" in (node.attributes.get("name") or "").lower()
+        for node in form.css("input")
+    ):
+        return True
+    node = form
+    while node is not None and node.tag not in {"body", "html"}:
+        attributes = node.attributes
+        if (attributes.get("role") or "").lower() in {"dialog", "alertdialog"}:
+            return True
+        if any(
+            _CONSENT_MARKER.search(attributes.get(name) or "")
+            for name in _MARKER_ATTRIBUTES
+        ):
+            return True
+        node = node.parent
+    return False
+
+
+def _visible_word_count(node: Any) -> int:
+    words = len(node.text(separator=" ", strip=True).split())
+    for hidden in node.css("script, style, noscript, template"):
+        words -= len(hidden.text(separator=" ", strip=True).split())
+    return words
+
+
+def _is_consent_banner(form: Any, body_words: int) -> bool:
+    """A form that is a cookie banner or dialog, not the page.
+
+    It must carry a marker: `cookie`, `consent`, `gdpr` or `dsgvo` in the id,
+    class or aria-label of the form or an ancestor below `body`, a dialog role
+    there, or an input named for cookies.
+
+    A marked form is still the page when it holds more than half of the body's
+    words and is laid out as one: it has an `h1`, `main`, `article` or `nav`, or
+    links to at least 15 targets. Size alone cannot tell, because on a
+    JavaScript shell the banner is all the text there is.
+    """
+    if not _has_consent_marker(form):
+        return False
+    if 2 * _visible_word_count(form) <= body_words:
+        return True
+    targets = {link.attributes.get("href") for link in form.css("a[href]")}
+    return form.css_first(_PAGE_LANDMARKS) is None and len(targets) < _PAGE_LINK_TARGETS
+
+
+def _unwrap_forms(html: str) -> str:
+    """Remove form elements but keep what they contain.
+
+    A cookie banner goes with its content (see `_is_consent_banner`).
+
+    ASP.NET WebForms puts the whole page inside one form; dropping the form
+    dropped the page, and readability drops forms too.
+    """
+    if HTMLParser is None or not _FORM_TAG.search(html):
+        return html
+    tree = HTMLParser(html)
+    if tree.css_first("form") is None:
+        return html
+    body_words = _visible_word_count(tree.body) if tree.body else 0
+    for form in reversed(tree.css("form")):
+        if _is_consent_banner(form, body_words):
+            form.decompose()
+    # Last first: a nested node is handled before the ancestor that would free it.
+    for form in reversed(tree.css("form")):
+        form.strip_tags(_FORM_CONTROLS, recursive=True)
+        form.unwrap()
+    return tree.html or ""
+
+
 def _strip_markitdown_chrome(html: str) -> str:
     if HTMLParser is None:
         return html
     tree = HTMLParser(html)
-    for selector in ("nav", "form", "button"):
+    for selector in ("nav", "button"):
         for node in tree.css(selector):
             node.decompose()
     # header/footer/aside are chrome only at page level; inside
@@ -307,8 +420,9 @@ def _readability_markdown(html: str) -> str:
 def extract_via_markitdown(data: bytes, *, file_extension: str) -> ExtractionResult:
     """Extract markdown from a binary/document payload via markitdown.
 
-    The conversion runs in a child process with memory and time limits; a limit
-    reached raises `ResourceLimitError`.
+    The conversion runs in a child process with memory and time limits. A payload
+    that cannot be converted gives empty markdown; a limit reached raises
+    `ResourceLimitError`.
     """
     extension = file_extension.strip().lower()
     if not extension:
@@ -402,23 +516,43 @@ def _detect_language(markdown: str, html_lang: str | None) -> str | None:
     return lang or None
 
 
+def _loses_contact_fact(baseline: str, main: str) -> bool:
+    """True when a short page's email or postal address is missing from `main`.
+
+    The baseline has already dropped `nav` and page-level header and footer, so
+    a fact found only in those does not count.
+    """
+    if len(baseline.split()) >= CONTACT_GUARD_WORD_CEILING:
+        return False
+
+    def facts(text: str) -> set[str]:
+        return {" ".join(m.group().split()) for m in _CONTACT_FACT.finditer(text)}
+
+    return bool(facts(baseline) - facts(main))
+
+
 def extract_html(html: str) -> ExtractionResult:
     """Extract markdown text and source metadata from an HTML document.
 
     The faithful full-page conversion (chrome-stripped markitdown) is the
     baseline; readability's main-content extraction replaces it only when it
-    passes the MAIN_CONTENT_WORD_RATIO guard. The tag walk remains the last
+    passes the MAIN_CONTENT_WORD_RATIO guard and does not lose a short page's
+    contact details. The tag walk remains the last
     resort when markitdown fails entirely.
     """
     # Every pass below costs the square of the element depth.
-    html = cap_depth(html)
+    html = _unwrap_forms(cap_depth(html))
     try:
         baseline = _markitdown_markdown(html)
     except Exception:
         baseline = ""
     main = _readability_markdown(html)
 
-    if main and len(main.split()) >= MAIN_CONTENT_WORD_RATIO * len(baseline.split()):
+    if (
+        main
+        and len(main.split()) >= MAIN_CONTENT_WORD_RATIO * len(baseline.split())
+        and not _loses_contact_fact(baseline, main)
+    ):
         markdown = main
     elif baseline:
         markdown = baseline

@@ -22,7 +22,13 @@ def fetch_robots(
         fetched = None
     if fetched is not None and fetched.status_code == 200 and fetched.text is not None:
         parser.set_url(robots_url)
-        parser.parse(fetched.text.splitlines())
+        lines = fetched.text.removeprefix("\ufeff").splitlines()
+        try:
+            parser.parse(lines)
+        except ValueError:
+            # A rule urllib cannot parse; keep the others.
+            parser = RobotFileParser(robots_url)
+            parser.parse([line for line in lines if "[" not in line])
         seeds = tuple(parser.site_maps() or ())
         return RobotsResult("fetched", robots_url, seeds), parser
     status = (

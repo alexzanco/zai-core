@@ -7,7 +7,7 @@ import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from zai_core.errors import IoError
+from zai_core.errors import IoError, ResourceLimitError
 from zai_core.fetch.extract import (
     ExtractionResult,
     decode_html_bytes,
@@ -33,6 +33,10 @@ from zai_core.fetch.quality import (
     html_error_kind,
     html_read_in_full,
     medium_from_content_type,
+)
+
+_NOTHING_EXTRACTED = ExtractionResult(
+    markdown="", title=None, publisher=None, published_at=None, language=None
 )
 
 
@@ -82,6 +86,23 @@ def _render_via_playwright(
             raise
         print(f"warning: {exc.message}", file=sys.stderr)
         return rendered
+
+
+def _render_fallback(
+    url: str, *, max_bytes: int, headed: HeadedFetch | None
+) -> RenderedPage | None:
+    """A render that only tries to improve on an HTTP answer already held.
+
+    A page that will not load in the browser (a timeout, a download) must not
+    cost the caller that answer.
+    """
+    try:
+        return _render_via_playwright(url, max_bytes=max_bytes, headed=headed)
+    except (IoError, ResourceLimitError) as exc:
+        if exc.code not in {"playwright-render-failed", "fetch-deadline-exceeded"}:
+            raise
+        print(f"warning: {exc.message}", file=sys.stderr)
+        return None
 
 
 def _response_from_render(rendered: RenderedPage, url: str) -> FetchedResponse:
@@ -147,7 +168,7 @@ def fetch_url(
     if fetched is None:
         fetched = http_get(url, max_bytes=FETCH_MAX_BYTES)
     if fetched.status_code in WALL_STATUSES and render_fallback:
-        rendered = _render_via_playwright(
+        rendered = _render_fallback(
             url, max_bytes=FETCH_MAX_BYTES - len(fetched.content), headed=headed
         )
         if rendered is not None and 200 <= rendered.status_code <= 299:
@@ -163,7 +184,7 @@ def fetch_url(
         )
 
     content_hash = hashlib.sha256(fetched.content).hexdigest()
-    binary_k = binary_kind(fetched.content_type, url)
+    binary_k = binary_kind(fetched.content_type, url, content=fetched.content)
     if binary_k is None:
         html = decode_html_bytes(fetched.content, fetched.encoding)
         extracted = extract_html(html)
@@ -175,7 +196,7 @@ def fetch_url(
                 and not html_read_in_full(html, word_count)
             )
         ):
-            rendered = _render_via_playwright(
+            rendered = _render_fallback(
                 url,
                 max_bytes=FETCH_MAX_BYTES - len(fetched.content),
                 headed=headed,
@@ -194,24 +215,21 @@ def fetch_url(
         medium = binary_k
         suffix = f".{binary_k}"
         if binary_k == "pdf" and len(fetched.content) > PDF_MAX_BYTES:
-            extracted = ExtractionResult(
-                markdown="",
-                title=None,
-                publisher=None,
-                published_at=None,
-                language=None,
-            )
-            error_kind = "pdf_too_large"
+            extracted, error_kind = _NOTHING_EXTRACTED, "pdf_too_large"
         else:
-            extracted = extract_via_markitdown(
-                fetched.content,
-                file_extension=suffix,
-            )
-            error_kind = binary_error_kind(
-                binary_k,
-                len(fetched.content),
-                len(extracted.markdown.split()),
-            )
+            try:
+                extracted = extract_via_markitdown(
+                    fetched.content,
+                    file_extension=suffix,
+                )
+            except ResourceLimitError:
+                extracted, error_kind = _NOTHING_EXTRACTED, "conversion_limit"
+            else:
+                error_kind = binary_error_kind(
+                    binary_k,
+                    len(fetched.content),
+                    len(extracted.markdown.split()),
+                )
 
     return FetchResult(
         content=fetched.content,

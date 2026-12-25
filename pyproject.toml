@@ -49,7 +49,8 @@ dependencies = [
 # and raise an ImportError naming it when it is missing (see zai_core._extras).
 [project.optional-dependencies]
 fetch = [
-    "markitdown",
+    "idna",
+    "markitdown[docx]",
     "pdfminer.six",
     "pdfplumber",
     "playwright",

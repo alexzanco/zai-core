@@ -54,10 +54,9 @@ def open_url(
     """
     import httpx
 
-    for _ in range(MAX_REDIRECTS + 1):
-        with client.stream(
-            method, url, headers=headers, follow_redirects=False
-        ) as response:
+    for hop in range(MAX_REDIRECTS + 1):
+        stream = client.stream(method, url, headers=headers, follow_redirects=False)
+        with _entered(stream, first=hop == 0) as response:
             if on_hop is not None:
                 on_hop(url, response)
             target = response.next_request
@@ -71,6 +70,24 @@ def open_url(
                 )
             url = str(target.url)
     raise httpx.TooManyRedirects(f"Exceeded {MAX_REDIRECTS} redirects.")
+
+
+@contextmanager
+def _entered(stream: Any, *, first: bool) -> Iterator[Any]:
+    """`with stream`, giving httpx's error for a URL it cannot even parse."""
+    import httpx
+
+    try:
+        response = stream.__enter__()
+    except (httpx.InvalidURL, ValueError) as exc:
+        # Neither is an `httpx.HTTPError`, which is what callers handle. A first
+        # URL that is unusable never connected; a later one did.
+        error = httpx.ConnectError if first else httpx.ProtocolError
+        raise error(f"unusable URL: {exc}") from exc
+    try:
+        yield response
+    finally:
+        stream.__exit__(None, None, None)
 
 
 def read_body(response: Any, max_bytes: int) -> bytes:
