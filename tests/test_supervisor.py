@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -1138,3 +1139,192 @@ def test_policy_accepts_every_documented_key(tmp_path: Path) -> None:
     assert policy.max_wall_time_s == 900
     assert policy.max_tool_calls == 60
     assert SupervisorPolicy.from_file(policy_file).credential is not None
+
+
+# --- stopping an egress run ends the whole jail (REV-L4-010) -------------------
+
+_needs_egress = pytest.mark.skipif(
+    shutil.which("pasta") is None
+    or shutil.which("nft", path=f"{os.environ.get('PATH', '')}:/usr/sbin:/sbin")
+    is None,
+    reason="requires the passt and nftables packages",
+)
+
+# $0 is a marker that only the jail's own processes carry on their command line.
+_BEAT = "while :; do echo $0 >> /workspace/output/beat; sleep 0.1; done"
+
+
+def _beat_command(tmp_path: Path) -> list[str]:
+    return ["/bin/sh", "-c", _BEAT, f"beat-{tmp_path.name}-{os.getpid()}"]
+
+
+def _pids_with(marker: str) -> list[int]:
+    found = []
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            cmdline = (entry / "cmdline").read_bytes()
+        except OSError:
+            continue
+        if marker.encode() in cmdline.split(b"\0"):
+            found.append(int(entry.name))
+    return found
+
+
+def _kill_strays(marker: str) -> None:
+    """A failing run must not leave an author writing on the host."""
+    for pid in _pids_with(marker):
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+def _assert_jail_is_dead(output: Path, marker: str) -> None:
+    beat = output / "beat"
+    size = beat.stat().st_size
+    assert size > 0, "the author never ran"
+    time.sleep(0.5)
+    assert beat.stat().st_size == size, "the author kept writing after the stop"
+    assert _pids_with(marker) == [], "a jail process survived the stop"
+
+
+def _egress_run_policy(tmp_path: Path, wall_s: int) -> SupervisorPolicy:
+    policy = _policy(tmp_path)
+    execution = _execution_policy(
+        policy.packet, policy.rw_output, network_class="egress"
+    )
+    return replace(
+        policy, execution_policy=replace(execution, max_wall_time_s=wall_s)
+    )
+
+
+@_needs_egress
+@pytest.mark.parametrize("stop", ["wall-clock", "abort-event"])
+def test_stopping_an_egress_run_ends_the_whole_jail(tmp_path: Path, stop: str) -> None:
+    capture = tmp_path / "capture"
+    capture.mkdir(mode=0o700)
+    policy = _egress_run_policy(tmp_path, wall_s=2 if stop == "wall-clock" else 30)
+    command = _beat_command(tmp_path)
+    abort = threading.Event()
+    timer = threading.Timer(2, abort.set)
+    if stop == "abort-event":
+        timer.start()
+    try:
+        result = run_supervised(
+            policy,
+            command,
+            broker_factory=_broker,
+            abort_event=abort,
+            capture_root=capture,
+        )
+
+        assert result.status == "BUDGET_ABORT", result.stderr
+        _assert_jail_is_dead(policy.rw_output, command[-1])
+    finally:
+        timer.cancel()
+        _kill_strays(command[-1])
+
+
+@_needs_egress
+@pytest.mark.parametrize(
+    ("stop", "raised"),
+    [("turn-stall", jail.TurnExitStalled), ("probe-error", jail.CompletionProbeError)],
+)
+def test_turn_watching_stops_end_the_whole_egress_jail(
+    tmp_path: Path, stop: str, raised: type[Exception]
+) -> None:
+    policy = _egress_run_policy(tmp_path, wall_s=30).execution_policy
+    command = _beat_command(tmp_path)
+    beat = policy.output_path / "beat"
+
+    def turn_complete() -> bool:
+        if not beat.exists():
+            return False
+        if stop == "probe-error":
+            raise OSError("unreadable transcript")
+        return True
+
+    try:
+        with pytest.raises(raised):
+            jail.JailRunner().run(
+                command,
+                input_paths=policy.allowed_inputs,
+                policy=policy,
+                turn_complete=turn_complete,
+                turn_exit_grace_s=0.5,
+            )
+
+        _assert_jail_is_dead(policy.output_path, command[-1])
+    finally:
+        _kill_strays(command[-1])
+
+
+@_needs_egress
+def test_killing_the_supervisors_process_group_ends_an_egress_jail(
+    tmp_path: Path,
+) -> None:
+    """The plugin contract: the jail stays in the caller's group, which Archon
+    SIGKILLs when a turn is cancelled."""
+    capture = tmp_path / "capture"
+    capture.mkdir(mode=0o700)
+    policy = _egress_run_policy(tmp_path, wall_s=30)
+    command = _beat_command(tmp_path)
+    policy_file = tmp_path / "policy.json"
+    policy_file.write_text(
+        json.dumps(
+            {
+                "run_id": policy.run_id,
+                "stage": policy.stage,
+                "item_key": policy.item_key,
+                "external_id": policy.external_id,
+                "packet_type": policy.packet_type,
+                "packet": str(policy.packet),
+                "rw_output": str(policy.rw_output),
+                "capabilities": ["source.get-slice"],
+                "net": True,
+                "max_wall_time_s": 30,
+            }
+        )
+    )
+    runner_code = f"""
+from pathlib import Path
+from zai_core.sandbox.broker import BrokerContext, CapabilityBroker
+from zai_core.sandbox.supervisor import SupervisorPolicy, run_supervised
+
+def broker(pol, exec_pol):
+    context = BrokerContext(
+        pol.run_id, pol.stage, pol.external_id, frozenset(), exec_pol.output_path
+    )
+    return CapabilityBroker(
+        context=context,
+        policy=exec_pol,
+        capabilities={{"source.get-slice": lambda **_args: {{}}}},
+    )
+
+run_supervised(
+    SupervisorPolicy.from_file(Path({str(policy_file)!r})),
+    {command!r},
+    broker_factory=broker,
+    capture_root=Path({str(capture)!r}),
+)
+"""
+    process = subprocess.Popen(
+        [sys.executable, "-c", runner_code], start_new_session=True
+    )
+    try:
+        deadline = time.monotonic() + 10
+        while not (policy.rw_output / "beat").exists():
+            assert process.poll() is None, "supervisor exited early"
+            assert time.monotonic() < deadline, "the author never started"
+            time.sleep(0.05)
+        os.killpg(process.pid, signal.SIGKILL)
+        process.wait(timeout=5)
+        time.sleep(0.5)
+
+        _assert_jail_is_dead(policy.rw_output, command[-1])
+    finally:
+        if process.poll() is None:
+            os.killpg(process.pid, signal.SIGKILL)
+        _kill_strays(command[-1])
