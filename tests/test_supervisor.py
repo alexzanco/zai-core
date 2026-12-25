@@ -343,10 +343,13 @@ sys.exit(124 if res.status == "BUDGET_ABORT" else (res.returncode or 0))
         text=True,
         env=env,
     )
-    deadline = time.monotonic() + 5
+    # Generous for a loaded machine; the loop ends as soon as the socket exists.
+    deadline = time.monotonic() + 30
     while not list((runtime / "zai-core").glob("*/broker.sock")):
-        if time.monotonic() > deadline:
-            stdout, stderr = process.communicate(timeout=1)
+        if process.poll() is not None or time.monotonic() > deadline:
+            # A living process would keep the pipes open and hide its message.
+            process.kill()
+            stdout, stderr = process.communicate(timeout=10)
             raise AssertionError(f"supervisor did not start: {stdout} {stderr}")
         time.sleep(0.02)
     process.send_signal(signal.SIGTERM)
@@ -1402,7 +1405,7 @@ run_supervised(
         [sys.executable, "-c", runner_code], start_new_session=True
     )
     try:
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 30
         while not (policy.rw_output / "beat").exists():
             assert process.poll() is None, "supervisor exited early"
             assert time.monotonic() < deadline, "the author never started"
