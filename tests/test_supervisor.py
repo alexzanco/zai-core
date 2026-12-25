@@ -36,6 +36,7 @@ def _execution_policy(
         allowed_inputs=(packet,),
         output_path=output,
         network_class=network_class,
+        allow_host_network=network_class == "host",
         tool_names=frozenset({"source.get-slice"}),
         max_tool_calls=1,
         max_result_bytes=256,
@@ -1218,6 +1219,9 @@ def test_policy_accepts_every_documented_key(tmp_path: Path) -> None:
         **_policy_base(tmp_path),
         "packet_sha256": "sha256:" + "0" * 64,
         "net": True,
+        "output_root": str(tmp_path),
+        "allow_host_network": False,
+        "engine": "agy",
         "fail_closed": True,
         "max_tool_calls": 60,
         "max_result_bytes": 32768,
@@ -1287,9 +1291,7 @@ def _egress_run_policy(tmp_path: Path, wall_s: int) -> SupervisorPolicy:
     execution = _execution_policy(
         policy.packet, policy.rw_output, network_class="egress"
     )
-    return replace(
-        policy, execution_policy=replace(execution, max_wall_time_s=wall_s)
-    )
+    return replace(policy, execution_policy=replace(execution, max_wall_time_s=wall_s))
 
 
 @_needs_egress
