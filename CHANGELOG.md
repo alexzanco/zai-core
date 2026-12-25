@@ -4,6 +4,12 @@ What changed in `zai-core` (named `zanco` before 0.8.0) and when it was proven. 
 incompatible changes; [PUBLIC-API.md](PUBLIC-API.md) has the full interface
 text.
 
+## 0.11.0 — unreleased
+
+- `zai-core-sandbox run --stdin-file PATH` gives the jailed command a host file as
+  stdin, for prompts too long for one argument. `run_supervised` and
+  `JailRunner.run` take `stdin_path=None`.
+
 ## 0.10.2 — 2026-12-25
 
 - Antigravity judges work with AGY 1.6, which keeps its login in

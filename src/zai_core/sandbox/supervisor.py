@@ -222,6 +222,7 @@ def run_supervised(
     turn_exit_grace_s: float = 20.0,
     pass_env: Sequence[str] = (),
     credential: CredentialSpec | None = None,
+    stdin_path: Path | None = None,
 ) -> SupervisorResult:
     """Run one stage instance and always remove its broker/socket resources."""
     if not command:
@@ -335,6 +336,8 @@ def run_supervised(
                 ),
                 "turn_exit_grace_s": turn_exit_grace_s,
             }
+        if stdin_path is not None:
+            run_options["stdin_path"] = stdin_path
         completed = (runner or JailRunner()).run(
             command,
             input_paths=(policy.packet,),
@@ -723,6 +726,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     run.add_argument("--seed-file", action="append", default=[])
     run.add_argument("--pass-env", action="append", default=[])
     run.add_argument(
+        "--stdin-file",
+        metavar="PATH",
+        type=Path,
+        help="give this host file to the jailed command as stdin",
+    )
+    run.add_argument(
         "--credential",
         metavar="KIND:PATH",
         help="relay this host credential file instead of passing it into the jail",
@@ -754,6 +763,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             seed_files=args.seed_file,
             pass_env=args.pass_env,
             credential=flag_credential,
+            stdin_path=args.stdin_file,
         )
     finally:
         signal.signal(signal.SIGTERM, previous_term)

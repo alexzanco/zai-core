@@ -217,6 +217,14 @@ supervisor executable must accept the same `--credential KIND:PATH` flag
 gained an optional `credential` field; `AgentExecutionPolicy` an optional
 `relay_port`.
 
+`zai-core-sandbox run --stdin-file PATH` (0.11.0) gives a host file to the jailed
+command as standard input; without it stdin is `/dev/null`. `run_supervised` and
+`JailRunner.run` take the same as `stdin_path=None`. The path must be a regular
+file and is opened without following a symlink; anything else is a refused run
+(`SANDBOX_FAIL_CLOSED`). The jail gets a private read-only copy, never a
+descriptor of the host file. A consumer's own supervisor executable that wants to
+serve long prompts must accept the flag and pass it on as `stdin_path`.
+
 ## Compatibility and internal paths
 
 Consumer code imports the package modules above, not implementation paths such
