@@ -15,23 +15,42 @@ from zai_core.rubric import load_rubric
 
 if TYPE_CHECKING:
     from zai_core.adapters import ADAPTERS
+    from zai_core.light import Attempt, Draft, Reason, Result, check, run
 
 __all__ = [
     "ADAPTERS",
+    "Attempt",
+    "Draft",
     "FetchQualityError",
     "IoError",
+    "Reason",
+    "Result",
     "ValidationError",
     "ZaiCoreError",
+    "check",
     "judge_check",
     "judge_named_check",
     "load_rubric",
+    "run",
 ]
 
 # Names that live in a module which is loaded on first use.
-_LAZY = {"ADAPTERS": "zai_core.adapters"}
+_LAZY = {"ADAPTERS": "zai_core.adapters"} | {
+    name: "zai_core.light"
+    for name in ("Attempt", "Draft", "Reason", "Result", "check", "run")
+}
 # Submodules reachable as `zai_core.<name>` after a plain `import zai_core`.
 _SUBMODULES = frozenset(
-    {"adapters", "atomic", "judge", "netguard", "provenance", "sandbox", "state"}
+    {
+        "adapters",
+        "atomic",
+        "judge",
+        "light",
+        "netguard",
+        "provenance",
+        "sandbox",
+        "state",
+    }
 )
 
 

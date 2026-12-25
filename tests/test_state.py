@@ -37,7 +37,7 @@ def test_schema_is_idempotent_and_independent_of_user_version() -> None:
     conn.execute("PRAGMA user_version = 17")
     ensure_state_schema(conn)
     version = conn.execute("SELECT MAX(version) FROM zai_schema_version").fetchone()[0]
-    assert version == 5
+    assert version == 6
     assert conn.execute("PRAGMA user_version").fetchone()[0] == 17
 
 

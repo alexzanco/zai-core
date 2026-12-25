@@ -270,6 +270,7 @@ def _run_gate(
     semantic_inputs: Mapping[str, str] | None = None,
     input_projection_revision: str = "v1",
     _before_record: Callable[[], None] = lambda: None,
+    artifact_bytes: bytes | None = None,
 ) -> tuple[str, dict[str, object]]:
     """Run the checks on one artifact and persist a zai-verdict.v1 report.
 
@@ -290,7 +291,9 @@ def _run_gate(
     full_scope = kinds is None
     path = Path(artifact_path)
     try:
-        raw = read_artifact_bytes(path)
+        raw = artifact_bytes
+        if raw is None:
+            raw = read_artifact_bytes(path)
         artifact_exists = True
     except FileNotFoundError:
         # Module stage registries include an artifact-presence check. Treat the

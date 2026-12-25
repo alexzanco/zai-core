@@ -52,8 +52,9 @@ names.
 
 ### `zai_core`
 
-`ADAPTERS`, `FetchQualityError`, `IoError`, `ValidationError`, `ZaiCoreError`,
-`judge_check`, `judge_named_check`, `load_rubric`
+`ADAPTERS`, `Attempt`, `Draft`, `FetchQualityError`, `IoError`, `Reason`,
+`Result`, `ValidationError`, `ZaiCoreError`, `check`, `judge_check`,
+`judge_named_check`, `load_rubric`, `run`
 
 ### `zai_core.adapters`
 
@@ -100,6 +101,10 @@ names.
 
 `JudgeOutcome`, `JudgeSourceDoc`, `artifact_headings`, `merge_samples`,
 `quoted_phrases`
+
+### `zai_core.light` (experimental)
+
+`Attempt`, `Draft`, `Reason`, `Result`, `check`, `run`
 
 ### `zai_core.netguard`
 

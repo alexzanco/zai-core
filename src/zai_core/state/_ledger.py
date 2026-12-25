@@ -508,15 +508,18 @@ def commit_guard(
     item_key: str = SINGLETON_ITEM_KEY,
     gate_definition_fingerprint: str | None = None,
     semantic_input_fingerprint: str | None = None,
+    artifact_bytes: bytes | None = None,
 ) -> object:
     """Atomically write exactly the captured green artifact bytes to the domain."""
     path = Path(artifact_path)
-    try:
-        raw = read_artifact_bytes(path)
-    except OSError as exc:
-        raise IoError(
-            "artifact-read-failed", f"Could not read artifact {path}: {exc}"
-        ) from exc
+    raw = artifact_bytes
+    if raw is None:
+        try:
+            raw = read_artifact_bytes(path)
+        except OSError as exc:
+            raise IoError(
+                "artifact-read-failed", f"Could not read artifact {path}: {exc}"
+            ) from exc
     artifact_hash = f"sha256:{hashlib.sha256(raw).hexdigest()}"
     if (
         run_id is None

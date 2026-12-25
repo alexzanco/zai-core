@@ -122,7 +122,7 @@ def test_v1_migration_is_idempotent() -> None:
     ensure_state_schema(conn)
     ensure_state_schema(conn)
     assert (
-        conn.execute("SELECT MAX(version) FROM zai_schema_version").fetchone()[0] == 5
+        conn.execute("SELECT MAX(version) FROM zai_schema_version").fetchone()[0] == 6
     )
 
 
@@ -211,10 +211,10 @@ def test_v4_store_migrates_to_zai_tables_with_every_row_intact() -> None:
     versions = [
         r[0] for r in conn.execute("SELECT version FROM zai_schema_version ORDER BY 1")
     ]
-    assert versions == [1, 2, 3, 4, 5]
+    assert versions == [1, 2, 3, 4, 5, 6]
     assert [r[0] for r in conn.execute("SELECT version FROM zai_schema_version")] == [
         r[0] for r in before["zanco_schema_version"]
-    ] + [5]
+    ] + [5, 6]
     # Columns added by migrations 003 and 004 survived the rename.
     assert (
         conn.execute("SELECT provenance_json FROM zai_stage_attempts").fetchone()[0]
@@ -287,7 +287,7 @@ def test_v1_store_migrates_through_to_zai_tables() -> None:
     assert conn.execute("SELECT COUNT(*) FROM zai_runs").fetchone()[0] == 2
     assert conn.execute("SELECT COUNT(*) FROM zai_verdicts").fetchone()[0] == 1
     assert (
-        conn.execute("SELECT MAX(version) FROM zai_schema_version").fetchone()[0] == 5
+        conn.execute("SELECT MAX(version) FROM zai_schema_version").fetchone()[0] == 6
     )
 
 
@@ -296,7 +296,7 @@ def test_fresh_store_has_only_zai_objects() -> None:
     conn.row_factory = sqlite3.Row
     ensure_state_schema(conn)
     _assert_fully_renamed(conn)
-    assert max(MIGRATIONS) == 5
+    assert max(MIGRATIONS) == 6
 
 
 def test_rerun_after_005_is_a_no_op() -> None:
