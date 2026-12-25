@@ -10,6 +10,8 @@ from html.parser import HTMLParser as StdlibHTMLParser
 from io import BytesIO
 from typing import Any
 
+from zai_core.errors import ResourceLimitError
+
 try:
     from selectolax.parser import HTMLParser
 except ModuleNotFoundError:  # pragma: no cover - exercised only without deps
@@ -23,9 +25,18 @@ _SKIP_ANCESTOR_TAGS = {
     "header",
     "aside",
     "noscript",
-    "form",
     "button",
 }
+_FORM_TAG = re.compile(r"<form\b", re.IGNORECASE)
+# What a form shows that is not the page speaking: fields, option lists, values
+# and button captions. Everything else inside a form is page content.
+_FORM_CONTROLS = ["input", "button", "select", "datalist", "textarea", "option"]
+# Codecs Python counts as text encodings that no web page is written in.
+# `undefined` always raises; `punycode` is quadratic on a long input.
+_REFUSED_CODECS = frozenset(
+    {"idna", "punycode", "undefined", "unicode-escape", "raw-unicode-escape"}
+)
+
 _CHARSET_RE = re.compile(r"charset\s*=\s*[\"']?([\w.-]+)", re.IGNORECASE)
 
 # Readability's main-content extraction wins only when it keeps at least this
@@ -53,14 +64,28 @@ def text_hash(markdown: str) -> str:
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
-def _decode_with_encoding(content: bytes, encoding: str) -> str | None:
+def text_codec(encoding: str) -> str | None:
+    """The codec for a charset label, or None unless it decodes web text.
+
+    The label comes from the server or the page: `base64`, `rot13` and
+    `undefined` are codec names too.
+    """
     try:
         codec = lookup(encoding.strip())
-    except LookupError:
+    except (LookupError, ValueError):
+        return None
+    if not getattr(codec, "_is_text_encoding", True):
+        return None
+    return None if codec.name in _REFUSED_CODECS else codec.name
+
+
+def _decode_with_encoding(content: bytes, encoding: str) -> str | None:
+    codec = text_codec(encoding)
+    if codec is None:
         return None
     try:
-        return content.decode(codec.name)
-    except UnicodeDecodeError:
+        return content.decode(codec)
+    except UnicodeError:
         return None
 
 
@@ -253,11 +278,33 @@ def _inside_content_section(node: Any) -> bool:
     return False
 
 
+def _unwrap_forms(html: str) -> str:
+    """Remove form elements but keep what they contain.
+
+    ASP.NET WebForms puts the whole page inside one form; dropping the form
+    dropped the page, and readability drops forms too.
+    """
+    if HTMLParser is None or not _FORM_TAG.search(html):
+        return html
+    tree = HTMLParser(html)
+    if tree.css_first("form") is None:
+        return html
+    # Last first: a node is handled before any ancestor that would free it.
+    for node in reversed(tree.css("form label")):
+        # A field's caption goes with the field; any other label is text.
+        if "for" in node.attributes or node.css_first("input, select, textarea"):
+            node.decompose()
+    for form in reversed(tree.css("form")):
+        form.strip_tags(_FORM_CONTROLS, recursive=True)
+        form.unwrap()
+    return tree.html or ""
+
+
 def _strip_markitdown_chrome(html: str) -> str:
     if HTMLParser is None:
         return html
     tree = HTMLParser(html)
-    for selector in ("nav", "form", "button"):
+    for selector in ("nav", "button"):
         for node in tree.css(selector):
             node.decompose()
     # header/footer/aside are chrome only at page level; inside
@@ -301,9 +348,34 @@ def _readability_markdown(html: str) -> str:
     return body
 
 
-def extract_via_markitdown(data: bytes, *, file_extension: str) -> ExtractionResult:
-    """Extract markdown from a binary/document payload via markitdown."""
+def _document_converter(extension: str) -> Any:
+    """A MarkItDown that cannot fall back to reading a container as plain text."""
     from markitdown import MarkItDown
+
+    if extension not in {".docx", ".epub", ".zip"}:
+        return MarkItDown(enable_plugins=False)
+    from markitdown.converters import DocxConverter, EpubConverter, ZipConverter
+
+    strict = MarkItDown(enable_builtins=False, enable_plugins=False)
+    if extension == ".docx":
+        strict.register_converter(DocxConverter())
+    elif extension == ".epub":
+        strict.register_converter(EpubConverter())
+    else:
+        # The files inside an archive still get every converter.
+        strict.register_converter(
+            ZipConverter(markitdown=MarkItDown(enable_plugins=False))
+        )
+    return strict
+
+
+def extract_via_markitdown(data: bytes, *, file_extension: str) -> ExtractionResult:
+    """Extract markdown from a binary/document payload via markitdown.
+
+    A payload that cannot be converted gives empty markdown. A conversion that
+    runs past a resource limit raises `ResourceLimitError`.
+    """
+    from markitdown import ResourceLimitExceeded
 
     extension = file_extension.strip().lower()
     if not extension:
@@ -312,8 +384,15 @@ def extract_via_markitdown(data: bytes, *, file_extension: str) -> ExtractionRes
         extension = f".{extension}"
 
     try:
-        converter = MarkItDown(enable_plugins=False)
+        converter = _document_converter(extension)
         result = converter.convert_stream(BytesIO(data), file_extension=extension)
+    except ResourceLimitError:
+        raise
+    except ResourceLimitExceeded as exc:
+        raise ResourceLimitError(
+            "conversion-limit-exceeded",
+            f"Converting the {extension} document exceeded a resource limit: {exc}",
+        ) from exc
     except Exception:
         markdown = ""
         title = None
@@ -407,6 +486,7 @@ def extract_html(html: str) -> ExtractionResult:
     passes the MAIN_CONTENT_WORD_RATIO guard. The tag walk remains the last
     resort when markitdown fails entirely.
     """
+    html = _unwrap_forms(html)
     try:
         baseline = _markitdown_markdown(html)
     except Exception:

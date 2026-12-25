@@ -6,7 +6,7 @@ import sqlite3
 from pathlib import Path
 
 from zai_core.atomic import write_bytes_atomic
-from zai_core.errors import IoError, ValidationError
+from zai_core.errors import FetchQualityError, IoError, ValidationError
 from zai_core.fetch import FetchResult
 from zai_core.fetch.rawstore import raw_file, relative_raw_path
 
@@ -69,7 +69,36 @@ def get_by_url(data_dir: Path, url: str) -> dict | None:
         conn.close()
 
 
+def _refuse_blocked(data_dir: Path, url: str, result: FetchResult) -> None:
+    """Keep a block page's bytes for review, never as a source.
+
+    See `contracts/fetch-receipt.md`: a rejected fetch has no source row.
+    """
+    path = relative_raw_path(result.content_hash, result.suffix)
+    try:
+        snapshot = raw_file(data_dir, result.content_hash, result.suffix)
+        if not snapshot.exists():
+            write_bytes_atomic(snapshot, result.content)
+    except OSError as exc:
+        raise IoError(
+            "store-write-failed",
+            f"Could not store fetched source in {data_dir}: {exc}",
+        ) from exc
+    raise FetchQualityError(
+        "fetch-quality",
+        f"Extraction blocked for {url}: the site answered with a block page.",
+        {
+            "url": url,
+            "error_kind": result.error_kind,
+            "content_hash": result.content_hash,
+            "raw_path": path,
+        },
+    )
+
+
 def store_result(data_dir: Path, url: str, result: FetchResult) -> dict:
+    if result.error_kind == "blocked":
+        _refuse_blocked(data_dir, url, result)
     conn = _connect(data_dir)
     path = relative_raw_path(result.content_hash, result.suffix)
     source: dict[str, object] = {

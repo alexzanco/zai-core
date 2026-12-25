@@ -4,6 +4,35 @@ What changed in `zai-core` (named `zanco` before 0.8.0) and when it was proven. 
 incompatible changes; [PUBLIC-API.md](PUBLIC-API.md) has the full interface
 text.
 
+## 0.11.0 — unreleased
+
+Fetching keeps a page's content or names what went wrong.
+
+- A page wrapped in one `<form>` (ASP.NET WebForms) lost almost all its text
+  without an error. Forms are now unwrapped; fields, option lists, field labels
+  and buttons are still left out (REV2-R3-001).
+- A PDF over the converter's text limits was reported as `pdf_scanned`
+  (REV2-R3-004).
+- A broken or cut-off docx, epub or zip came back as successful text made of its
+  raw bytes (REV2-R3-005).
+- An HTML block or consent page at a URL ending `.pdf`, `.zip`, `.docx` or `.epub`
+  skipped the block and thin checks (REV2-R3-006).
+- A charset naming a codec such as `base64` or `rot13` crashed extraction and site
+  discovery (REV2-R3-009).
+- A failed render fallback discarded the successful HTTP fetch (REV2-R2-012).
+- `zfetch fetch` stored a block page as a source and exited 0 (REV-P1-025).
+
+Behaviour changes, for code that matches on these values (the full set is in
+[PUBLIC-API.md](PUBLIC-API.md), "Fetch outcomes"):
+
+- New `error_kind` value `conversion_limit`.
+- `parse_empty` now also applies to docx, epub and zip files. A docx file without
+  `markitdown[docx]` installed is `parse_empty`; before, it was empty text with no
+  error.
+- `extract_via_markitdown` raises `ResourceLimitError` over a resource limit
+  instead of returning empty markdown.
+- `zfetch fetch` exits 5 (`fetch_quality`) for a block page and writes no source.
+
 ## 0.10.2 — 2026-12-25
 
 - Antigravity judges work with AGY 1.6, which keeps its login in

@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from urllib.parse import urlparse
 
 from zai_core.errors import IoError
+from zai_core.fetch.extract import text_codec
 from zai_core.fetch.quality import BLOCK_PAGE_SCRIPTS, BLOCK_PAGE_TITLES
 from zai_core.fetch.reader import (
     ACCEPT_ENCODING,
@@ -94,7 +95,8 @@ def default_fetch_text(
         content = _gunzip_capped(content)
         if content is None:
             return FetchedText(status, None, False)
-    text = content.decode(encoding or "utf-8", errors="replace")
+    # The charset is the server's word: only a text codec is used.
+    text = content.decode(text_codec(encoding or "") or "utf-8", errors="replace")
     blocked = status == 403 or looks_blocked(text)
     if status != 200:
         return FetchedText(status, None, blocked)
