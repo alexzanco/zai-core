@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urldefrag, urljoin, urlparse
 from xml.etree import ElementTree
 
 from selectolax.parser import HTMLParser
@@ -18,6 +18,7 @@ from zai_core.site.transport import (
 )
 from zai_core.site.url import clean_url, matches_filter, same_site
 
+# Requests per walk, failed ones included.
 MAX_SITEMAP_DOCUMENTS = 100
 MAX_SITEMAP_DEPTH = 3
 MAX_TOTAL_URLS = 10_000
@@ -35,7 +36,7 @@ def parse_sitemap_document(
     xml_text: str,
 ) -> list[tuple[str, str | None, bool]]:
     try:
-        root = ElementTree.fromstring(xml_text)
+        root = ElementTree.fromstring(xml_text.removeprefix("\ufeff"))
     except ElementTree.ParseError:
         return []
     is_index = root.tag.rsplit("}", 1)[-1].lower() == "sitemapindex"
@@ -65,8 +66,9 @@ def walk_sitemaps(
     fetch_text: TextFetcher = default_fetch_text,
     xml_fetcher: XmlFetcher | None = None,
 ) -> SitemapWalk:
+    # The two default names are always tried, however many seeds robots.txt has.
     candidates = [
-        *seeds,
+        *list(dict.fromkeys(seeds))[: MAX_SITEMAP_DOCUMENTS - 2],
         urljoin(base_url.rstrip("/") + "/", "sitemap.xml"),
         urljoin(base_url.rstrip("/") + "/", "sitemap_index.xml"),
     ]
@@ -78,7 +80,7 @@ def walk_sitemaps(
     lastmods: dict[str, str] = {}
     document_count = 0
     seeds_blocked = 0
-    while pending and document_count < MAX_SITEMAP_DOCUMENTS:
+    while pending and len(seen_sitemaps) < MAX_SITEMAP_DOCUMENTS:
         sitemap_url, depth = pending.popleft()
         sitemap_url = clean_url(sitemap_url)
         if sitemap_url in seen_sitemaps or depth > MAX_SITEMAP_DEPTH:
@@ -138,6 +140,8 @@ def bfs_discover(
     discovered: list[str] = []
     while queue and len(discovered) < limit:
         current, depth = queue.popleft()
+        # `current` keeps its trailing slash for the request and as the base of
+        # relative links; `clean` only tells pages apart.
         clean = clean_url(current)
         if clean in visited or depth > 2:
             continue
@@ -146,7 +150,7 @@ def bfs_discover(
             clean, path_prefix, tuple(keywords)
         ):
             discovered.append(clean)
-        fetched = fetch_text(clean)
+        fetched = fetch_text(current)
         if not fetched.text or fetched.status_code != 200 or depth == 2:
             continue
         tree = HTMLParser(fetched.text)
@@ -155,8 +159,14 @@ def bfs_discover(
             href = node.attributes.get("href") or node.attributes.get("src")
             if not href:
                 continue
-            candidate = clean_url(urljoin(clean, href))
-            if same_site(candidate, base_netloc) and candidate not in visited:
+            try:
+                candidate = urldefrag(urljoin(fetched.final_url or current, href))[0]
+            except ValueError:
+                continue
+            if (
+                same_site(candidate, base_netloc)
+                and clean_url(candidate) not in visited
+            ):
                 queue.append((candidate, depth + 1))
             if len(queue) + len(discovered) >= limit * 2:
                 break

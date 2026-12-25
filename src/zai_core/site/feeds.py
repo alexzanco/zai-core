@@ -8,9 +8,11 @@ from xml.etree import ElementTree
 
 from selectolax.parser import HTMLParser
 
+from zai_core.site.pacing import paced_fetcher
 from zai_core.site.transport import TextFetcher, default_fetch_text
 from zai_core.site.url import clean_url, same_site
 
+MAX_ADVERTISED_FEEDS = 20
 FEED_PROBE_PATHS: tuple[str, ...] = (
     "/feed",
     "/rss",
@@ -25,7 +27,7 @@ FEED_PROBE_PATHS: tuple[str, ...] = (
 
 
 def _looks_like_feed(xml_text: str) -> bool:
-    prefix = xml_text.lstrip()[:64].lower()
+    prefix = xml_text.removeprefix("\ufeff").lstrip()[:64].lower()
     return (
         prefix.startswith("<?xml")
         or prefix.startswith("<rss")
@@ -35,7 +37,7 @@ def _looks_like_feed(xml_text: str) -> bool:
 
 def _parse_feed(xml_text: str) -> list[str]:
     try:
-        root = ElementTree.fromstring(xml_text)
+        root = ElementTree.fromstring(xml_text.removeprefix("\ufeff"))
     except ElementTree.ParseError:
         return []
     urls: list[str] = []
@@ -60,7 +62,12 @@ def _feed_urls_from_html(base_url: str, homepage_html: str) -> list[str]:
             and ("rss+xml" in feed_type or "atom+xml" in feed_type)
             and href
         ):
-            feed_urls.append(urljoin(base_url, href))
+            try:
+                feed_urls.append(urljoin(base_url, href))
+            except ValueError:
+                continue
+            if len(feed_urls) >= MAX_ADVERTISED_FEEDS:
+                break
     return feed_urls
 
 
@@ -70,15 +77,27 @@ def discover_feed_urls(
     homepage_html: str | None = None,
     limit: int = 200,
     fetch_text: TextFetcher = default_fetch_text,
+    per_host_limit: int = 1,
+    request_delay: float = 0.0,
 ) -> list[str]:
-    """Discover feed entries; injected fetchers must be thread-safe."""
+    """Discover feed entries; injected fetchers must be thread-safe.
+
+    At most `per_host_limit` requests to one host run at a time, started at
+    least `request_delay` seconds apart.
+    """
     if limit <= 0:
         return []
+    fetch_text = paced_fetcher(fetch_text, per_host_limit, request_delay)
+    # Relative links of the homepage belong to the URL it was served from.
+    homepage_url = base_url
     if homepage_html is None:
         homepage = fetch_text(base_url)
         if homepage.status_code == 200:
             homepage_html = homepage.text
-    advertised = _feed_urls_from_html(base_url, homepage_html) if homepage_html else []
+            homepage_url = homepage.final_url or base_url
+    advertised = (
+        _feed_urls_from_html(homepage_url, homepage_html) if homepage_html else []
+    )
     seen_probes: set[str] = set()
     probes: list[str] = []
     for candidate in (
