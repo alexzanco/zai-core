@@ -119,19 +119,21 @@ def test_visitor_page_is_launched_without_automation_self_identification() -> No
     class FakeStealth:
         applied: list = []
 
-        def use_sync(self, page) -> None:
+        def __init__(self, **_settings) -> None:
+            pass
+
+        def apply_stealth_sync(self, page) -> None:
             self.applied.append(page)
 
     browser = FakeBrowser()
-    stealth = FakeStealth()
-    page = _new_visitor_page(browser, stealth)
+    page = _new_visitor_page(browser, FakeStealth)
     assert browser.probe.closed
     assert browser.contexts[0].user_agent == "Mozilla/5.0 Chrome/1.0"
     assert page is browser.contexts[0].page
     # Every request is checked, and service workers cannot skip the route.
     assert browser.contexts[0].routes == ["**/*"]
     assert browser.contexts[0].service_workers == "block"
-    assert stealth.applied == [page]
+    assert FakeStealth.applied == [page]
     assert "--disable-blink-features=AutomationControlled" in _LAUNCH_ARGS
 
 

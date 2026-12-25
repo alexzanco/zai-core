@@ -327,3 +327,34 @@ def test_hiding_automation_can_be_switched_off(chromium, monkeypatch) -> None:
     assert (
         "HeadlessChrome/" in seen["ua"] and "HeadlessChrome/" in headers["user-agent"]
     )
+
+
+def test_stealth_is_applied_and_agrees_with_the_real_browser(
+    chromium, monkeypatch
+) -> None:
+    monkeypatch.delenv("ZAI_CORE_FETCH_HIDE_AUTOMATION", raising=False)
+    seen, headers = _what_the_page_sees()
+    monkeypatch.setenv("ZAI_CORE_FETCH_HIDE_AUTOMATION", "off")
+    real, _ = _what_the_page_sees()
+    assert seen["plugins"] > 0 and seen["chrome"] == "object"
+    assert seen["platform"] == real["platform"]
+    assert seen["languages"] == real["languages"]
+    assert seen["data"] == headers["sec-ch-ua-platform"].strip('"') == real["data"]
+    assert seen["data"] in seen["ua"]
+    # The `sec-ch-ua` header is the browser's own, and JavaScript agrees with it.
+    assert seen["brands"] == real["brands"]
+    assert all(f'"{brand}"' in headers["sec-ch-ua"] for brand in seen["brands"])
+
+
+def test_raw_xml_is_returned_unchanged(chromium) -> None:
+    xml = '<?xml version="1.0"?><urlset><url><loc>x</loc></url></urlset>'
+
+    def answer(handler: _Handler) -> None:
+        handler.send_response(200)
+        handler.send_header("Content-Type", "application/xml")
+        handler.send_header("Content-Length", str(len(xml)))
+        handler.end_headers()
+        handler.wfile.write(xml.encode())
+
+    with _site(PUBLIC, answer) as site:
+        assert playwright_provider.fetch_xml(site.url) == (200, xml)
