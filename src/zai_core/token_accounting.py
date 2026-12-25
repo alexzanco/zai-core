@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 import sqlite3
 from collections.abc import Iterable, Mapping
 from pathlib import Path
@@ -11,41 +10,87 @@ from typing import Any
 
 
 def _varint(data: bytes, index: int) -> tuple[int, int]:
-    value = shift = 0
-    while index < len(data):
+    value = 0
+    # A 64-bit varint is at most ten bytes.
+    for shift in range(0, 70, 7):
+        if index >= len(data):
+            break
         byte = data[index]
         index += 1
         value |= (byte & 0x7F) << shift
-        shift += 7
         if not byte & 0x80:
             return value, index
     raise ValueError("truncated protobuf varint")
+
+
+def _fields(data: bytes) -> list[tuple[int, int | bytes | None]]:
+    """The fields of one protobuf message; ValueError unless it parses to the end.
+
+    A value is an int for a varint, bytes for a length-delimited field and None
+    for the fixed-width types.
+    """
+    fields: list[tuple[int, int | bytes | None]] = []
+    index = 0
+    while index < len(data):
+        key, index = _varint(data, index)
+        field, wire_type = key >> 3, key & 7
+        value: int | bytes | None = None
+        if wire_type == 0:
+            value, index = _varint(data, index)
+        elif wire_type == 2:
+            length, index = _varint(data, index)
+            value = data[index : index + length]
+            index += length
+        elif wire_type in (1, 5):
+            index += 8 if wire_type == 1 else 4
+        else:
+            raise ValueError("unsupported protobuf wire type")
+        if field == 0 or index > len(data):
+            raise ValueError("malformed protobuf message")
+        fields.append((field, value))
+    return fields
+
+
+# Where a step's usage message sits in its gen_metadata blob.
+_USAGE_PATH = (1, 17, 2)
+
+
+def _step_usage(blob: bytes) -> dict[int, int] | None:
+    """One step's token counts, or None when the blob holds none that can be read.
+
+    The path is walked field by field: a byte scan reads the wrong bytes once a
+    length needs more than one byte. Protobuf leaves zero values out, so a count
+    missing beside the others is zero.
+    """
+    try:
+        message = _fields(blob)
+        for wanted in _USAGE_PATH:
+            nested = next(
+                (
+                    value
+                    for field, value in message
+                    if field == wanted and isinstance(value, bytes)
+                ),
+                None,
+            )
+            if nested is None:
+                return None
+            message = _fields(nested)
+    except ValueError:
+        return None
+    counts = {field: value for field, value in message if isinstance(value, int)}
+    return counts if counts.keys() & {2, 3, 5} else None
 
 
 def _steps(path: Path) -> list[dict[int, int]]:
     connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     try:
         rows = connection.execute("SELECT data FROM gen_metadata ORDER BY idx")
-        decoded: list[dict[int, int]] = []
-        for (blob,) in rows:
-            if not isinstance(blob, bytes):
-                continue
-            for match in re.finditer(rb"\x12(.)\x08", blob):
-                try:
-                    fields: dict[int, int] = {}
-                    index = match.end() - 1
-                    for _ in range(4):
-                        key, index = _varint(blob, index)
-                        field, wire_type = key >> 3, key & 7
-                        if wire_type != 0:
-                            break
-                        fields[field], index = _varint(blob, index)
-                    if {1, 2, 3}.issubset(fields):
-                        decoded.append(fields)
-                        break
-                except ValueError:
-                    continue
-        return decoded
+        return [
+            usage
+            for (blob,) in rows
+            if isinstance(blob, bytes) and (usage := _step_usage(blob)) is not None
+        ]
     finally:
         connection.close()
 
