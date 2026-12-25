@@ -312,6 +312,8 @@ def run_setup(args: argparse.Namespace, ui: Prompter) -> int:
     ui.say("")
 
     # 2. which credential
+    if hint := claude_auth.legacy_config_hint():
+        ui.say(hint + "\n")
     auth = args.auth
     if auth is None:
         if not ui.interactive:

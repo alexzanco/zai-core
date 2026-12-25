@@ -223,7 +223,6 @@ def test_a_bad_policy_is_a_status_line_and_exit_120(
     [
         ("agy", "renamed-cli", True),
         ("claude", "agy", False),
-        (None, "agy", True),
         (None, "renamed-cli", False),
     ],
 )
@@ -248,6 +247,16 @@ def test_the_policy_engine_decides_stall_detection(
         capture_root=capture,
     )
     assert ("turn_complete" in options) is watched
+
+
+@pytest.mark.parametrize("command", [["agy", "--print", "x"], ["/opt/bin/agy"]])
+def test_agy_without_the_engine_key_is_refused(tmp_path: Path, command) -> None:
+    with pytest.raises(SupervisorError, match="engine: agy"):
+        run_supervised(
+            replace(_agy_policy(tmp_path), engine=None),
+            command,
+            broker_factory=_broker,
+        )
 
 
 def test_an_unknown_engine_is_refused(tmp_path: Path) -> None:

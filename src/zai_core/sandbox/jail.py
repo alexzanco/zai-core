@@ -20,7 +20,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
-from zai_core._env import getenv
 from zai_core.sandbox._capture import BoundedCapture
 
 
@@ -50,7 +49,7 @@ def _pasta_prefix(
     silently restore exactly the weakness `egress` exists to remove, and a silent
     downgrade is the failure mode this sandbox has been bitten by repeatedly.
     """
-    binary = getenv(_PASTA_ENV) or shutil.which("pasta")
+    binary = os.environ.get(_PASTA_ENV) or shutil.which("pasta")
     if not binary or not Path(binary).is_file():
         raise PolicyError(
             f"network class {network_class!r} requires pasta (Debian/Ubuntu: the "
@@ -262,7 +261,7 @@ def _network_filter_prefix(network_class: str) -> list[str]:
     Fails closed like `_pasta_prefix`: without nft the author would reach every
     host service bound to 0.0.0.0 through the host's other addresses.
     """
-    binary = getenv(_NFT_ENV) or shutil.which(
+    binary = os.environ.get(_NFT_ENV) or shutil.which(
         "nft", path=os.pathsep.join([os.environ.get("PATH", ""), "/usr/sbin", "/sbin"])
     )
     if not binary or not Path(binary).is_file():

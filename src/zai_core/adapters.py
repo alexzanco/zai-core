@@ -16,7 +16,11 @@ from typing import Protocol
 from zai_core._agy import APP_DIR, TOKEN_NAME, UNIFIED_TOKEN_NAME
 from zai_core.claude_auth import SETUP_HINT as CLAUDE_SETUP_HINT
 from zai_core.claude_auth import TOKEN_ENV as CLAUDE_TOKEN_ENV
-from zai_core.claude_auth import claude_oauth_token, relay_credential
+from zai_core.claude_auth import (
+    claude_oauth_token,
+    legacy_config_hint,
+    relay_credential,
+)
 from zai_core.sandbox._capture import TRUNCATED_PREFIX
 from zai_core.sandbox.jail import AgentExecutionPolicy, JailRunner, PolicyError
 from zai_core.sandbox.relay import KIND_API_KEY, CredentialSpec, load_credential
@@ -475,11 +479,10 @@ class ClaudeCliAdapter(AntigravityAdapter):
             return AdapterPrereqs(channel, "ok", env=quiet_env, credential=spec)
         token = claude_oauth_token()
         if token is None:
-            return AdapterPrereqs(
-                "oauth-token",
-                "missing-token",
-                refusal="Claude judges need a setup token. " + CLAUDE_SETUP_HINT,
-            )
+            refusal = "Claude judges need a setup token. " + CLAUDE_SETUP_HINT
+            if hint := legacy_config_hint():
+                refusal = f"{refusal} {hint}"
+            return AdapterPrereqs("oauth-token", "missing-token", refusal=refusal)
         return AdapterPrereqs(
             "oauth-token",
             "ok",

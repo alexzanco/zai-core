@@ -114,7 +114,8 @@ class SupervisorPolicy:
     credential: CredentialSpec | None = None
     # The folder rw_output must lie under; the packet's folder when None.
     output_root: Path | None = None
-    # One of ENGINES. None falls back to the command's file name (removed at 1.0).
+    # One of ENGINES. "agy" turns on turn-stall detection; a command named agy
+    # is refused without it.
     engine: str | None = None
 
     @property
@@ -292,6 +293,12 @@ def run_supervised(
     if not command:
         raise SupervisorError("sandbox supervisor requires an agent command")
     _check_instance(policy)
+    if policy.engine is None and Path(command[0]).name == "agy":
+        # Running it anyway would leave turn-stall detection off unnoticed.
+        raise SupervisorError(
+            "the command is agy but the sandbox policy has no engine; "
+            'set "engine": "agy" (engine: agy)'
+        )
     credential = _resolve_credential(policy, credential, pass_env)
     _verify_packet(policy)
     runtime_parent = _runtime_parent()
@@ -427,10 +434,7 @@ def _supervise(
         )
         watchdog.start()
         run_options: dict[str, object] = {}
-        engine = policy.engine
-        if engine is None and Path(command[0]).name == "agy":
-            engine = "agy"
-        if capture is not None and "--print" in command and engine == "agy":
+        if capture is not None and "--print" in command and policy.engine == "agy":
             conversation_id = None
             if "--conversation" in command:
                 index = command.index("--conversation")

@@ -72,7 +72,7 @@ allowed set (a misspelt budget would otherwise fall back to its default):
 | `packet_sha256` | no | `sha256:<hex>` the packet must match. |
 | `net` | no | `false`/absent = `none`, `true` = `egress`, `{"allow": ["host", "*.domain"]}` = [`allowlist`](#named-hosts-only-posture-network_class-allowlist), or a class name (`none`, `egress`, `host`). |
 | `allow_host_network` | no | Default `false`; `net: "host"` is refused without a literal `true`. |
-| `engine` | no | `agy`, `claude` or `other`. `agy` turns on turn-stall detection for `--print` runs. Without it the command's file name decides (deprecated). |
+| `engine` | no | `agy`, `claude` or `other`. `agy` turns on turn-stall detection for `--print` runs. A command named `agy` is refused without this key. |
 | `fail_closed` | no | Default `true`; only a literal `false` relaxes it. |
 | `credential` | no | `{"kind": "anthropic-api-key" \| "claude-setup-token", "path": "<host file>"}`: relay this host credential instead of passing it into the jail; see [Credential relay](#credential-relay). Needs `net: true` or an allowlist. `zai-core-sandbox run --credential KIND:PATH` supplies the same value. |
 | `max_broker_calls` | no | Default 12. |

@@ -10,10 +10,10 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import stat
 from pathlib import Path
 
-from zai_core._env import getenv
 from zai_core.sandbox.jail import PolicyError
 from zai_core.sandbox.relay import KIND_API_KEY, KIND_SETUP_TOKEN, CredentialSpec
 
@@ -34,8 +34,8 @@ SETUP_HINT = (
 # never enters a jail: the host-side relay (zai_core.sandbox.relay) injects it.
 CONFIG_DIR_ENV = "ZAI_CORE_CONFIG_DIR"
 DEFAULT_CONFIG_DIR = Path("~/.config/zai-core")
-# Deprecated (removed at 1.0): the pre-0.8 location. It is used only while the
-# new directory does not exist; credential files are never moved.
+# Where versions before 0.8 kept it. Never read: only named in messages, so that
+# the operator can move it. Credential files are never moved or copied.
 LEGACY_CONFIG_DIR = Path("~/.config/zanco")
 API_KEY_FILE_NAME = "anthropic-api-key"
 SETUP_TOKEN_FILE_NAME = "claude-setup-token"
@@ -48,18 +48,30 @@ AUTH_SETUP_TOKEN_RELAY = "claude-setup-token"
 
 
 def config_dir() -> Path:
-    configured = getenv(CONFIG_DIR_ENV)
+    configured = os.environ.get(CONFIG_DIR_ENV)
     if configured:
         return Path(configured).expanduser()
-    default = DEFAULT_CONFIG_DIR.expanduser()
-    legacy = LEGACY_CONFIG_DIR.expanduser()
-    if not default.exists() and legacy.exists():
-        return legacy
-    return default
+    return DEFAULT_CONFIG_DIR.expanduser()
+
+
+def legacy_config_hint() -> str | None:
+    """What to move, when only the pre-0.8 config folder exists."""
+    if os.environ.get(CONFIG_DIR_ENV):
+        return None
+    new, old = DEFAULT_CONFIG_DIR.expanduser(), LEGACY_CONFIG_DIR.expanduser()
+    if new.exists() or not old.exists():
+        return None
+    return (
+        f"zai-core no longer reads {old}. Move it with "
+        f"`mv {shlex.quote(str(old))} {shlex.quote(str(new))}` and change the paths "
+        f"under {old} in your Archon config."
+    )
 
 
 def relay_credential() -> CredentialSpec | None:
     """The credential `zai-core setup` chose for relaying, or None for pass-through.
+
+    A `config.json` that is only in the pre-0.8 folder raises `PolicyError`.
 
     None, only when there is no config.json, keeps the original behaviour (the
     setup token enters the jail), which is unprotected. A file that cannot be
@@ -72,6 +84,10 @@ def relay_credential() -> CredentialSpec | None:
         raw = json.loads(path.read_text("utf-8"))
     except FileNotFoundError as exc:
         if not path.is_symlink():
+            hint = legacy_config_hint()
+            if hint and (LEGACY_CONFIG_DIR.expanduser() / CONFIG_FILE_NAME).exists():
+                # Returning None would pass the real token into the jail.
+                raise PolicyError(hint) from exc
             return None
         raise PolicyError(f"{path} is a broken link; run `zai-core setup`") from exc
     except (OSError, ValueError) as exc:

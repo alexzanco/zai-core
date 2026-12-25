@@ -17,7 +17,8 @@ supported name, the stability promise for 1.x and one table of exit codes.
 
 ### Upgrading to 1.0
 
-Every break is in this table. The state store and stored verdicts do not change.
+Every break is in this table. State stores and stored verdicts keep working: every
+store version still migrates, and stored verdicts are read and reused.
 
 | Old | New |
 |---|---|
@@ -44,6 +45,11 @@ Every break is in this table. The state store and stored verdicts do not change.
 | `zai-core-sandbox` exit 2 for any other failure | 123 |
 | Exit 2 for a command-line usage error; 0, 124 and 125 | No change. |
 | A supervisor executable with its own exit-code mapping | Return `zai_core.sandbox.supervisor_exit_code(result)`; report a `PolicyError` as `SANDBOX_FAIL_CLOSED`. |
+| `ZANCO_*` environment variables | `ZAI_CORE_*`. The old names are not read. |
+| `~/.config/zanco/` | `~/.config/zai-core/`. Move it yourself: `mv ~/.config/zanco ~/.config/zai-core`, then change paths under the old folder in your Archon config. |
+| `$XDG_STATE_HOME/zanco/chrome-profile` (default `~/.local/state/...`) | `$XDG_STATE_HOME/zai-core/chrome-profile`. Move it yourself, or delete it to start empty. A headed render refuses until then. |
+| Rubric `contractVersion: zanco-rubric.v1` | `zai-rubric.v1`. The edit changes the rubric's hash, so open items are judged again once. |
+| Policy without `engine` for a command named `agy` | Add `"engine": "agy"`. The run is refused without it. |
 
 ## 0.12.0 — 2026-12-25
 

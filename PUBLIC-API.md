@@ -19,8 +19,7 @@ version removes it.
 
 Two changes may come in a minor release, and the changelog says so: a security
 fix may refuse something that was accepted before, and a change to how the judge
-reaches a verdict makes each open item be judged again once. Shims marked
-"removed at 1.0" below are not covered by this promise.
+reaches a verdict makes each open item be judged again once.
 
 **Experimental.** May change in a minor release: see
 [Experimental](#experimental).
@@ -527,9 +526,9 @@ Since 0.12.0 (**incompatible** where marked):
   `rw_output` that is not below `output_root` (default: the packet's folder).
 - **Incompatible:** `AgentExecutionPolicy.validate` refuses a broad
   `output_path`, and `network_class="host"` without `allow_host_network=True`.
-- `SupervisorPolicy` has optional `output_root` and `engine` fields. Without
-  `engine` the command's file name still decides agy stall detection; that
-  fallback is deprecated and goes at 1.0.
+- `SupervisorPolicy` has optional `output_root` and `engine` fields. `engine:
+  agy` turns on turn-stall detection for `--print` runs. A command named `agy`
+  is refused (`SupervisorError`) when the policy has no `engine`.
 - `SupervisorPolicy.from_file` and `run_supervised` raise `SupervisorError` for a
   refused policy or capture root. `zai-core-sandbox` reports it as
   `SANDBOX_FAIL_CLOSED`, exit 120; your own executable should do the same.
@@ -589,11 +588,10 @@ parallel registry.
 
 ## Migrating from zanco 0.7
 
-zai-core 0.8.0 is the library formerly named `zanco`. The rename is a clean
-break for imports and commands; stored data and configuration keep working
-through the deprecated shims below, which are removed at 1.0.
+zai-core 0.8.0 is the library formerly named `zanco`. Data already stored keeps
+working. Everything a person or a program writes uses the new names.
 
-Breaking, no shim:
+Changed names:
 
 - Distribution `zanco` is now `zai-core`; import package `zanco` is now
   `zai_core` (`from zai_core.state import StageRuntime`). There is no `zanco`
@@ -612,25 +610,22 @@ Breaking, no shim:
   names.
 - The jail's runtime paths are `/run/zai-core` and `<runtime dir>/zai-core`.
 
-Compatibility shims (deprecated, removed at 1.0):
+- Environment variables are `ZAI_CORE_*`. A `ZANCO_*` variable is not read.
+- The config folder is `~/.config/zai-core/` and the headed-Chrome profile is
+  `$XDG_STATE_HOME/zai-core/chrome-profile`. The old `zanco` folders are not
+  read, moved or copied. While the new one does not exist and the old one does,
+  zai-core says what to move: in `zai-core setup`, in the judge's "no
+  credential" error and, for the profile, in a headed render
+  (`headed-profile-moved`). A relay selection (`config.json`) that is only in the
+  old folder is refused, so the host token never stands in for it.
+- A rubric's `contractVersion` is `zai-rubric.v1`. `zanco-rubric.v1` is refused.
+  Editing the line changes the rubric's hash, so open items of its gate are
+  judged again once.
 
-- Environment variables `ZANCO_*` are now `ZAI_CORE_*` (`BROKER_SOCKET`,
-  `BROKER_TIMEOUT_S`, `CONFIG_DIR`, `CONSUMER_REPOS`, `FETCH_CHROME_PROFILE`,
-  `HOST_SENTINEL`, `LIVE_ENGINE`, `NFT_BIN`, `PASTA_BIN`). Every reader takes the
-  new name first and falls back to the old one (`zai_core._env.getenv`, and a
-  stdlib copy in the jailed `stage` client). The supervisor sets only the new
-  `ZAI_CORE_BROKER_SOCKET` for the jail.
-- Config directory: `~/.config/zai-core/` is the default. While it does not
-  exist and `~/.config/zanco/` does, zai-core keeps using the old directory;
-  credential files are never moved or copied. `zai-core setup` on a fresh
-  install writes the new directory. The same rule applies to the headed-Chrome
-  profile (`$XDG_STATE_HOME/zai-core/chrome-profile`, else the old `zanco`
-  one).
-- Contract ids `zanco-<name>.vN` are now `zai-<name>.vN`. New reports, judge
-  inputs and docs write the new id. `load_rubric` accepts a rubric whose
-  `contractVersion` is `zai-rubric.v1` or `zanco-rubric.v1`, and
-  `rubric.schema.json` and `verdict.schema.json` accept both ids, so stored
-  verdict JSON still validates.
+Stored data:
+
+- `verdict.schema.json` accepts `zai-verdict.v1` and `zanco-verdict.v1`, so
+  stored verdict JSON still validates.
 - Gate-definition fingerprints are unchanged: the internal revision tags
   `zanco-verdict.v1` and `zanco-gate.v2` are still hashed, so verdicts already
   stored are still reused instead of being re-judged.

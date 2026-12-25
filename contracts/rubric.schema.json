@@ -17,7 +17,7 @@
   "additionalProperties": false,
   "properties": {
     "contractVersion": {
-      "enum": ["zai-rubric.v1", "zanco-rubric.v1"]
+      "enum": ["zai-rubric.v1"]
     },
     "id": {
       "type": "string",

@@ -10,9 +10,7 @@ from pathlib import Path
 
 from zai_core.errors import IoError, ValidationError
 
-# `zanco-rubric.v1` is the pre-0.8 spelling; accepted on read, deprecated, and
-# removed at 1.0. New rubrics should write `zai-rubric.v1`.
-RUBRIC_CONTRACT_VERSIONS = frozenset({"zai-rubric.v1", "zanco-rubric.v1"})
+RUBRIC_CONTRACT_VERSION = "zai-rubric.v1"
 
 # The shape of a rubric's `earnedBy` and of a check's `earned_by`.
 EARNED_BY_PATTERN = re.compile(
@@ -142,11 +140,12 @@ def load_rubric(path: str | Path) -> Rubric:
         if extra:
             detail.append(f"unknown {', '.join(sorted(extra))}")
         raise ValidationError("invalid-rubric", "; ".join(detail))
-    if values["contractVersion"] not in RUBRIC_CONTRACT_VERSIONS:
+    if values["contractVersion"] != RUBRIC_CONTRACT_VERSION:
         raise ValidationError(
             "invalid-rubric-version",
-            "contractVersion must be zai-rubric.v1.",
-            valid_values=["zai-rubric.v1"],
+            f"contractVersion must be {RUBRIC_CONTRACT_VERSION}, "
+            f"not {values['contractVersion']!r}.",
+            valid_values=[RUBRIC_CONTRACT_VERSION],
         )
     rubric_id = values["id"]
     if not isinstance(rubric_id, str) or not _ID_RE.fullmatch(rubric_id):

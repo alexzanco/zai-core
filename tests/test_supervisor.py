@@ -388,13 +388,16 @@ def _agy_capture(tmp_path: Path) -> tuple[Path, Path]:
 
 def _agy_policy(tmp_path: Path) -> SupervisorPolicy:
     policy = _policy(tmp_path)
-    return SupervisorPolicy(
-        **{
-            **policy.__dict__,
-            "execution_policy": _execution_policy(
-                policy.packet, policy.rw_output, network_class="host"
-            ),
-        }
+    return replace(
+        SupervisorPolicy(
+            **{
+                **policy.__dict__,
+                "execution_policy": _execution_policy(
+                    policy.packet, policy.rw_output, network_class="host"
+                ),
+            }
+        ),
+        engine="agy",
     )
 
 
