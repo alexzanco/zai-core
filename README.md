@@ -79,7 +79,8 @@ See [PUBLIC-API.md](PUBLIC-API.md#install-and-extras-090).
 
 ## Requirements
 
-The library imports anywhere Python 3.12+ runs. The author jail and the jailed
+The library imports anywhere Python 3.12+ runs. Python 3.12 to 3.14 are
+tested; 3.15 does not work yet with the `[fetch]` extra. The author jail and the jailed
 judge need a Linux host with unprivileged user namespaces. There is no macOS or
 Windows jail.
 
