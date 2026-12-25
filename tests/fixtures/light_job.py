@@ -43,6 +43,15 @@ def passes(_draft: zc.Draft) -> list[str]:
     return []
 
 
+class Judge:
+    identity = "stub-1"
+
+    def __call__(self, _draft: zc.Draft) -> zc.Verdict:
+        count("judge")
+        die("in-judge")
+        return zc.Verdict(True)
+
+
 def rows(writer: zc.state.RestrictedWriter, data: bytes) -> None:
     writer.execute("CREATE TABLE IF NOT EXISTS notes (body BLOB)")
     writer.execute("INSERT INTO notes VALUES (?)", (data,))
@@ -56,6 +65,13 @@ def deliver(data: bytes, digest: str) -> None:
 
 def arm() -> None:
     """Patch the library so that it dies at one step of the save."""
+    evaluate = zc.state.StageRuntime.evaluate
+
+    def evaluating(self, request):
+        die("after-judge")
+        return evaluate(self, request)
+
+    zc.state.StageRuntime.evaluate = evaluating
     commit = zc.state.StageRuntime.commit
 
     def committing(self, request):
@@ -94,6 +110,7 @@ def main() -> None:
             key="job",
             inputs={"page": "text"},
             checks=[passes],
+            judge=Judge(),
             save_to=target,
             store=store,
         )

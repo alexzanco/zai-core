@@ -54,8 +54,8 @@ names.
 
 `ADAPTERS`, `Attempt`, `CallbackTarget`, `Draft`, `FetchQualityError`,
 `FileTarget`, `IoError`, `Reason`, `Result`, `SqliteTarget`, `ValidationError`,
-`ZaiCoreError`, `check`, `command`, `judge_check`, `judge_named_check`,
-`load_rubric`, `run`
+`Verdict`, `ZaiCoreError`, `approve`, `check`, `command`, `human`,
+`judge_check`, `judge_named_check`, `load_rubric`, `reject`, `run`
 
 ### `zai_core.adapters`
 
@@ -109,7 +109,8 @@ names.
 
 ### `zai_core.light` (experimental)
 
-`Attempt`, `Draft`, `Reason`, `Result`, `check`, `run`
+`Attempt`, `Draft`, `Reason`, `Result`, `Verdict`, `approve`, `check`, `human`,
+`reject`, `run`
 
 ### `zai_core.netguard`
 

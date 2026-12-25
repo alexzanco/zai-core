@@ -15,7 +15,18 @@ from zai_core.rubric import load_rubric
 
 if TYPE_CHECKING:
     from zai_core.adapters import ADAPTERS
-    from zai_core.light import Attempt, Draft, Reason, Result, check, run
+    from zai_core.light import (
+        Attempt,
+        Draft,
+        Reason,
+        Result,
+        Verdict,
+        approve,
+        check,
+        human,
+        reject,
+        run,
+    )
     from zai_core.producers import command
     from zai_core.targets import CallbackTarget, FileTarget, SqliteTarget
 
@@ -31,12 +42,16 @@ __all__ = [
     "Result",
     "SqliteTarget",
     "ValidationError",
+    "Verdict",
     "ZaiCoreError",
+    "approve",
     "check",
     "command",
+    "human",
     "judge_check",
     "judge_named_check",
     "load_rubric",
+    "reject",
     "run",
 ]
 
@@ -45,7 +60,18 @@ _LAZY = (
     {"ADAPTERS": "zai_core.adapters", "command": "zai_core.producers"}
     | {
         name: "zai_core.light"
-        for name in ("Attempt", "Draft", "Reason", "Result", "check", "run")
+        for name in (
+            "Attempt",
+            "Draft",
+            "Reason",
+            "Result",
+            "Verdict",
+            "approve",
+            "check",
+            "human",
+            "reject",
+            "run",
+        )
     }
     | {
         name: "zai_core.targets"

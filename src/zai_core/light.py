@@ -83,8 +83,32 @@ class Attempt:
     reasons: tuple[Reason, ...] = ()
 
 
+@dataclass(frozen=True)
+class Verdict:
+    """A judge's decision. `ok` takes no reasons; a rejection says why."""
+
+    ok: bool
+    reasons: Sequence[str | Reason] = ()
+
+
 Check = Callable[[Draft], Sequence["str | Reason"]]
 Producer = Callable[[Attempt], "str | bytes"]
+# Also needs an `identity: str` attribute. None means: not decided yet.
+Judge = Callable[[Draft], "Verdict | None"]
+
+_HUMAN = "human"
+
+
+class _Human:
+    """`judge=zc.human`: the job waits until `approve` or `reject`."""
+
+    identity = _HUMAN
+
+    def __call__(self, draft: Draft) -> None:
+        return None
+
+
+human = _Human()
 
 
 @dataclass(frozen=True)
@@ -182,6 +206,37 @@ def _reasons(value: object) -> tuple[Reason, ...]:
     return tuple(reasons)
 
 
+def _judge_reasons(value: object, code: str) -> tuple[Reason, ...]:
+    if isinstance(value, (list, tuple)):
+        value = [
+            Reason(code, item) if isinstance(item, str) else item for item in value
+        ]
+    return _reasons(value)
+
+
+def _store_decision(
+    conn: sqlite3.Connection,
+    run_id: str,
+    digest: str,
+    judge: str,
+    reasons: Sequence[Reason],
+) -> None:
+    with conn:
+        conn.execute(
+            "INSERT INTO zai_decisions "
+            "(run_id, content_hash, judge, status, reasons_json, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                run_id,
+                digest,
+                judge,
+                "fail" if reasons else "pass",
+                json.dumps([_reason_dict(reason) for reason in reasons]),
+                _now(),
+            ),
+        )
+
+
 def _reason_dict(reason: Reason) -> dict[str, str]:
     result = {"code": reason.code, "message": reason.message}
     if reason.path is not None:
@@ -250,6 +305,7 @@ class _Job:
         inputs: Mapping[str, str | bytes] | None,
         checks: Sequence[Check],
         save_to: str | os.PathLike[str] | Target | None,
+        judge: Judge | None,
     ) -> None:
         if not isinstance(key, str) or not key:
             raise ValidationError("invalid-key", "key must be a non-empty string.")
@@ -277,7 +333,16 @@ class _Job:
                     raise ValidationError(
                         "unknown-input", f"A check reads input {name!r}: pass it."
                     )
-        if not self.checks:
+        if judge is not None:
+            identity = getattr(judge, "identity", None)
+            if not callable(judge) or not isinstance(identity, str) or not identity:
+                raise ValidationError(
+                    "invalid-judge",
+                    "A judge is a function with a non-empty `identity` string; a "
+                    "new identity means drafts are judged again.",
+                )
+        self.judge = judge
+        if not self.checks and judge is None:
             raise ValidationError(
                 "checks-required", "Without a check or a judge nothing is gated."
             )
@@ -426,8 +491,69 @@ class _Job:
         return outcomes
 
     def evaluate(self, draft: _StoredDraft) -> Result:
-        named = [check for check, _ in self.run_checks(draft.data)]
+        outcomes = self.run_checks(draft.data)
+        named = [check for check, _ in outcomes]
+        # The judge only sees drafts that every check passed.
+        if all(passed for _, passed in outcomes):
+            veto = self.decision(draft, _HUMAN)
+            identity = self.judge.identity if self.judge else _HUMAN
+            if veto:
+                # A person's "no" holds, whatever judge the script uses now.
+                named.append(_replay("judge", reasons=veto, revision=identity))
+            elif self.judge is not None:
+                reasons = self.decision(draft, identity)
+                if reasons is None:
+                    blocked = self.conflict(draft)
+                    if blocked:
+                        return blocked
+                    try:
+                        reasons = self.ask_judge(draft)
+                    except Exception as exc:
+                        named.append(_replay("judge", error=exc, revision=identity))
+                        return self.record(draft, named)
+                    if reasons is None:
+                        return self.result("waiting", draft)
+                named.append(_replay("judge", reasons=reasons, revision=identity))
         return self.record(draft, named)
+
+    def decision(self, draft: _StoredDraft, judge: str) -> tuple[Reason, ...] | None:
+        """The stored decision: its reasons (none for a pass), or None."""
+        row = self.conn.execute(
+            "SELECT status, reasons_json FROM zai_decisions "
+            "WHERE run_id = ? AND content_hash = ? AND judge = ? "
+            "ORDER BY id DESC LIMIT 1",
+            (self.run_id, draft.hash, judge),
+        ).fetchone()
+        if row is None:
+            return None
+        try:
+            reasons = _reasons(
+                [Reason(**item) for item in json.loads(row["reasons_json"])]
+            )
+        except (TypeError, ValueError):
+            raise _Unreadable("a stored decision cannot be read") from None
+        expected = {"pass": False, "fail": True}.get(row["status"])
+        if expected is None or expected != bool(reasons):
+            raise _Unreadable("a stored decision cannot be read")
+        return reasons
+
+    def ask_judge(self, draft: _StoredDraft) -> tuple[Reason, ...] | None:
+        """Call the judge and store what it says before anything else happens."""
+        assert self.judge is not None
+        verdict = self.judge(self.draft_view(draft.data))
+        if verdict is None:
+            return None
+        if not isinstance(verdict, Verdict) or type(verdict.ok) is not bool:
+            raise TypeError(f"a judge must return a Verdict or None, not {verdict!r}")
+        reasons = _judge_reasons(verdict.reasons, "JUDGE_REJECTED")
+        if verdict.ok and reasons:
+            raise TypeError("a judge said ok and gave reasons against the draft")
+        if not verdict.ok and not reasons:
+            reasons = (Reason("JUDGE_REJECTED", "the judge rejected the draft"),)
+        _store_decision(
+            self.conn, self.run_id, draft.hash, self.judge.identity, reasons
+        )
+        return reasons
 
     def record(self, draft: _StoredDraft, named: Sequence[NamedCheck]) -> Result:
         """Write the verdict through `StageRuntime` and say what it means."""
@@ -577,6 +703,7 @@ def run(
     store: str | os.PathLike[str],
     inputs: Mapping[str, str | bytes] | None = None,
     checks: Sequence[Check] = (),
+    judge: Judge | None = None,
     save_to: str | os.PathLike[str] | Target | None = None,
     max_rounds: int = 3,
 ) -> Result:
@@ -587,7 +714,7 @@ def run(
     """
     if type(max_rounds) is not int or max_rounds < 1:
         raise ValidationError("invalid-max-rounds", "max_rounds must be at least 1.")
-    job = _Job(key=key, inputs=inputs, checks=checks, save_to=save_to)
+    job = _Job(key=key, inputs=inputs, checks=checks, judge=judge, save_to=save_to)
     job.max_rounds = max_rounds
 
     def work() -> Result:
@@ -628,6 +755,7 @@ def check(
     store: str | os.PathLike[str],
     inputs: Mapping[str, str | bytes] | None = None,
     checks: Sequence[Check] = (),
+    judge: Judge | None = None,
     save_to: str | os.PathLike[str] | Target | None = None,
 ) -> Result:
     """One round on a draft you already have, when something else owns the loop."""
@@ -635,7 +763,7 @@ def check(
         data = _as_bytes(data, "data")
     except TypeError as exc:
         raise ValidationError("invalid-data", str(exc)) from exc
-    job = _Job(key=key, inputs=inputs, checks=checks, save_to=save_to)
+    job = _Job(key=key, inputs=inputs, checks=checks, judge=judge, save_to=save_to)
 
     def work() -> Result:
         saved = job.saved_job(data)
@@ -650,4 +778,73 @@ def check(
     return _in_store(job, store, work)
 
 
-__all__ = ["Attempt", "Draft", "Reason", "Result", "check", "run"]
+def approve(store: str | os.PathLike[str], key: str, hash: str) -> None:  # noqa: A002
+    """Pass the waiting draft with this hash. The next `run` saves it.
+
+    The hash is what the person saw (`result.hash`). The library does not check
+    who calls this.
+    """
+    _decide(store, key, hash, ())
+
+
+def reject(
+    store: str | os.PathLike[str],
+    key: str,
+    hash: str,  # noqa: A002
+    reasons: Sequence[str | Reason] = (),
+) -> None:
+    """Reject the draft with this hash. The next `run` asks for another one."""
+    try:
+        given = _judge_reasons(reasons, "REJECTED_BY_PERSON")
+    except TypeError as exc:
+        raise ValidationError("invalid-reasons", str(exc)) from exc
+    default = (Reason("REJECTED_BY_PERSON", "a person rejected the draft"),)
+    _decide(store, key, hash, given or default)
+
+
+def _decide(
+    store: str | os.PathLike[str],
+    key: str,
+    digest: str,
+    reasons: Sequence[Reason],
+) -> None:
+    path = _store_path(store)
+    if not path.is_file():
+        raise ValidationError("unknown-store", f"There is no store at {path}.")
+    try:
+        with _key_lock(path, key), _connect(path) as conn:
+            # The newest job under this key whose latest draft this is.
+            row = conn.execute(
+                "SELECT run_id FROM zai_drafts AS d WHERE key = ? "
+                "AND content_hash = ? AND round = (SELECT MAX(round) "
+                "FROM zai_drafts WHERE run_id = d.run_id) ORDER BY id DESC LIMIT 1",
+                (key, digest),
+            ).fetchone()
+            if row is None:
+                raise ValidationError(
+                    "unknown-draft",
+                    f"No job under key {key!r} has {digest} as its latest draft.",
+                )
+            saved = conn.execute(
+                "SELECT 1 FROM zai_saves WHERE run_id = ? AND saved_hash IS NOT NULL",
+                (row["run_id"],),
+            ).fetchone()
+            if saved:
+                raise ValidationError("already-saved", "This job has already saved.")
+            _store_decision(conn, row["run_id"], digest, _HUMAN, reasons)
+    except _Busy:
+        raise IoError("busy", f"Another process is working on key {key!r}.") from None
+
+
+__all__ = [
+    "Attempt",
+    "Draft",
+    "Reason",
+    "Result",
+    "Verdict",
+    "approve",
+    "check",
+    "human",
+    "reject",
+    "run",
+]

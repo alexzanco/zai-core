@@ -212,6 +212,179 @@ def test_a_wrong_call_is_refused_before_anything_is_paid(
         _run(tmp_path, never, **kwargs)
 
 
+# -- judges ------------------------------------------------------------------
+
+
+class Judge:
+    def __init__(self, *answers: object, identity: str = "judge-1") -> None:
+        self.answers = list(answers)
+        self.identity = identity
+        self.calls = 0
+
+    def __call__(self, _draft: zc.Draft) -> object:
+        answer = self.answers[self.calls]
+        self.calls += 1
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+
+
+def test_the_judge_rejects_with_reasons(tmp_path: Path) -> None:
+    judge = Judge(zc.Verdict(False, ["too long"]), zc.Verdict(True))
+    producer = Producer("good long", "good short")
+
+    result = _run(tmp_path, producer, judge=judge)
+
+    assert (result.status, result.round) == ("passed", 2)
+    assert producer.attempts[1].feedback == "JUDGE_REJECTED: too long"
+
+
+def test_a_judge_alone_can_gate(tmp_path: Path) -> None:
+    result = _run(
+        tmp_path, Producer("x"), checks=[], judge=Judge(zc.Verdict(False)), max_rounds=1
+    )
+
+    assert (result.status, result.reasons[0].code) == ("rejected", "JUDGE_REJECTED")
+
+
+def test_the_judge_is_not_asked_when_a_check_fails(tmp_path: Path) -> None:
+    judge = Judge()
+
+    _run(tmp_path, Producer("bad"), judge=judge, max_rounds=1)
+
+    assert judge.calls == 0
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        ConnectionError("unreachable"),
+        True,
+        "ok",
+        {"ok": True},
+        zc.Verdict("yes"),  # type: ignore[arg-type]
+        zc.Verdict(True, ["but"]),
+        zc.Verdict(False, "why"),
+        zc.Verdict(False, [1]),  # type: ignore[list-item]
+    ],
+)
+def test_a_judge_that_cannot_answer_is_an_error_and_nothing_is_saved(
+    tmp_path: Path, answer: object
+) -> None:
+    out = tmp_path / "out.txt"
+
+    result = _run(tmp_path, Producer("good"), judge=Judge(answer), save_to=out)
+
+    assert (result.status, result.data) == ("error", b"good")
+    assert not out.exists()
+    again = _run(tmp_path, never, judge=Judge(zc.Verdict(True)), save_to=out)
+    assert again.status == "passed"
+
+
+def test_a_judge_is_asked_once_per_draft_and_identity(tmp_path: Path) -> None:
+    first = Judge(zc.Verdict(True))
+    _run(tmp_path, Producer("good"), judge=first)
+    _run(tmp_path, never, judge=first)
+    newer = Judge(zc.Verdict(False), identity="judge-2")
+
+    result = _run(tmp_path, never, judge=newer, max_rounds=1)
+
+    assert (first.calls, newer.calls, result.status) == (1, 1, "rejected")
+
+
+@pytest.mark.parametrize("judge", [lambda _d: None, object()])
+def test_a_judge_without_identity_is_refused(tmp_path: Path, judge) -> None:
+    with pytest.raises(ValidationError):
+        _run(tmp_path, never, judge=judge)
+
+
+@pytest.mark.parametrize(
+    "tamper",
+    [
+        "UPDATE zai_decisions SET status = 'maybe'",
+        "UPDATE zai_decisions SET reasons_json = '{'",
+        "UPDATE zai_decisions SET reasons_json = '[1]'",
+        "UPDATE zai_decisions SET status = 'fail'",
+    ],
+)
+def test_an_unreadable_decision_saves_nothing_and_is_not_paid_again(
+    tmp_path: Path, tamper: str
+) -> None:
+    judge = Judge(zc.Verdict(True))
+    _run(tmp_path, Producer("good"), judge=judge)
+    with sqlite3.connect(tmp_path / "gate.db") as conn:
+        conn.execute("PRAGMA ignore_check_constraints = ON")
+        conn.execute(tamper)
+
+    result = _run(tmp_path, never, judge=judge, save_to=tmp_path / "out.txt")
+
+    assert (result.status, result.reasons[0].code) == ("error", "STORE_UNREADABLE")
+    assert not (tmp_path / "out.txt").exists()
+    assert judge.calls == 1
+
+
+# -- a human as judge ----------------------------------------------------------
+
+
+def _human(tmp_path: Path, producer, **kwargs):
+    return _run(
+        tmp_path, producer, judge=zc.human, save_to=tmp_path / "out.txt", **kwargs
+    )
+
+
+def test_a_human_job_waits_and_saves_what_was_approved(tmp_path: Path) -> None:
+    store = tmp_path / "gate.db"
+    waiting = _human(tmp_path, Producer("good"))
+    assert waiting.status == "waiting"
+    assert _human(tmp_path, never).status == "waiting"
+    assert not (tmp_path / "out.txt").exists()
+
+    zc.approve(store, "job", waiting.hash)
+    result = _human(tmp_path, never)
+
+    assert result.status == "passed"
+    assert (tmp_path / "out.txt").read_text() == "good"
+    with pytest.raises(ValidationError, match="already saved"):
+        zc.reject(store, "job", waiting.hash)
+
+
+def test_a_human_rejection_starts_a_new_round(tmp_path: Path) -> None:
+    store = tmp_path / "gate.db"
+    waiting = _human(tmp_path, Producer("good one"))
+    zc.reject(store, "job", waiting.hash, ["say more"])
+    producer = Producer("good two")
+
+    second = _human(tmp_path, producer)
+
+    assert (second.status, second.round) == ("waiting", 2)
+    assert producer.attempts[0].feedback == "REJECTED_BY_PERSON: say more"
+    with pytest.raises(ValidationError):
+        zc.approve(store, "job", waiting.hash)
+    assert not (tmp_path / "out.txt").exists()
+
+
+def test_a_human_rejection_holds_when_the_judge_is_removed(tmp_path: Path) -> None:
+    waiting = _human(tmp_path, Producer("good"))
+    zc.reject(tmp_path / "gate.db", "job", waiting.hash)
+
+    result = _run(tmp_path, never, max_rounds=1, save_to=tmp_path / "out.txt")
+
+    assert result.status == "rejected"
+    assert not (tmp_path / "out.txt").exists()
+
+
+@pytest.mark.parametrize("key, digest", [("job", "sha256:00"), ("other", None)])
+def test_a_human_approves_only_a_draft_that_is_there(
+    tmp_path: Path, key: str, digest: str | None
+) -> None:
+    waiting = _human(tmp_path, Producer("good"))
+
+    with pytest.raises(ValidationError):
+        zc.approve(tmp_path / "gate.db", key, digest or waiting.hash)
+    with pytest.raises(ValidationError):
+        zc.approve(tmp_path / "no.db", key, waiting.hash)
+
+
 # -- crashes and two processes ------------------------------------------------
 
 
@@ -239,6 +412,7 @@ def test_a_killed_job_repeats_no_finished_paid_call(tmp_path: Path, point: str) 
 
     assert done.stdout.startswith("passed"), done.stderr
     assert _calls(tmp_path, "producer") == 1
+    assert _calls(tmp_path, "judge") == 1
     assert (tmp_path / "out.txt").read_text() == "good draft"
     assert sorted(p.name for p in tmp_path.glob(".out.txt*")) == []
 
@@ -315,6 +489,14 @@ def test_two_processes_with_one_key_do_not_both_pay(tmp_path: Path) -> None:
             first.kill()
             first.wait()
     assert _calls(tmp_path, "producer") == 1
+    assert _calls(tmp_path, "judge") == 1
+
+
+def test_a_judge_killed_before_it_returns_is_called_again(tmp_path: Path) -> None:
+    assert _job(tmp_path, KILL_AT="in-judge").returncode == -signal.SIGKILL
+
+    assert _job(tmp_path).stdout.startswith("passed")
+    assert (_calls(tmp_path, "producer"), _calls(tmp_path, "judge")) == (1, 2)
 
 
 def test_the_lock_of_a_killed_process_does_not_stay(tmp_path: Path) -> None:
