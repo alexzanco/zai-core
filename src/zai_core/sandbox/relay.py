@@ -1,9 +1,9 @@
 """Host-side credential relay: the jail talks to this, never to a real credential.
 
-A networked jail used to receive the real model credential (REV-L4-004): a
-prompt-injected step could read it from its environment and send it to any
-public host. The relay moves the credential out of the jail. It runs on the
-host, in the supervisor's process, for the duration of one run:
+A jail that holds the real model credential lets a prompt-injected step read it
+from its environment and send it to any public host. The relay keeps the
+credential out of the jail. It runs on the host, in the process that started the
+run (the supervisor, or the judge runner), for the duration of one run:
 
 * it listens on host loopback on an ephemeral port;
 * the jailed CLI is pointed at it with ``ANTHROPIC_BASE_URL`` and holds only a
@@ -18,7 +18,7 @@ redirects followed, no proxy environment variables, a request header allowlist,
 a request body cap, and no secret is ever logged.
 
 Header assumptions (checked against the Claude Code gateway compatibility guide,
-https://code.claude.com/docs/en/llm-gateway-protocol, 2026-12-21):
+https://code.claude.com/docs/en/llm-gateway-protocol):
 
 * With ``ANTHROPIC_AUTH_TOKEN`` set the CLI sends ``Authorization: Bearer <it>``
   (and ``x-api-key`` only if an API key is also set; accepted here too).

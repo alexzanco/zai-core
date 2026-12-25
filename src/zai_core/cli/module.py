@@ -27,10 +27,10 @@ def _execution_failure_message(report: Mapping[str, object]) -> str:
     """Name what raised, instead of only that something did.
 
     An errored verdict already carries the failing check and its exception text,
-    and the report is persisted to `zai_verdicts` either way -- but this raise
-    discarded it, so a workflow whose gate died on one flaky TLS handshake told
-    its operator exactly "stage check execution failed" and nothing else. The
-    cause was recoverable in a sentence and took a ledger query to read.
+    and the report is persisted to `zai_verdicts` either way. Without that text in
+    the message, a gate that died on one flaky TLS handshake tells its operator
+    only "stage check execution failed", and the cause takes a store query to
+    read.
 
     Bounded like every other agent-facing string: the first few failures, each
     truncated, because the receipt in the store is the complete record.
@@ -122,7 +122,7 @@ class ModuleCapability(Capability):
     """Capability with inherited stage gate operations."""
 
     def __init__(self, capability: str, *, stages: tuple[str, ...], **kwargs) -> None:
-        # zcap reserves exit 3 for its built-in not_found error (zcap a23f696);
+        # zcap reserves exit 3 for its built-in not_found error;
         # a missing item keeps exiting 3 without a declaration here.
         exit_codes = {
             "red": 1,

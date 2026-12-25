@@ -52,6 +52,17 @@ store version still migrates, and stored verdicts are read and reused.
 | Rubric `contractVersion: zanco-rubric.v1` | `zai-rubric.v1`. The edit changes the rubric's hash, so open items are judged again once. |
 | Policy without `engine` for a command named `agy` | Add `"engine": "agy"`. The run is refused without it. |
 
+### Documentation
+
+- ARCHITECTURE.md maps every module and the direction of imports.
+- CONTEXT.md defines the terms the code uses.
+- PLAYBOOK.md marks each rule as enforced by the library or as a convention, and
+  describes `context: same` next to a fresh session, with the trade-off.
+- SECURITY.md matches the code. A commit checks a stored verdict against the
+  artifact's hash; it does not run the checks again.
+- Tests check the module map, the tests the playbook cites, and every relative
+  Markdown link and anchor.
+
 ## 0.12.0 — 2026-12-25
 
 ### Gate, judge and broker

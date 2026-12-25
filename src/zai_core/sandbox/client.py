@@ -12,7 +12,7 @@ import sys
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-# Image generation plus read-back can take minutes (observed in a live run).
+# Image generation plus read-back can take minutes.
 BROKER_CLIENT_TIMEOUT_S = 300
 
 

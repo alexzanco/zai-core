@@ -278,8 +278,7 @@ class AntigravityAdapter:
         """Seconds to wait when Antigravity reports a retryable quota error, else None.
 
         agy prints `RESOURCE_EXHAUSTED (code 429) ... Resets in 42s.` with
-        `"retryable":true` when the per-minute quota is spent (seen in
-        a live run, 2026-09-30).
+        `"retryable":true` when the per-minute quota is spent.
         """
         text = " ".join(
             value
@@ -288,7 +287,7 @@ class AntigravityAdapter:
         )
         if "RESOURCE_EXHAUSTED" not in text and '"error_code":429' not in text:
             return None
-        # A daily quota reads "Resets in 2h33m58s" (seen in a live run). Return
+        # A daily quota reads "Resets in 2h33m58s". Return
         # the full wait; the judge refuses at once when it exceeds its cap.
         match = re.search(r"Resets in ((?:\d+h)?(?:\d+m)?(?:\d+s)?)", text)
         seconds = 0.0

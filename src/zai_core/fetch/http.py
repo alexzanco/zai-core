@@ -14,9 +14,8 @@ from zai_core.fetch.reader import (
     read_body,
 )
 
-# A current Chrome's reduced User-Agent. Servers drop clients claiming a
-# browser years out of date: one small business site resets the stream for any
-# `Chrome/126` and answers `Chrome/141` and later (2026-12-13). Keep the major
+# A current Chrome's reduced User-Agent. Some servers drop clients that claim
+# an outdated browser by resetting the stream. Keep the major
 # version near the Chromium Playwright installs, which is what render mode sends.
 UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
