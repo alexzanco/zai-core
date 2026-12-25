@@ -141,7 +141,8 @@ An Archon `loop_group` provides the mechanics (`max_iterations`,
 a command or prompt node, which carries the `sandbox:` jail settings, followed
 by a bash node that runs the gate; `until_bash` reads that node's verdict.
 [examples/hello-note](examples/hello-note/.archon/workflows/hello-note.yaml) is
-a working instance. Do not use a `loop:` node for a jailed author: Archon
+a working instance of this wiring, although it continues the author's session
+(`context: same`) instead of starting a fresh one. Do not use a `loop:` node for a jailed author: Archon
 ignores `sandbox` on `loop:` nodes. The contract is:
 
 - The gate is one command. All gate logic lives in the CLI. (No Python heredocs in workflow YAML — that is logic trapped in the
