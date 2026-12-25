@@ -19,7 +19,7 @@ from zai_core.fetch.reader import (
     read_body,
 )
 
-# See the 2026-07-18 transport decision: Wix serves sitemap XML to this UA.
+# Wix serves sitemap XML to this User-Agent.
 SITE_USER_AGENT = (
     "Mozilla/5.0 AppleWebKit/537.36 "
     "(KHTML, like Gecko; compatible; Googlebot/2.1; "

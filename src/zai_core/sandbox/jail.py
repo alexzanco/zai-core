@@ -47,8 +47,8 @@ def _pasta_prefix(
     """Build the pasta wrapper that gives the jail outbound-only connectivity.
 
     Fails closed. Falling back to the host namespace when pasta is missing would
-    silently restore exactly the weakness `egress` exists to remove, and a silent
-    downgrade is the failure mode this sandbox has been bitten by repeatedly.
+    silently restore exactly the weakness `egress` exists to remove, and nobody
+    would see it: the run would still succeed.
     """
     binary = getenv(_PASTA_ENV) or shutil.which("pasta")
     if not binary or not Path(binary).is_file():
@@ -64,11 +64,10 @@ def _pasta_prefix(
         # namespace; without this the author regains a route to host services.
         "--no-map-gw",
         # pasta forwards ports between the namespace and the init namespace in
-        # BOTH directions by default (`-t auto`, `-T auto`). `-T auto` is what
-        # made a host-only service on 127.0.0.1 answer inside the jail -- the
-        # first version of this prefix left it on and a jail probe read the
-        # service verbatim. `-t none` is the matching inbound refusal: nothing
-        # the author binds should be reachable from the host either.
+        # BOTH directions by default (`-t auto`, `-T auto`). With `-T auto` a
+        # host-only service on 127.0.0.1 answers inside the jail. `-t none` is
+        # the matching inbound refusal: nothing the author binds should be
+        # reachable from the host either.
         "-t",
         "none",
         # Outbound namespace-loopback -> host-loopback forwarding: none, except
@@ -301,12 +300,9 @@ def _network_filter_prefix(network_class: str) -> list[str]:
 #           Keep it for operator escape hatches, never for an author. It needs
 #           `allow_host_network=True` besides the class name.
 #
-# "egress" exists because "host" was the only way to grant an author network at
-# all, and granting it is mandatory -- the jailed process is agy, which must
-# reach its model API. On 2026-08-07 a discovery author used that opening to
-# fetch candidate sites with raw `urllib.request`, bypassing the broker's budget,
-# provenance, and its `_deny_non_public_host` SSRF guard entirely. A jail probe
-# confirmed the same posture reads host-only loopback services verbatim.
+# An author needs a network to reach its model API. "host" would also let it read
+# host-only loopback services and fetch around the broker's budget, provenance
+# and public-host guard, so "egress" is what a plain grant of network means.
 _NETWORK_CLASSES = frozenset({"none", "egress", "allowlist", "host"})
 # The classes that get their own namespace from pasta.
 _PRIVATE_NETWORK_CLASSES = frozenset({"egress", "allowlist"})
@@ -442,12 +438,12 @@ class AgentExecutionPolicy:
     broker_socket: Path | None = None
     client_path: Path | None = None
     client_name: str = "stage"
-    # Filesystem-only posture: host paths made available to the author's own runtime
-    # (e.g. the agy binary + its ~/.gemini state) so a full agent CLI can execute inside
-    # the jail. These are the deliberate holes in an otherwise deny-all filesystem — the
-    # project tree stays unbound, so source reads (bucket-C) remain impossible. Binding
-    # runtime state and allowing network (network_class="host") is the weaker, operator-
-    # chosen posture: it confines the filesystem but not the network.
+    # Host paths the engine's own runtime needs, bound at the same path: the
+    # capture root that holds the author's private HOME, or a judge's one-shot
+    # folders. Each must lie under /tmp or the user runtime directory, with no
+    # component named in _FORBIDDEN_BIND_NAMES, so the host's `~/.gemini` is
+    # refused. The project tree is not among them. Binds confine the filesystem
+    # only; `network_class` decides what the network reaches.
     runtime_ro_binds: tuple[Path, ...] = ()
     runtime_rw_binds: tuple[Path, ...] = ()
     runtime_env: tuple[tuple[str, str], ...] = ()
@@ -748,8 +744,7 @@ class JailRunner:
 
         Passed as the process environment, never as `--setenv` arguments: argv
         is world-readable in /proc/<pid>/cmdline and runtime_env carries
-        credentials. Nothing is inherited from the caller, which is what
-        `--clearenv` used to guarantee.
+        credentials. Nothing is inherited from the caller.
         """
         env = {"PATH": "/workspace/bin:/usr/bin:/bin"}
         if policy.broker_socket is not None and policy.client_path is not None:

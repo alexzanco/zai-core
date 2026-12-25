@@ -4,6 +4,19 @@ What changed in `zai-core` (named `zanco` before 0.8.0) and when it was proven. 
 incompatible changes; [PUBLIC-API.md](PUBLIC-API.md) has the full interface
 text.
 
+## Unreleased
+
+### Documentation
+
+- ARCHITECTURE.md maps every module and the direction of imports.
+- CONTEXT.md defines the terms the code uses.
+- PLAYBOOK.md marks each rule as enforced by the library or as a convention, and
+  describes `context: same` next to a fresh session, with the trade-off.
+- SECURITY.md matches the code. A commit checks a stored verdict against the
+  artifact's hash; it does not run the checks again.
+- Tests check the module map, the tests the playbook cites, and every relative
+  Markdown link and anchor.
+
 ## 0.12.0 — 2026-12-25
 
 ### Gate, judge and broker

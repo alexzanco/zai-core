@@ -53,7 +53,7 @@ class FetchResult:
     error_kind: str | None
     fetched_at: str
     status_code: int
-    # Added in 0.9.0, all compatible defaults.
+    # The fields below have defaults, so a caller may leave them out.
     final_url: str | None = None  # URL after redirects (the request URL if none)
     rendered: bool = False  # True only when the content came from a Playwright render
     content_type: str | None = None  # response media type, parameters stripped
@@ -178,7 +178,7 @@ def fetch_url(
         raise IoError(
             "fetch-non-2xx",
             f"Fetch failed for {url}: HTTP {fetched.status_code}.",
-            # Added in 0.9.0 so a caller can tell a 404 from a 500 without
+            # So a caller can tell a 404 from a 500 without
             # parsing the message.
             {"status_code": fetched.status_code, "url": url},
         )

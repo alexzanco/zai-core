@@ -57,7 +57,7 @@ _CHARSET_RE = re.compile(r"charset\s*=\s*[\"']?([\w.-]+)", re.IGNORECASE)
 
 # Readability's main-content extraction wins only when it keeps at least this
 # share of the full-page conversion's words; landing pages where the article
-# heuristic over-prunes (observed: 43 of 1681 words) fall back to the baseline.
+# heuristic over-prunes fall back to the baseline.
 MAIN_CONTENT_WORD_RATIO = 0.5
 # Below this many words a page has little chrome to remove, so a main-content
 # result that loses a contact fact is not worth what it saves.
@@ -350,8 +350,8 @@ def _unwrap_forms(html: str) -> str:
 
     A cookie banner goes with its content (see `_is_consent_banner`).
 
-    ASP.NET WebForms puts the whole page inside one form; dropping the form
-    dropped the page, and readability drops forms too.
+    ASP.NET WebForms puts the whole page inside one form, so dropping the form
+    would drop the page, and readability drops forms too.
     """
     if HTMLParser is None or not _FORM_TAG.search(html):
         return html

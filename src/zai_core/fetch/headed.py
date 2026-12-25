@@ -1,4 +1,4 @@
-"""Headed-Chrome fallback for bot walls (issue #6). Off unless a caller opts in.
+"""Headed-Chrome fallback for bot walls. Off unless a caller opts in.
 
 DataDome answers headless Chromium with 403 whatever its User-Agent says. Real
 Chrome, headed, can get the same 403 on its first response, after which the

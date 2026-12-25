@@ -41,9 +41,8 @@ def probe_url(
 ) -> ProbeAnswer:
     """Ask HEAD, then a ranged GET if the server declines or resets HEAD.
 
-    One medical practice site required the fetcher's browser User-Agent. A
-    government site reset HEAD after connecting, but answered GET. A connect
-    failure is never
+    Some sites answer only the fetcher's browser User-Agent. Some reset HEAD
+    after connecting, but answer GET. A connect failure is never
     re-asked as GET because it would only spend another timeout.
 
     ``timeout`` limits each connect and read; ``total_timeout`` limits the whole

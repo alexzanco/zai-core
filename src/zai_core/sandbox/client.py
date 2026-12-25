@@ -22,7 +22,7 @@ def getenv(name: str) -> str | None:
     return os.environ.get(name) or os.environ.get("ZANCO_" + name[len("ZAI_CORE_") :])
 
 
-# Image generation plus read-back can take minutes (observed in a live run).
+# Image generation plus read-back can take minutes.
 BROKER_CLIENT_TIMEOUT_S = 300
 
 
