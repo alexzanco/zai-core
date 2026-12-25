@@ -13,6 +13,10 @@ from typing import Any
 # otherwise reuse (each miss re-runs a paid judge). They are not contract ids.
 _CONTRACT_REVISION = "zanco-verdict.v1"
 _GATE_RUNNER_REVISION = "zanco-gate.v2"
+# How a judge turns a rubric and an artifact into a verdict: prompt, output
+# schema, sample merge and engine invocation. Only llm checks carry it. Bump it
+# when such a change can change a verdict: each is then judged again, once.
+_JUDGE_RUNTIME_REVISION = "judge.v1"
 
 
 def _fingerprint(value: object) -> str:
@@ -70,6 +74,8 @@ def gate_definition_fingerprint(
                 "samples": item.get("samples"),
             }
         )
+        if item["kind"] == "llm":
+            normalized[-1]["judgeRuntime"] = _JUDGE_RUNTIME_REVISION
     return _fingerprint(
         {
             "contractRevision": contract_revision,
