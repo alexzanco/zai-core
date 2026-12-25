@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -55,6 +56,28 @@ def _declared_inputs(
             "input outside the artifact bytes its checks read, or {} if none.",
         )
     return semantic_inputs
+
+
+# How long evaluate() waits for another writer before it gives up on recording a
+# result. The result may be a paid judge's, so this is far longer than SQLite's
+# default.
+_LOCK_WAIT_S = 120.0
+
+
+def _retry_locked(action: Callable[[], object]) -> None:
+    """Run one SQL transaction step, again for as long as the store is locked."""
+    deadline = time.monotonic() + _LOCK_WAIT_S
+    pause = 0.05
+    while True:
+        try:
+            action()
+            return
+        except sqlite3.OperationalError as exc:
+            busy = "locked" in str(exc) or "busy" in str(exc)
+            if not busy or time.monotonic() >= deadline:
+                raise
+        time.sleep(pause)
+        pause = min(pause * 2, 1.0)
 
 
 Verdict = Literal["green", "red", "error"]
@@ -193,7 +216,10 @@ class StageRuntime:
                 item_key=request.item_key,
                 semantic_inputs=inputs,
                 input_projection_revision=request.input_projection_revision,
+                _before_record=self._begin_recording,
             )
+            if not self._conn.in_transaction:
+                self._begin_recording()
             finish_attempt(
                 self._conn,
                 run_id=request.run_id,
@@ -202,7 +228,7 @@ class StageRuntime:
                 status=verdict,
                 item_key=request.item_key,
             )
-            self._conn.commit()
+            _retry_locked(lambda: self._conn.execute("COMMIT"))
         except Exception:
             if self._conn.in_transaction:
                 self._conn.rollback()
@@ -524,6 +550,14 @@ class StageRuntime:
                 stage=request.stage,
                 item_key=request.item_key,
             )
+            # An earlier attempt still running was stranded by a crash or a
+            # failed write. If it is in fact alive, finishing restores it.
+            self._conn.execute(
+                "UPDATE zai_stage_attempts SET status = 'error', finished_at = ?, "
+                "recovery_reason = 'recovered-stranded-attempt' "
+                "WHERE stage_instance_id = ? AND status = 'running'",
+                (datetime.now(UTC).isoformat(), instance),
+            )
             row = self._conn.execute(
                 "SELECT COALESCE(MAX(attempt), 0) AS attempt "
                 "FROM zai_stage_attempts WHERE stage_instance_id = ?",
@@ -546,6 +580,10 @@ class StageRuntime:
             if self._conn.in_transaction:
                 self._conn.rollback()
             raise
+
+    def _begin_recording(self) -> None:
+        """Take the write lock for the result, waiting out other writers."""
+        _retry_locked(lambda: self._conn.execute("BEGIN IMMEDIATE"))
 
     def _terminalize_failed_attempt(
         self, request: StageEvaluationRequest, attempt: int

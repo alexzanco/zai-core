@@ -223,8 +223,10 @@ def finish_attempt(
         conn, run_id=run_id, stage=stage, item_key=item_key, attempt=attempt
     )
     cursor = conn.execute(
-        "UPDATE zai_stage_attempts SET status = ?, finished_at = ? "
-        "WHERE stage_instance_id = ? AND attempt = ?",
+        # An attempt that was recovered as stranded and then finishes was
+        # alive after all, so the recovery note goes.
+        "UPDATE zai_stage_attempts SET status = ?, finished_at = ?, "
+        "recovery_reason = NULL WHERE stage_instance_id = ? AND attempt = ?",
         (status, _now(), instance, attempt),
     )
     if cursor.rowcount == 0:
