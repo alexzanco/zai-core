@@ -304,3 +304,18 @@ def test_fetch_url_fails_when_even_headed_chrome_stays_walled(monkeypatch) -> No
     _wire(monkeypatch, headless=walled, headed_answer=walled)
     with pytest.raises(IoError, match="HTTP 403"):
         core.fetch_url("https://x.test/", headed=ALLOW_X)
+
+
+@pytest.mark.parametrize(
+    ("url", "allowed"),
+    [
+        ("https://www.example.org/x", True),
+        ("https://example.org/x", True),
+        ("https://shop.www.example.org/x", True),
+        ("https://other.example.org/x", False),
+        ("https://www2.example.org/x", False),
+        ("https://org/x", False),
+    ],
+)
+def test_a_www_permission_also_covers_the_bare_domain_only(url, allowed) -> None:
+    assert HeadedFetch.for_url("https://www.example.org/").allows(url) is allowed

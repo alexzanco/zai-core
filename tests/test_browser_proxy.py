@@ -455,3 +455,49 @@ def test_headed_subresources_and_sockets_cannot_reach_a_private_host(
             headed.render_headed(site.url, headed_chrome, scroll=True)
             assert {"/img", "/frame", "/hop"} <= {path for path, _ in site.seen}
         assert private.seen == []
+
+
+@pytest.fixture
+def local_names(monkeypatch) -> None:
+    """Resolve the example names to the local stand-in; the proxy does the lookup."""
+    real = socket.getaddrinfo
+
+    def resolve(host, *args, **kwargs):
+        if str(host).endswith("example.org"):
+            host = PUBLIC
+        return real(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+
+
+@pytest.mark.parametrize(
+    ("start", "target", "allowed"),
+    [
+        ("www.example.org", "example.org", True),
+        ("example.org", "www.example.org", True),
+        ("www.example.org", "other.example.org", False),
+    ],
+)
+def test_headed_redirects_between_www_and_the_bare_domain(
+    headed_chrome, local_names, tmp_path, start, target, allowed
+) -> None:
+    def answer(handler: _Handler) -> None:
+        if handler.headers["Host"].startswith(start):
+            port = handler.server.server_address[1]
+            handler.reply(status=302, Location=f"http://{target}:{port}/there")
+        else:
+            handler.reply(f"<p>{FILLER}</p>")
+
+    with _site(PUBLIC, answer) as site:
+        port = site.server_address[1]
+        url = f"http://{start}:{port}/"
+        policy = HeadedFetch.for_url(url)
+        policy = HeadedFetch(policy.hosts, profile_dir=tmp_path / "profile")
+        if allowed:
+            page = headed.render_headed(url, policy)
+            assert page.final_url == f"http://{target}:{port}/there"
+        else:
+            with pytest.raises(IoError) as raised:
+                headed.render_headed(url, policy)
+            assert raised.value.code == "headed-redirect-not-allowed"
+            assert [path for path, _ in site.seen] == ["/"]

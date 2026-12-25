@@ -38,7 +38,9 @@ if it uses the jail).
   Since 0.11.0 the named hosts also bound the headed window: a redirect or
   script that leads elsewhere is refused before the request is sent
   (`headed-redirect-not-allowed`; `fetch_url` then keeps the headless answer),
-  and popups load nothing. The headed profile is never expired or cleared by the
+  and popups load nothing. A named host covers its subdomains, and a `www.`
+  host also covers the bare domain (`www.example.org` covers `example.org`, not
+  `other.example.org`). The headed profile is never expired or cleared by the
   library: delete its directory to drop its cookies.
   Hiding browser automation is on by default: the browser drops
   `navigator.webdriver` and the "Headless" label in its User-Agent, and

@@ -129,7 +129,8 @@ class HeadedFetch:
     """Permission to escalate a walled render to headed Chrome.
 
     `hosts` are bare domains; each also covers its subdomains
-    (`example.com` covers `www.example.com`, not `evil-example.com`).
+    (`example.com` covers `www.example.com`, not `evil-example.com`). A `www.`
+    host also covers the bare domain, but none of its other subdomains.
     `human_captcha_seconds` > 0 shows a captcha the challenge does not clear on
     the operator's screen and waits that long for them to solve it; it needs a
     real `DISPLAY` and is skipped without one. `profile_dir` defaults to
@@ -180,7 +181,12 @@ class HeadedFetch:
         host = (parts.hostname or "").lower()
         if parts.scheme not in {"http", "https"} or not host:
             return False
-        return any(host == h or host.endswith(f".{h}") for h in self.hosts)
+        return any(
+            # `www.example.com` also names the site at `example.com`, which
+            # sites commonly redirect to; its other subdomains it does not.
+            host == h or host.endswith(f".{h}") or h == f"www.{host}" and "." in host
+            for h in self.hosts
+        )
 
 
 def _chrome_env(display: str) -> dict[str, str]:

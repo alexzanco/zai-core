@@ -28,7 +28,8 @@ Malformed input and site discovery:
 Browser:
 
 - Headed Chrome stays on the hosts its permission names, redirects and scripts
-  included, and popups load nothing.
+  included, and popups load nothing. A permission for a `www.` host also covers
+  the bare domain.
 - `playwright-stealth` is now applied to the page; the earlier call did nothing.
   It uses the browser's real platform and leaves languages, WebGL and
   `userAgentData` as they are.
