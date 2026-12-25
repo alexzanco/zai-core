@@ -271,6 +271,12 @@ class _Job:
         for check in self.checks:
             if not callable(check):
                 raise ValidationError("invalid-check", f"{check!r} is not a function.")
+        for check in self.checks:
+            for name in getattr(check, "inputs_needed", ()):
+                if name not in self.inputs:
+                    raise ValidationError(
+                        "unknown-input", f"A check reads input {name!r}: pass it."
+                    )
         if not self.checks:
             raise ValidationError(
                 "checks-required", "Without a check or a judge nothing is gated."

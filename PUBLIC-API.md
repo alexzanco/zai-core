@@ -66,6 +66,10 @@ names.
 
 `write_bytes_atomic`, `write_text_atomic`
 
+### `zai_core.checks` (experimental)
+
+`links_reachable`, `numbers_in`, `quotes_in`, `schema`
+
 ### `zai_core.cli`
 
 `ModuleCapability`, `StageAdapter`, `StageBinding`

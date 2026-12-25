@@ -55,6 +55,7 @@ _SUBMODULES = frozenset(
     {
         "adapters",
         "atomic",
+        "checks",
         "judge",
         "light",
         "netguard",
