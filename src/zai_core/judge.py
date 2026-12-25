@@ -26,7 +26,7 @@ from zai_core.adapters import (
 )
 from zai_core.gate import Reason
 from zai_core.rubric import Rubric
-from zai_core.sandbox.jail import AgentExecutionPolicy, PolicyError
+from zai_core.sandbox.jail import AgentExecutionPolicy, PolicyError, user_runtime_dir
 from zai_core.sandbox.relay import credential_relay, relay_env
 from zai_core.state._ledger import read_artifact_bytes
 
@@ -67,6 +67,33 @@ JUDGE_ENGINE_RETRY_WAIT_S = 5.0
 _sleep = time.sleep
 MAX_ENGINE_META_VALUE_BYTES = 4 * 1024
 MIN_USEFUL_SOURCE_BYTES = 512
+# How long the gate keeps a judge call's prompt and raw output for inspection.
+JUDGE_WORKDIR_RETENTION_S = 7 * 24 * 3600
+_WORKDIR_PREFIX = "zai-core-judge-"
+
+
+def _judge_base() -> str:
+    """Where judge folders go: the user's runtime dir, else `/tmp`.
+
+    Not `TMPDIR`: the jail binds read-write only under these two.
+    """
+    runtime = user_runtime_dir()
+    return str(runtime) if runtime is not None and runtime.is_dir() else "/tmp"
+
+
+def _remove_old_workdirs(base: str) -> None:
+    """Drop this user's judge folders older than the retention; best effort."""
+    cutoff = time.time() - JUDGE_WORKDIR_RETENTION_S
+    with contextlib.suppress(OSError), os.scandir(base) as entries:
+        for entry in entries:
+            if not entry.name.startswith(_WORKDIR_PREFIX):
+                continue
+            with contextlib.suppress(OSError):
+                if not entry.is_dir(follow_symlinks=False):
+                    continue
+                info = entry.stat(follow_symlinks=False)
+                if info.st_uid == os.getuid() and info.st_mtime < cutoff:
+                    shutil.rmtree(entry.path, ignore_errors=True)
 
 
 def judge_output_schema(codes: Sequence[str]) -> dict[str, object]:
@@ -658,7 +685,9 @@ def _run_attempts(
     prompt_path = judge_dir / f"{rubric.id}-prompt.md"
     output_schema = judge_output_schema(rubric.codes)
     with (
-        tempfile.TemporaryDirectory(prefix="zai-core-judge-runtime-") as runtime_dir,
+        tempfile.TemporaryDirectory(
+            prefix=f"{_WORKDIR_PREFIX}runtime-", dir=_judge_base()
+        ) as runtime_dir,
         contextlib.ExitStack() as relays,
     ):
         runtime_binds, runtime_env = _judge_runtime(prereq, Path(runtime_dir))

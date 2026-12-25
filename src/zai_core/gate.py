@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 import sqlite3
 import tempfile
@@ -120,15 +119,14 @@ def judge_check(
     return _judge_check(rubric, upstream_docs_fn)
 
 
-def _judge_base() -> str | None:
-    """Per-user runtime dir when there is one, else the default temp dir."""
-    runtime = os.environ.get("XDG_RUNTIME_DIR", "")
-    return runtime if runtime and os.path.isdir(runtime) else None
-
-
 def _judge_check(rubric: Rubric, upstream_docs_fn: UpstreamDocsFn | None) -> CheckFn:
     """Build a check from an already-loaded rubric to avoid duplicate reads."""
-    from zai_core.judge import run_judge
+    from zai_core.judge import (
+        _WORKDIR_PREFIX,
+        _judge_base,
+        _remove_old_workdirs,
+        run_judge,
+    )
 
     def prepare(ctx: dict[str, object]) -> Callable[[], object]:
         # Upstream docs may read the consumer's store (a thread-bound SQLite
@@ -150,12 +148,15 @@ def _judge_check(rubric: Rubric, upstream_docs_fn: UpstreamDocsFn | None) -> Che
 
         # The judge's prompt and raw output never go next to the artifact: that
         # directory is often author-writable and author-readable. A fresh
-        # private directory (0700) per call, kept for inspection.
+        # private directory (0700) per call, kept for inspection until a later
+        # call finds it older than JUDGE_WORKDIR_RETENTION_S.
         def call() -> object:
+            base = _judge_base()
+            _remove_old_workdirs(base)
             workdir = (
                 Path(
                     tempfile.mkdtemp(
-                        prefix=f"zai-core-judge-{rubric.id}-", dir=_judge_base()
+                        prefix=f"{_WORKDIR_PREFIX}{rubric.id}-", dir=base
                     )
                 )
                 / rubric.id

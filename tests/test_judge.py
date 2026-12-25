@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 import shutil
 import socket
 import subprocess
 import threading
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -20,8 +22,10 @@ from zai_core.adapters import (
     ClaudeCliAdapter,
     EngineResult,
 )
+from zai_core.gate import _judge_check
 from zai_core.judge import (
     JUDGE_TIMEOUT_S,
+    JUDGE_WORKDIR_RETENTION_S,
     MAX_ENGINE_META_VALUE_BYTES,
     JudgeOutcome,
     JudgeSourceDoc,
@@ -32,7 +36,7 @@ from zai_core.judge import (
     run_judge,
 )
 from zai_core.rubric import Rubric
-from zai_core.sandbox.jail import JailRunner
+from zai_core.sandbox.jail import JailRunner, runtime_bind_parents
 
 
 class FakeAdapter:
@@ -1646,3 +1650,58 @@ def _judged_meta(tmp_path, requested: str, reported: list[str]) -> dict[str, obj
     return run_judge(
         rubric, artifact, [], tmp_path / "work", {"fake": adapter}
     ).judge_meta
+
+
+@pytest.mark.parametrize("runtime_dir", ["set", "unset"])
+def test_judge_folders_ignore_tmpdir(tmp_path, monkeypatch, runtime_dir) -> None:
+    """A TMPDIR on disk is outside what the jail may bind read-write."""
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.setattr("tempfile.tempdir", str(elsewhere))
+    if runtime_dir == "unset":
+        monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    artifact = tmp_path / "artifact.md"
+    artifact.write_text("draft")
+    adapter = FakeAdapter([("ok", {"status": "pass", "reasons": []})])
+    outcome = run_judge(
+        _rubric(tmp_path), artifact, [], tmp_path / "work", {"fake": adapter}
+    )
+    assert outcome.status == "pass"
+    policy = adapter.requests[0].execution_policy
+    allowed = runtime_bind_parents()
+    for bind in policy.runtime_rw_binds:
+        assert any(bind.resolve().is_relative_to(parent) for parent in allowed), bind
+
+
+def test_old_judge_work_folders_are_removed_by_age(tmp_path, monkeypatch) -> None:
+    base = tmp_path / "runtime"
+    base.mkdir()
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(base))
+    old = base / "zai-core-judge-honesty-old"
+    fresh = base / "zai-core-judge-honesty-new"
+    other = base / "somebody-elses-folder"
+    for folder in (old, fresh, other):
+        (folder / "honesty").mkdir(parents=True)
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    (victim / "keep").write_text("keep")
+    link = base / "zai-core-judge-link"
+    link.symlink_to(victim)
+    past = time.time() - JUDGE_WORKDIR_RETENTION_S - 60
+    for folder in (old, other, victim):
+        os.utime(folder, (past, past))
+    os.utime(link, (past, past), follow_symlinks=False)
+    monkeypatch.setattr(
+        "zai_core.judge.run_judge",
+        lambda *_a, **_k: JudgeOutcome("pass", (), {}),
+    )
+    artifact = tmp_path / "artifact.md"
+    artifact.write_text("draft")
+
+    _judge_check(_rubric(tmp_path), None)(b"draft", {"artifact_path": artifact})
+
+    assert not old.exists()
+    assert fresh.exists() and other.exists()
+    assert (victim / "keep").exists()
+    created = set(base.glob("zai-core-judge-honesty-*")) - {fresh}
+    assert len(created) == 1
