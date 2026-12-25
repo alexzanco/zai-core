@@ -185,8 +185,9 @@ ignores `sandbox` on `loop:` nodes. The contract is:
   deterministic-green.
 - **Judge authentication:** judges authenticate from a file, never from the
   session bus. The jailed `antigravity` judge gets a copy of the host's
-  `~/.gemini/antigravity-cli/antigravity-oauth-token` in its private HOME (log
-  into AGY on the host first); the rest of `~/.gemini` is not mounted. The
+  `~/.gemini/antigravity-cli/antigravity-oauth-token`, or of AGY 1.6's
+  `antigravity-oauth-token-unified` when that file is missing, in its private
+  HOME (log into AGY on the host first); the rest of `~/.gemini` is not mounted. The
   `claude` judge reads a `claude setup-token` token from
   `~/.config/claude/oauth-token`, or `CLAUDE_OAUTH_TOKEN_FILE` /
   `CLAUDE_CODE_OAUTH_TOKEN` when set. After `zai-core setup` it uses the stored

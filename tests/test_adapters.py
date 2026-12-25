@@ -106,6 +106,24 @@ def test_antigravity_prerequisites_refuse_without_token_file(
     assert prereqs.refusal is not None
 
 
+def test_antigravity_prerequisites_accept_the_unified_login(
+    tmp_path, monkeypatch
+) -> None:
+    unified = (
+        tmp_path / ".gemini" / "antigravity-cli" / "antigravity-oauth-token-unified"
+    )
+    unified.parent.mkdir(parents=True)
+    unified.write_text("{}")
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+    assert AntigravityAdapter().prerequisites().detail == "ok"
+
+    # A symlinked login stays refused under either name.
+    unified.rename(tmp_path / "elsewhere")
+    unified.symlink_to(tmp_path / "elsewhere")
+    assert AntigravityAdapter().prerequisites().detail == "missing-token"
+
+
 def test_antigravity_prerequisites_never_pass_the_session_bus(
     tmp_path, monkeypatch
 ) -> None:

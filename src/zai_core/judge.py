@@ -22,6 +22,7 @@ from zai_core.adapters import (
     EngineAdapter,
     EngineRequest,
     EngineResult,
+    _antigravity_token_file,
 )
 from zai_core.gate import Reason
 from zai_core.rubric import Rubric
@@ -501,10 +502,10 @@ def _judge_runtime(
     # transcripts and caches) and never pass the session bus (see
     # AntigravityAdapter.prerequisites).
     if prereq.channel == "token-file":
-        token_source = (
-            Path.home() / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
-        )
+        token_source = _antigravity_token_file()
         if token_source.is_file() and not token_source.is_symlink():
+            # AGY 1.6 reads the legacy name in a fresh HOME and migrates it, so
+            # the destination stays the same whichever host file is the source.
             token_destination = (
                 judge_home / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
             )
@@ -892,6 +893,7 @@ def _agreed_samples(
     advisory = set(rubric.advisory_codes)
     first, others = outcomes[0], outcomes[1:]
     reasons: list[Reason] = []
+
     def add_sample(found: Sequence[Reason]) -> None:
         """Append what earlier samples did not report; blocking beats advisory."""
         earlier = len(reasons)

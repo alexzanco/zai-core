@@ -170,8 +170,17 @@ def _safe_write_text(path: Path, text: str) -> None:
 
 
 def _antigravity_token_file() -> Path:
-    """The host file AGY keeps its OAuth credential in."""
-    return Path.home() / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
+    """The host file AGY keeps its OAuth credential in.
+
+    AGY 1.6 moves the login to ``antigravity-oauth-token-unified`` and removes
+    the legacy file. The legacy name wins while it exists, and it is the one
+    named when neither does.
+    """
+    legacy = Path.home() / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
+    if legacy.exists() or legacy.is_symlink():
+        return legacy
+    unified = legacy.with_name("antigravity-oauth-token-unified")
+    return unified if unified.exists() or unified.is_symlink() else legacy
 
 
 QUOTA_MAX_WAIT_S = 120.0

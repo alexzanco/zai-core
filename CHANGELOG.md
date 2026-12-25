@@ -4,6 +4,13 @@ What changed in `zai-core` (named `zanco` before 0.8.0) and when it was proven. 
 incompatible changes; [PUBLIC-API.md](PUBLIC-API.md) has the full interface
 text.
 
+## 0.10.2 — 2026-12-25
+
+- Antigravity judges work with AGY 1.6, which keeps its login in
+  `antigravity-oauth-token-unified` and removes the old file. Until now every such
+  judge was refused with `JUDGE_ENGINE_UNAUTHENTICATED`. The old file is still used
+  first when it exists.
+
 ## 0.10.1 — 2026-12-25
 
 Security fixes. Upgrade if you fetch URLs you do not control.
