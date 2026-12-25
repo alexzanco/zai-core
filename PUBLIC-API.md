@@ -64,7 +64,9 @@ if it uses the jail).
   `VerdictRecord`, `SINGLETON_ITEM_KEY`, `RestrictedWriter`, and
   `ensure_state_schema`. `StageRuntime.verdict_history` returns raw per-verdict
   reports, newest first and optionally since a timestamp, for loop control
-  that must count repetitions `report()`'s lineage deduplicates.
+  that must count repetitions `report()`'s lineage deduplicates. "Newest" is
+  the order of recording, not of the clock, and that order also decides which
+  verdict a commit obeys. `since` must carry a UTC offset (0.10.0).
   `StageEvaluationRequest`, `StageCommitRequest` and the CLI `StageBinding`
   require `semantic_inputs` (0.5.0, incompatible): a digest for every input
   outside the artifact bytes the checks read, or `{}` to declare there are
