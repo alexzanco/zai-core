@@ -194,3 +194,12 @@ def test_allow_unsafe_judge_is_an_explicit_boolean(tmp_path) -> None:
         with pytest.raises(ValidationError) as refused:
             load_rubric(path)
         assert refused.value.code == "invalid-rubric-allow-unsafe-judge"
+
+
+@pytest.mark.parametrize("body", ["", "\n\n", "   \n\t\n"])
+def test_refuses_a_rubric_with_no_instructions(tmp_path, body) -> None:
+    path, _ = _write(tmp_path)
+    path.write_text(path.read_text().replace("Judge the evidence.\n", body))
+    with pytest.raises(ValidationError) as raised:
+        load_rubric(path)
+    assert raised.value.code == "invalid-rubric"

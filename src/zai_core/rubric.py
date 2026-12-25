@@ -234,6 +234,10 @@ def load_rubric(path: str | Path) -> Rubric:
             "Rubric allowUnsafeJudge must be true or false.",
             valid_values=["true", "false"],
         )
+    if not body.strip():
+        raise ValidationError(
+            "invalid-rubric", "Rubric body is empty: the judge needs instructions."
+        )
     return Rubric(
         id=rubric_id,
         description=str(values["description"]),
