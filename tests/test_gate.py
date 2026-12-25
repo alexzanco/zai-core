@@ -2,14 +2,16 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 import schema_subset
 from zai_core.errors import ValidationError
-from zai_core.gate import NamedCheck, judge_check, run_gate
+from zai_core.gate import NamedCheck, judge_check, judge_named_check, run_gate
 from zai_core.judge import JudgeOutcome
+from zai_core.rubric import load_rubric
 from zai_core.state import ensure_state_schema, open_run
 
 
@@ -415,3 +417,71 @@ def test_an_unknown_judge_status_is_an_error_never_green(tmp_path, status) -> No
     assert verdict == "error"
     assert report["checks"][0]["status"] == "error"
     assert "Unknown judge status" in report["checks"][0]["reasons"][0]["message"]
+
+
+def _write_rubric(path: Path, body: str, model: str = "model-a") -> Path:
+    path.write_text(
+        "---\ncontractVersion: zai-rubric.v1\nid: honesty\ndescription: test\n"
+        f"provider: claude\nmodel: {model}\neffort: low\ncodes: [FALSE_CLAIM]\n"
+        f"earnedBy: DECISIONS.md#2026-07-29\n---\n{body}\n"
+    )
+    return path
+
+
+def _by_hand(rubric: Path) -> NamedCheck:
+    return NamedCheck("honesty", "llm", judge_check(rubric))
+
+
+def _by_loaded_rubric(rubric: Path) -> NamedCheck:
+    return NamedCheck("honesty", "llm", judge_check(load_rubric(rubric)))
+
+
+def _by_name(rubric: Path) -> NamedCheck:
+    return judge_named_check(rubric, fixture_ref="tests/test_gate.py")
+
+
+@pytest.mark.parametrize("build", [_by_hand, _by_loaded_rubric, _by_name])
+def test_stored_verdict_is_reused_until_the_rubric_or_model_changes(
+    tmp_path, monkeypatch, build
+) -> None:
+    rubric = _write_rubric(tmp_path / "honesty.md", "Judge.")
+    calls: list[str] = []
+
+    def fake_run_judge(loaded, *_args, **_kwargs) -> JudgeOutcome:
+        calls.append(loaded.model)
+        return JudgeOutcome("pass", (), {})
+
+    monkeypatch.setattr("zai_core.judge.run_judge", fake_run_judge)
+    conn = _conn()
+    artifact = tmp_path / "artifact.json"
+    artifact.write_bytes(b"{}")
+
+    def run() -> None:
+        run_gate(
+            conn,
+            module="test-module",
+            stage="curate",
+            run_id="run-1",
+            attempt=1,
+            artifact_path=artifact,
+            checks=[build(rubric)],
+        )
+
+    run()
+    run()
+    assert calls == ["model-a"]
+    _write_rubric(rubric, "Judge strictly.")
+    run()
+    assert calls == ["model-a", "model-a"]
+    _write_rubric(rubric, "Judge strictly.", model="model-b")
+    run()
+    assert calls == ["model-a", "model-a", "model-b"]
+    run()
+    assert len(calls) == 3
+
+
+def test_a_swapped_judge_function_brings_its_own_identity(tmp_path) -> None:
+    first = _by_name(_write_rubric(tmp_path / "honesty.md", "Judge."))
+    other = load_rubric(tmp_path / "honesty.md")
+    swapped = replace(first, fn=judge_check(replace(other, model="model-b")))
+    assert (swapped.model, swapped.rubric_hash) == ("model-b", first.rubric_hash)

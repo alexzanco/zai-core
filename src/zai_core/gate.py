@@ -31,6 +31,7 @@ from zai_core.state.fingerprint import (
 
 if TYPE_CHECKING:
     from zai_core.judge import JudgeSourceDoc
+    from zai_core.rubric import Rubric
 
 Reason = dict[str, str]
 CheckFn = Callable[[bytes, dict[str, object]], object]
@@ -55,6 +56,11 @@ class NamedCheck:
     samples: int | None = None
 
     def __post_init__(self) -> None:
+        # A judge function knows which rubric and model it runs. What it says
+        # wins over the fields, so `replace(check, fn=...)` cannot keep the
+        # identity of the judge it replaced.
+        for name, value in getattr(self.fn, "rubric_identity", {}).items():
+            object.__setattr__(self, name, value)
         if not self.id:
             raise ValidationError("invalid-check-id", "Check id cannot be empty.")
         if self.kind not in {"deterministic", "llm"}:
@@ -91,13 +97,20 @@ class CheckOutcome:
 
 
 def judge_check(
-    rubric_path: str | Path,
+    rubric: str | Path | Rubric,
     upstream_docs_fn: UpstreamDocsFn | None = None,
 ) -> CheckFn:
-    """Build a gate check backed by an earned rubric judge."""
-    from zai_core.rubric import load_rubric
+    """Build a gate check backed by an earned rubric judge.
 
-    rubric = load_rubric(rubric_path)
+    `rubric` is a rubric file or a loaded `Rubric` (for one with a field
+    replaced, such as the model). The returned function carries the rubric's
+    hash, provider, model, effort and samples, which `NamedCheck` takes over, so
+    a stored verdict is not reused after any of them changes.
+    """
+    from zai_core.rubric import Rubric, load_rubric
+
+    if not isinstance(rubric, Rubric):
+        rubric = load_rubric(rubric)
     if rubric.provider not in ADAPTERS:
         raise ValidationError(
             "invalid-rubric-provider",
@@ -113,7 +126,7 @@ def _judge_base() -> str | None:
     return runtime if runtime and os.path.isdir(runtime) else None
 
 
-def _judge_check(rubric: object, upstream_docs_fn: UpstreamDocsFn | None) -> CheckFn:
+def _judge_check(rubric: Rubric, upstream_docs_fn: UpstreamDocsFn | None) -> CheckFn:
     """Build a check from an already-loaded rubric to avoid duplicate reads."""
     from zai_core.judge import run_judge
 
@@ -163,6 +176,13 @@ def _judge_check(rubric: object, upstream_docs_fn: UpstreamDocsFn | None) -> Che
         return prepare(ctx)()
 
     check.prepare = prepare  # type: ignore[attr-defined]
+    check.rubric_identity = {  # type: ignore[attr-defined]
+        "rubric_hash": rubric.file_hash,
+        "provider": rubric.provider,
+        "model": rubric.model,
+        "effort": rubric.effort,
+        "samples": rubric.samples,
+    }
     return check
 
 
