@@ -14,6 +14,7 @@ silently in production. `closed_schema_violations` is the structural check
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Literal
 
@@ -122,6 +123,39 @@ BUILTIN_RESULTS: Mapping[str, type[BaseModel]] = {
 }
 
 
+# Reasons whose message is text from an exception or the engine: host paths and
+# other internals the author has no business reading.
+_INTERNAL_CODES = frozenset(
+    {
+        "CHECK_EXECUTION_ERROR",
+        "JUDGE_EXECUTION_ERROR",
+        "JUDGE_ENGINE_UNAUTHENTICATED",
+        "JUDGE_UNSAFE_WORKDIR",
+    }
+)
+_RAISED = re.compile(r"(Check .+? raised [A-Za-z_]\w*):")
+
+
+def _author_reasons(reasons: object, check_id: object = None) -> object:
+    """Keep the check id and error type of an internal error, drop its text."""
+    if not isinstance(reasons, list):
+        return reasons
+    result = []
+    for reason in reasons:
+        if isinstance(reason, Mapping) and reason.get("code") in _INTERNAL_CODES:
+            code = str(reason["code"])
+            raised = _RAISED.match(str(reason.get("message", "")))
+            subject = "A check" if check_id is None else f"Check {check_id!r}"
+            message = (
+                f"{raised.group(1)}."
+                if code == "CHECK_EXECUTION_ERROR" and raised
+                else f"{subject} could not run ({code})."
+            )
+            reason = {"code": code, "message": message}
+        result.append(reason)
+    return result
+
+
 def gate_feedback(report: Mapping[str, object]) -> dict[str, object]:
     """Project a `zai-verdict.v1` report onto `GateFeedback`.
 
@@ -141,7 +175,7 @@ def gate_feedback(report: Mapping[str, object]) -> dict[str, object]:
             {
                 "id": check.get("id"),
                 "status": check.get("status"),
-                "reasons": check.get("reasons"),
+                "reasons": _author_reasons(check.get("reasons"), check.get("id")),
             }
             for check in checks
             if check.get("status") in {"fail", "error"}
@@ -166,6 +200,14 @@ def report_feedback(report: Mapping[str, object]) -> dict[str, object]:
         for verdict in (verdicts if isinstance(verdicts, list) else [])
         if isinstance(verdict, Mapping)
     ]
+    lineage = projected.get("verdictLineage")
+    if isinstance(lineage, list):
+        projected["verdictLineage"] = [
+            {**entry, "reasons": _author_reasons(entry.get("reasons"))}
+            if isinstance(entry, Mapping)
+            else entry
+            for entry in lineage
+        ]
     return projected
 
 
