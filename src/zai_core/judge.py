@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
+from zai_core._agy import APP_DIR, TOKEN_NAME
 from zai_core.adapters import (
     ADAPTERS,
     QUOTA_MAX_WAIT_S,
@@ -506,9 +507,7 @@ def _judge_runtime(
         if token_source.is_file() and not token_source.is_symlink():
             # AGY 1.6 reads the legacy name in a fresh HOME and migrates it, so
             # the destination stays the same whichever host file is the source.
-            token_destination = (
-                judge_home / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
-            )
+            token_destination = judge_home / APP_DIR / TOKEN_NAME
             token_destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             shutil.copyfile(token_source, token_destination)
             os.chmod(token_destination, 0o600)
