@@ -10,6 +10,7 @@ from zai_core.site.clusters import bucket_urls_by_cluster, detect_hot_paths
 from zai_core.site.feeds import discover_feed_urls
 from zai_core.site.health import classify_sitemap_health
 from zai_core.site.models import DiscoveredUrl, SiteDiscovery, SiteInspection
+from zai_core.site.pacing import paced_fetcher
 from zai_core.site.robots import fetch_robots
 from zai_core.site.sitemap import MAX_TOTAL_URLS, bfs_discover, walk_sitemaps
 from zai_core.site.transport import (
@@ -30,7 +31,10 @@ def inspect_site(
     xml_fetcher: XmlFetcher | None = default_xml_fetcher,
     resolve_redirects: bool = True,
     resolve_url: UrlResolver = default_resolve_base_url,
+    per_host_limit: int = 1,
+    request_delay: float = 0.0,
 ) -> SiteInspection:
+    fetch_text = paced_fetcher(fetch_text, per_host_limit, request_delay)
     base_url = normalize_base_url(url)
     resolved_url, challenge_vendor = (
         resolve_url(base_url) if resolve_redirects else (base_url, None)
@@ -73,6 +77,8 @@ def discover_site(
     seeds: tuple[str, ...] | list[str] = (),
     fetch_text: TextFetcher = default_fetch_text,
     xml_fetcher: XmlFetcher | None = default_xml_fetcher,
+    per_host_limit: int = 1,
+    request_delay: float = 0.0,
 ) -> SiteDiscovery:
     if limit <= 0:
         raise ValidationError(
@@ -80,6 +86,7 @@ def discover_site(
             "--limit must be greater than zero. Example: zfetch site discover "
             "https://example.com --limit 500.",
         )
+    fetch_text = paced_fetcher(fetch_text, per_host_limit, request_delay)
     base_url = normalize_base_url(url)
     base_netloc = urlparse(base_url).netloc
     robots, _parser = fetch_robots(base_url, fetch_text=fetch_text)

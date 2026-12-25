@@ -36,16 +36,26 @@ def _unavailable_error(message: str) -> IoError:
 
 # Chromium's own automation self-identification. Headless Chromium announces
 # itself twice: `HeadlessChrome/<version>` in the User-Agent header and
-# `navigator.webdriver === true` in the DOM. `playwright_stealth` is applied
-# to look like the browser a visitor uses, but at 2.0.3 it patches neither, so
-# the disguise never held: one government site (F5 TSPD) resets the socket on the
-# header alone, and with the header fixed its JS challenge reads `webdriver`
-# and serves a 19-word shell for good. The visitor sees the page; the fetch
-# should see what the visitor sees. The version in the User-Agent stays the
-# real one — only the "Headless" self-label is dropped.
+# `navigator.webdriver === true` in the DOM. One government site (F5 TSPD)
+# resets the socket on the header alone, and with the header fixed its JS
+# challenge reads `webdriver` and serves a 19-word shell for good. The launch
+# flag and the User-Agent below answer both. The visitor sees the page; the
+# fetch should see what the visitor sees. The version in the User-Agent stays
+# the real one; only the "Headless" self-label is dropped. `playwright_stealth`
+# adds what headless Chromium lacks in the DOM (plugins, `window.chrome`).
 _LAUNCH_ARGS = ("--disable-blink-features=AutomationControlled",)
 _HEADLESS_UA_TOKEN = "HeadlessChrome/"
 _VISITOR_UA_TOKEN = "Chrome/"
+_HIDE_AUTOMATION_ENV = "ZAI_CORE_FETCH_HIDE_AUTOMATION"
+
+
+def automation_hidden() -> bool:
+    """The browser poses as a visitor's unless the operator switched that off."""
+    return os.environ.get(_HIDE_AUTOMATION_ENV, "").strip().lower() != "off"
+
+
+def launch_args() -> tuple[str, ...]:
+    return _LAUNCH_ARGS if automation_hidden() else ()
 
 
 def visitor_user_agent(default_user_agent: str) -> str:
@@ -101,7 +111,7 @@ def _launch(playwright, proxy: BrowserProxy):
     try:
         return playwright.chromium.launch(
             headless=True,
-            args=[*_LAUNCH_ARGS, *proxy.chromium_args],
+            args=[*launch_args(), *proxy.chromium_args],
             chromium_sandbox=sandbox_enabled(),
             env=browser_env(),
         )
@@ -149,15 +159,20 @@ def guard_public_hosts(context) -> None:
     context.route("**/*", check)
 
 
-def _new_visitor_page(browser, stealth):
+def _new_visitor_page(browser, stealth_class):
     """Open a page in a context whose header UA matches the visitor's browser.
 
     The context user agent is fixed at creation, and Chromium only reveals its
     default through a live page, so a throwaway page reads it first.
     """
+    if not automation_hidden():
+        context = browser.new_context(service_workers="block")
+        guard_public_hosts(context)
+        return context.new_page()
     probe = browser.new_page()
     try:
         default_ua = probe.evaluate("navigator.userAgent")
+        platform = probe.evaluate("navigator.platform")
     finally:
         probe.close()
     context = browser.new_context(
@@ -165,7 +180,18 @@ def _new_visitor_page(browser, stealth):
     )
     guard_public_hosts(context)
     page = context.new_page()
-    stealth.use_sync(page)
+    stealth_class(
+        # Keep what the browser says about itself where the package would
+        # contradict it: its defaults are Windows, two languages and a macOS
+        # graphics card.
+        navigator_platform_override=platform,
+        navigator_languages=False,
+        navigator_languages_override=None,
+        webgl_vendor=False,
+        # Would name "Google Chrome" while the `sec-ch-ua` request header still
+        # names "HeadlessChrome".
+        navigator_user_agent_data=False,
+    ).apply_stealth_sync(page)
     return page
 
 
@@ -266,7 +292,7 @@ def render(
         try:
             playwright = sync_playwright().start()
             browser = _launch(playwright, proxy)
-            page = _new_visitor_page(browser, Stealth())
+            page = _new_visitor_page(browser, Stealth)
             response = page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
             try:
                 page.wait_for_load_state("load", timeout=min(timeout_ms, 10_000))
@@ -367,7 +393,7 @@ def fetch_xml(url: str, *, timeout_ms: int = 30_000) -> tuple[int, str | None]:
         try:
             playwright = sync_playwright().start()
             browser = _launch(playwright, proxy)
-            page = _new_visitor_page(browser, Stealth())
+            page = _new_visitor_page(browser, Stealth)
             response = page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
             response = _settle_document_response(
                 page, response, timeout_ms=_THIN_PAGE_SETTLE_MS

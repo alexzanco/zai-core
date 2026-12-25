@@ -1597,6 +1597,7 @@ dependencies = [
 
 [package.optional-dependencies]
 fetch = [
+    { name = "idna" },
     { name = "markitdown" },
     { name = "pdfminer-six" },
     { name = "pdfplumber" },
@@ -1622,6 +1623,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "httpx" },
+    { name = "idna", marker = "extra == 'fetch'" },
     { name = "markitdown", marker = "extra == 'fetch'" },
     { name = "pdfminer-six", marker = "extra == 'fetch'" },
     { name = "pdfplumber", marker = "extra == 'fetch'" },

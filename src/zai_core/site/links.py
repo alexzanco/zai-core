@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, urldefrag, urljoin, urlparse
 from selectolax.parser import HTMLParser, Node
 
 from zai_core.site.models import LinkCandidate
+from zai_core.site.url import host_key
 
 CandidateKind = Literal["subdomain", "social", "external", "contact"]
 SourceZone = Literal["nav", "footer", "body", "header"]
@@ -205,10 +206,15 @@ def extract_link_candidates(
 ) -> list[LinkCandidate]:
     if not html.strip():
         return []
-    base_host = urlparse(base_url).netloc.lower()
-    if not base_host:
+    try:
+        base = urlparse(base_url)
+        base_host = base.netloc.lower()
+        if not base_host:
+            return []
+        own_host = host_key(base, base.scheme)
+        root_host, site_hosts = _site_hosts(host_key(base, base.scheme))
+    except ValueError:
         return []
-    root_host, site_hosts = _site_hosts(base_host)
     deduped: dict[
         tuple[
             CandidateKind,
@@ -247,12 +253,16 @@ def extract_link_candidates(
                     contact_email,
                 )
             continue
-        absolute = _canonicalize_href(href, base_url)
-        if not absolute:
-            continue
-        parsed = urlparse(absolute)
+        try:
+            absolute = _canonicalize_href(href, base_url)
+            if not absolute:
+                continue
+            parsed = urlparse(absolute)
+            comparable = host_key(parsed, parsed.scheme)
+        except ValueError:
+            continue  # one malformed link costs only itself
         host = parsed.netloc.lower()
-        if host in site_hosts:
+        if host in site_hosts or comparable == own_host:
             continue
         zone = _extract_zone(link)
         handle = None

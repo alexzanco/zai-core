@@ -9,6 +9,8 @@ from __future__ import annotations
 import base64
 import hashlib
 import http.client
+import json
+import shutil
 import socket
 import threading
 import time
@@ -20,7 +22,7 @@ import pytest
 
 import zai_core.netguard as netguard
 from zai_core.errors import IoError
-from zai_core.fetch import playwright_provider
+from zai_core.fetch import HeadedFetch, headed, playwright_provider
 from zai_core.fetch.browser_proxy import BrowserProxy
 
 PUBLIC = "127.0.0.2"
@@ -291,3 +293,211 @@ def test_a_public_websocket_still_works(chromium) -> None:
     with _site(PUBLIC, answer) as site:
         page = playwright_provider.render(site.url, scroll=True, scroll_steps=2)
     assert "ws-answer" in page.html
+
+
+# --- what a page sees of the browser ------------------------------------------
+
+REPORT = (
+    f"<p>{FILLER}</p><pre></pre><script>var n = navigator;"
+    "document.querySelector('pre').textContent = JSON.stringify({"
+    "webdriver: n.webdriver, ua: n.userAgent, platform: n.platform,"
+    "languages: n.languages, plugins: n.plugins.length,"
+    "chrome: typeof window.chrome, data: n.userAgentData.platform,"
+    "brands: n.userAgentData.brands.map(b => b.brand)})</script>"
+)
+
+
+def _what_the_page_sees() -> tuple[dict, dict]:
+    with _site(PUBLIC, lambda h: h.reply(REPORT)) as site:
+        html = playwright_provider.render(site.url).html
+        headers = {name.lower(): value for name, value in site.seen[0][1].items()}
+    return json.loads(html.split("<pre>")[1].split("</pre>")[0]), headers
+
+
+def test_automation_is_hidden_by_default(chromium, monkeypatch) -> None:
+    monkeypatch.delenv("ZAI_CORE_FETCH_HIDE_AUTOMATION", raising=False)
+    seen, headers = _what_the_page_sees()
+    assert not seen["webdriver"]
+    assert "Headless" not in seen["ua"] + headers["user-agent"]
+
+
+def test_hiding_automation_can_be_switched_off(chromium, monkeypatch) -> None:
+    monkeypatch.setenv("ZAI_CORE_FETCH_HIDE_AUTOMATION", "off")
+    seen, headers = _what_the_page_sees()
+    assert seen["webdriver"] is True
+    assert (
+        "HeadlessChrome/" in seen["ua"] and "HeadlessChrome/" in headers["user-agent"]
+    )
+
+
+def test_stealth_is_applied_and_agrees_with_the_real_browser(
+    chromium, monkeypatch
+) -> None:
+    monkeypatch.delenv("ZAI_CORE_FETCH_HIDE_AUTOMATION", raising=False)
+    seen, headers = _what_the_page_sees()
+    monkeypatch.setenv("ZAI_CORE_FETCH_HIDE_AUTOMATION", "off")
+    real, _ = _what_the_page_sees()
+    assert seen["plugins"] > 0 and seen["chrome"] == "object"
+    assert seen["platform"] == real["platform"]
+    assert seen["languages"] == real["languages"]
+    assert seen["data"] == headers["sec-ch-ua-platform"].strip('"') == real["data"]
+    assert seen["data"] in seen["ua"]
+    # The `sec-ch-ua` header is the browser's own, and JavaScript agrees with it.
+    assert seen["brands"] == real["brands"]
+    assert all(f'"{brand}"' in headers["sec-ch-ua"] for brand in seen["brands"])
+
+
+def test_raw_xml_is_returned_unchanged(chromium) -> None:
+    xml = '<?xml version="1.0"?><urlset><url><loc>x</loc></url></urlset>'
+
+    def answer(handler: _Handler) -> None:
+        handler.send_response(200)
+        handler.send_header("Content-Type", "application/xml")
+        handler.send_header("Content-Length", str(len(xml)))
+        handler.end_headers()
+        handler.wfile.write(xml.encode())
+
+    with _site(PUBLIC, answer) as site:
+        assert playwright_provider.fetch_xml(site.url) == (200, xml)
+
+
+# --- headed Chrome ------------------------------------------------------------
+
+OTHER = "127.0.0.3"
+
+
+@pytest.fixture
+def headed_chrome(chromium, monkeypatch, tmp_path):
+    """Real Chrome on a private display, with a throwaway profile."""
+    if not (shutil.which("Xvfb") and shutil.which("google-chrome")):
+        pytest.skip("headed rendering needs Xvfb and Google Chrome")
+    monkeypatch.delenv("DISPLAY", raising=False)
+    real = netguard.is_public_address
+    monkeypatch.setattr(
+        netguard, "is_public_address", lambda a: str(a) == OTHER or real(a)
+    )
+    monkeypatch.setattr(headed, "_CHALLENGE_SECONDS", 2.0)
+    return HeadedFetch(frozenset({PUBLIC}), profile_dir=tmp_path / "profile")
+
+
+@pytest.mark.parametrize(
+    "leave",
+    [
+        lambda url: (302, "", {"Location": url}),
+        lambda url: (200, f"<p>{FILLER}</p><script>location = '{url}'</script>", {}),
+    ],
+    ids=["redirect", "script"],
+)
+def test_headed_chrome_does_not_leave_the_allowed_hosts(headed_chrome, leave) -> None:
+    with _site(OTHER, lambda h: h.reply(SECRET, Set_Cookie="kept=1")) as other:
+        status, body, headers = leave(other.url + "/landing")
+
+        def answer(handler: _Handler) -> None:
+            if handler.path == "/hop":
+                handler.reply(status=302, Location=other.url + "/landing")
+            elif handler.path == "/two":
+                handler.reply(status=302, Location="/hop")
+            else:
+                handler.reply(body, status, **headers)
+
+        with _site(PUBLIC, answer) as site:
+            for path in ("/", "/two"):
+                with pytest.raises(IoError) as raised:
+                    headed.render_headed(site.url + path, headed_chrome)
+                assert raised.value.code == "headed-redirect-not-allowed"
+        assert [path for path, _ in other.seen] == []
+
+
+def test_headed_chrome_opens_no_popups(headed_chrome) -> None:
+    with _site(OTHER, lambda h: h.reply(SECRET)) as other:
+
+        def answer(handler: _Handler) -> None:
+            if handler.path == "/hop":
+                handler.reply(status=302, Location=other.url)
+            else:
+                handler.reply(f"<p>{FILLER}</p><script>window.open('/hop')</script>")
+
+        with _site(PUBLIC, answer) as site:
+            headed.render_headed(site.url, headed_chrome, scroll=True)
+        assert other.seen == []
+
+
+def test_headed_chrome_follows_redirects_within_the_allowed_hosts(
+    headed_chrome,
+) -> None:
+    def answer(handler: _Handler) -> None:
+        if handler.path == "/":
+            handler.reply(status=302, Location="/there")
+        else:
+            handler.reply(f"<p>{FILLER}</p>")
+
+    with _site(PUBLIC, answer) as site:
+        page = headed.render_headed(site.url, headed_chrome)
+    assert page.final_url == site.url + "/there"
+
+
+def test_headed_subresources_and_sockets_cannot_reach_a_private_host(
+    headed_chrome,
+) -> None:
+    with _site(PRIVATE, lambda h: h.reply(SECRET)) as private:
+        ws_url = private.url.replace("http", "ws")
+
+        def answer(handler: _Handler) -> None:
+            if handler.path == "/":
+                handler.reply(
+                    f"<p>{FILLER}</p><img src=/img><iframe src=/frame></iframe><script>"
+                    f"fetch('/hop').catch(() => 0); new WebSocket('{ws_url}');</script>"
+                )
+            else:
+                handler.reply(status=302, Location=private.url + handler.path)
+
+        with _site(PUBLIC, answer) as site:
+            headed.render_headed(site.url, headed_chrome, scroll=True)
+            assert {"/img", "/frame", "/hop"} <= {path for path, _ in site.seen}
+        assert private.seen == []
+
+
+@pytest.fixture
+def local_names(monkeypatch) -> None:
+    """Resolve the example names to the local stand-in; the proxy does the lookup."""
+    real = socket.getaddrinfo
+
+    def resolve(host, *args, **kwargs):
+        if str(host).endswith("example.org"):
+            host = PUBLIC
+        return real(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+
+
+@pytest.mark.parametrize(
+    ("start", "target", "allowed"),
+    [
+        ("www.example.org", "example.org", True),
+        ("example.org", "www.example.org", True),
+        ("www.example.org", "other.example.org", False),
+    ],
+)
+def test_headed_redirects_between_www_and_the_bare_domain(
+    headed_chrome, local_names, tmp_path, start, target, allowed
+) -> None:
+    def answer(handler: _Handler) -> None:
+        if handler.headers["Host"].startswith(start):
+            port = handler.server.server_address[1]
+            handler.reply(status=302, Location=f"http://{target}:{port}/there")
+        else:
+            handler.reply(f"<p>{FILLER}</p>")
+
+    with _site(PUBLIC, answer) as site:
+        port = site.server_address[1]
+        url = f"http://{start}:{port}/"
+        policy = HeadedFetch.for_url(url)
+        policy = HeadedFetch(policy.hosts, profile_dir=tmp_path / "profile")
+        if allowed:
+            page = headed.render_headed(url, policy)
+            assert page.final_url == f"http://{target}:{port}/there"
+        else:
+            with pytest.raises(IoError) as raised:
+                headed.render_headed(url, policy)
+            assert raised.value.code == "headed-redirect-not-allowed"
+            assert [path for path, _ in site.seen] == ["/"]

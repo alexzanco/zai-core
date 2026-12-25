@@ -28,6 +28,13 @@ zfetch = Capability(
 class FetchArgs(BaseModel):
     url: str
     data_dir: Path | None = None
+    refresh: bool = Field(
+        default=False,
+        description=(
+            "Fetch again although the URL is stored. A stored result with an "
+            "error_kind is fetched again without it."
+        ),
+    )
     headed: bool = Field(
         default=False,
         description=(
@@ -129,7 +136,7 @@ def fetch(
     headed = _headed_policy(args)
     try:
         existing = get_by_url(data_dir, args.url)
-        if existing is not None:
+        if existing is not None and not (args.refresh or existing["error_kind"]):
             return existing
         return store_result(data_dir, args.url, fetch_url(args.url, headed=headed))
     except FetchQualityError as error:

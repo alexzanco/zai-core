@@ -86,13 +86,20 @@ def test_the_human_wait_is_bounded(seconds: int) -> None:
         HeadedFetch(frozenset({"x.test"}), human_captcha_seconds=seconds)
 
 
-def test_for_url_allows_exactly_that_host() -> None:
+def test_for_url_names_the_host_of_the_url() -> None:
     policy = HeadedFetch.for_url(
         "https://www.captcha.example/a", human_captcha_seconds=90
     )
     assert policy.hosts == frozenset({"www.captcha.example"})
     assert policy.human_captcha_seconds == 90
-    assert not policy.allows("https://captcha.example/a")
+    assert policy.allows("https://captcha.example/a")
+    assert not policy.allows("https://other.captcha.example/a")
+
+
+def test_a_malformed_url_is_a_typed_error_and_never_allowed() -> None:
+    assert not ALLOW_X.allows("http://[")
+    with pytest.raises(ValidationError):
+        HeadedFetch.for_url("http://[")
 
 
 def test_render_headed_refuses_a_host_outside_the_policy() -> None:
@@ -230,6 +237,7 @@ def test_a_clean_render_never_opens_a_window(monkeypatch) -> None:
         "headed-display-unavailable",
         "headed-chrome-unavailable",
         "headed-profile-busy",
+        "headed-redirect-not-allowed",
         "playwright-unavailable",
     ],
 )
@@ -297,3 +305,18 @@ def test_fetch_url_fails_when_even_headed_chrome_stays_walled(monkeypatch) -> No
     _wire(monkeypatch, headless=walled, headed_answer=walled)
     with pytest.raises(IoError, match="HTTP 403"):
         core.fetch_url("https://x.test/", headed=ALLOW_X)
+
+
+@pytest.mark.parametrize(
+    ("url", "allowed"),
+    [
+        ("https://www.example.org/x", True),
+        ("https://example.org/x", True),
+        ("https://shop.www.example.org/x", True),
+        ("https://other.example.org/x", False),
+        ("https://www2.example.org/x", False),
+        ("https://org/x", False),
+    ],
+)
+def test_a_www_permission_also_covers_the_bare_domain_only(url, allowed) -> None:
+    assert HeadedFetch.for_url("https://www.example.org/").allows(url) is allowed

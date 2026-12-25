@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import sys
-import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from urllib.parse import urlparse
@@ -14,6 +13,7 @@ from zai_core.fetch.quality import BLOCK_PAGE_SCRIPTS, BLOCK_PAGE_TITLES
 from zai_core.fetch.reader import (
     ACCEPT_ENCODING,
     BodyTooLarge,
+    _read_compressed,
     open_url,
     read_body,
 )
@@ -40,6 +40,8 @@ class FetchedText:
     status_code: int
     text: str | None
     blocked: bool
+    # URL the text came from, after redirects; None when the fetcher does not say.
+    final_url: str | None = None
 
 
 TextFetcher = Callable[[str], FetchedText]
@@ -78,7 +80,7 @@ def default_fetch_text(
             timeout=timeout,
             transport=PublicOnlyTransport(),
         ) as client:
-            with open_url(client, "GET", url) as (_, response):
+            with open_url(client, "GET", url) as (final_url, response):
                 status = response.status_code
                 declared = _declared_length(response.headers.get("content-length"))
                 if declared is not None and declared > MAX_RESPONSE_BYTES:
@@ -87,20 +89,22 @@ def default_fetch_text(
                     content = read_body(response, MAX_RESPONSE_BYTES)
                 except BodyTooLarge:
                     return FetchedText(status, None, False)
-                content_type = response.headers.get("content-type", "").lower()
                 encoding = response.encoding
-    except httpx.HTTPError:
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError):
         return FetchedText(0, None, False)
-    if url.lower().endswith(".gz") or "gzip" in content_type:
+    # By its first bytes, not by name or type: a server that sends a .gz file
+    # with `Content-Encoding: gzip` has had it decompressed already.
+    if content.startswith(b"\x1f\x8b"):
         content = _gunzip_capped(content)
         if content is None:
             return FetchedText(status, None, False)
     # The charset is the server's word: only a text codec is used.
     text = content.decode(text_codec(encoding or "") or "utf-8", errors="replace")
+    text = text.removeprefix("\ufeff")
     blocked = status == 403 or looks_blocked(text)
     if status != 200:
         return FetchedText(status, None, blocked)
-    return FetchedText(status, text, blocked)
+    return FetchedText(status, text, blocked, final_url)
 
 
 def _declared_length(value: str | None) -> int | None:
@@ -112,15 +116,13 @@ def _declared_length(value: str | None) -> int | None:
 
 
 def _gunzip_capped(content: bytes) -> bytes | None:
-    """Decompress gzip without letting a small bomb expand past the cap."""
-    decompressor = zlib.decompressobj(wbits=16 + zlib.MAX_WBITS)
+    """Every gzip member, or None for a bomb or a corrupt or truncated file."""
+    import httpx
+
     try:
-        output = decompressor.decompress(content, MAX_RESPONSE_BYTES + 1)
-    except zlib.error:
+        return _read_compressed((content,), "gzip", MAX_RESPONSE_BYTES)
+    except (BodyTooLarge, httpx.DecodingError):
         return None
-    if len(output) > MAX_RESPONSE_BYTES or decompressor.unconsumed_tail:
-        return None
-    return output
 
 
 def default_xml_fetcher(url: str) -> tuple[int, str | None]:
@@ -156,11 +158,11 @@ def default_resolve_base_url(url: str) -> tuple[str, str | None]:
         try:
             with open_url(client, "HEAD", url) as (_, response):
                 final_url = str(response.url)
-        except httpx.HTTPError:
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError):
             try:
                 with open_url(client, "GET", url) as (_, response):
                     final_url = str(response.url)
-            except httpx.HTTPError:
+            except (httpx.HTTPError, httpx.InvalidURL, ValueError):
                 return url, None
     parsed = urlparse(final_url)
     resolved = f"{parsed.scheme or 'https'}://{parsed.netloc or parsed.path}".rstrip(

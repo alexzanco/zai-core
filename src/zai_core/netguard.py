@@ -76,7 +76,12 @@ def public_addresses(host: str, port: int | None = None) -> list[str]:
     if literal is not None:
         addresses = [literal]
     else:
-        infos = socket.getaddrinfo(name, port, type=socket.SOCK_STREAM)
+        try:
+            infos = socket.getaddrinfo(name, port, type=socket.SOCK_STREAM)
+        except UnicodeError as exc:  # a label over 63 characters, for one
+            raise socket.gaierror(
+                socket.EAI_NONAME, f"invalid host name: {exc}"
+            ) from exc
         addresses = [ipaddress.ip_address(info[4][0]) for info in infos]
     if not addresses or not all(is_public_address(a) for a in addresses):
         raise NonPublicHostError(f"{host} is not a public host")
