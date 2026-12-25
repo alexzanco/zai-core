@@ -24,7 +24,7 @@ CREATE TABLE zanco_schema_version (
 CREATE TABLE zanco_runs (
     id          TEXT    NOT NULL PRIMARY KEY, -- module-supplied run id
     module      TEXT    NOT NULL,             -- 'billing', 'docs', ...
-    workflow    TEXT    NOT NULL,             -- e.g. 'ru-prov-curate'
+    workflow    TEXT    NOT NULL,             -- e.g. 'example-curate'
     status      TEXT    NOT NULL              -- running|complete|needs_review|failed
                 CHECK (status IN ('running','complete','needs_review','failed')),
     created_at  TEXT    NOT NULL,

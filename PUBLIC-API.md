@@ -35,6 +35,9 @@ if it uses the jail).
   bot-walled render in headed Chrome: `fetch_url` and `render_url` take it as
   `headed=` and use it only for the hosts it names. Without it nothing changes
   but the render fallback's trigger, which is now HTTP 403, 405 or 503.
+  Responsible use: a bot wall says the site does not want automated traffic.
+  Opt in only for pages you are allowed to fetch (check the site's terms and the
+  law that applies to you), keep the request rate low, and stop if asked.
   Every fetch path (`fetch_url`, `http_get`, `render_url`, `probe_url` and the
   `zai_core.site` fetchers) reaches only public hosts (0.5.0 security fix, a
   behavior change): each connection, redirect hops included, is checked with

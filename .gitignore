@@ -20,8 +20,8 @@ data/*.sqlite
 *.sqlite-shm
 
 # Local working notes and personal-OS files: never tracked (history cleaned 2026-12-21)
-.agents/plans/
-.agents/reports/
+.agents/
+.claude/
 PROJECT.md
 notes.md
 hermes-personal-agents.md
@@ -30,6 +30,3 @@ walkthrough.md
 /STATUS.md
 /CLAUDE.md
 /AGENTS.md
-.agents/runbooks/
-.agents/scripts/
-.claude/worktrees/

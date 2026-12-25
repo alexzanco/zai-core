@@ -85,14 +85,14 @@ def test_fetch_is_not_headed_unless_asked(tmp_path, monkeypatch) -> None:
 
     monkeypatch.setattr(capability, "fetch_url", fake_fetch)
     base = ["fetch", "--data-dir", str(tmp_path)]
-    assert _invoke([*base, "--url", "https://www.superprof.de/a"])[0] == 0
+    assert _invoke([*base, "--url", "https://www.captcha.example/a"])[0] == 0
     code, _ = _invoke(
-        [*base, "--url", "https://www.superprof.de/b", "--headed"]
+        [*base, "--url", "https://www.captcha.example/b", "--headed"]
         + ["--human-captcha-seconds", "90"]
     )
     assert code == 0
     assert seen[0] is None
-    assert seen[1].hosts == frozenset({"www.superprof.de"})
+    assert seen[1].hosts == frozenset({"www.captcha.example"})
     assert seen[1].human_captcha_seconds == 90
 
 

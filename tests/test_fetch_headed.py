@@ -15,7 +15,7 @@ from zai_core.fetch.http import FetchedResponse
 from zai_core.fetch.playwright_provider import RenderedPage
 
 DATADOME = (
-    "<html><head><title>superprof.de</title></head><body><iframe "
+    "<html><head><title>captcha.example</title></head><body><iframe "
     'src="https://geo.captcha-delivery.com/interstitial/?x=1"></iframe></body></html>'
 )
 ARTICLE = "<html><body><article>" + "<p>word " * 400 + "</article></body></html>"
@@ -50,18 +50,18 @@ def test_a_page_with_a_contact_form_recaptcha_is_not_a_wall() -> None:
 @pytest.mark.parametrize(
     ("url", "allowed"),
     [
-        ("https://tripadvisor.de/Restaurant", True),
-        ("https://www.tripadvisor.de/Restaurant", True),
-        ("https://WWW.TripAdvisor.de/x", True),
-        ("https://evil-tripadvisor.de/x", False),
-        ("https://tripadvisor.de.evil.test/x", False),
-        ("https://superprof.de/x", False),
-        ("ftp://tripadvisor.de/x", False),
+        ("https://walled.example/Restaurant", True),
+        ("https://www.walled.example/Restaurant", True),
+        ("https://WWW.Walled.Example/x", True),
+        ("https://evil-walled.example/x", False),
+        ("https://walled.example.evil.test/x", False),
+        ("https://captcha.example/x", False),
+        ("ftp://walled.example/x", False),
         ("not a url", False),
     ],
 )
 def test_a_policy_covers_its_hosts_and_their_subdomains(url, allowed) -> None:
-    policy = HeadedFetch(frozenset({".TripAdvisor.de"}))
+    policy = HeadedFetch(frozenset({".Walled.Example"}))
     assert policy.allows(url) is allowed
 
 
@@ -87,10 +87,12 @@ def test_the_human_wait_is_bounded(seconds: int) -> None:
 
 
 def test_for_url_allows_exactly_that_host() -> None:
-    policy = HeadedFetch.for_url("https://www.superprof.de/a", human_captcha_seconds=90)
-    assert policy.hosts == frozenset({"www.superprof.de"})
+    policy = HeadedFetch.for_url(
+        "https://www.captcha.example/a", human_captcha_seconds=90
+    )
+    assert policy.hosts == frozenset({"www.captcha.example"})
     assert policy.human_captcha_seconds == 90
-    assert not policy.allows("https://superprof.de/a")
+    assert not policy.allows("https://captcha.example/a")
 
 
 def test_render_headed_refuses_a_host_outside_the_policy() -> None:
