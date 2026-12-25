@@ -162,6 +162,15 @@ covers names below the domain, not the domain itself. IP addresses, ports, schem
 and `*.com` are refused. An empty list is accepted only with a credential relay:
 the author then reaches the model API through the relay and nothing else.
 
+Lists that were enough for a full turn on 2026-12-25 (vendors can change them;
+`refused_hosts` shows what a run missed):
+
+| CLI | `allow` |
+|---|---|
+| Claude Code, credential relay | `[]` |
+| Claude Code, login passed into the jail | `["api.anthropic.com"]` |
+| agy 1.6.3 | `["daily-cloudcode-pa.googleapis.com", "www.googleapis.com", "oauth2.googleapis.com"]` |
+
 Residual risk: whatever a listed host accepts. The proxy sees the host name of a
 connection, not its content, so it can't tell your account from another one at the
 same vendor, and a name served by shared front-end servers may lead to other sites
