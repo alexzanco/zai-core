@@ -115,6 +115,51 @@ def test_other_numbers_fail(draft: str) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "draft, source",
+    [
+        ("höchstens 6 Wochen", "höchstens sechs Wochen"),
+        ("не дольше 8 недель", "Höchstens Acht Wochen"),
+        ("30 Tage", "dreißig Tage"),
+        ("30 Tage", "dreissig Tage"),
+        ("21 Tage", "einundzwanzig Tage"),
+        ("25 days", "twenty-five days"),
+        ("25 days", "Twenty five days"),
+        ("3 months", "в течение трёх месяцев"),
+        ("24 часа", "двадцать четыре часа"),
+        ("2 or 3", "two or three"),
+        ("5 and 6", "five and six"),
+        # The unit is not compared, as with "5 Milliarden" in digits.
+        ("5 млрд евро", "auf fünf Milliarden Euro"),
+    ],
+)
+def test_a_number_word_in_the_source_counts(draft: str, source: str) -> None:
+    assert _codes(checks.numbers_in("page"), draft, page=source) == []
+
+
+@pytest.mark.parametrize(
+    "draft, source",
+    [
+        ("8 Wochen", "sechs Wochen"),
+        # Part of a larger number is not that number.
+        ("20 days", "twenty-five days"),
+        ("5 days", "twenty-five days"),
+        ("5 Tage", "fünfzig Tage"),
+        ("20 часов", "двадцать четыре часа"),
+        ("5 euro", "five hundred euro"),
+        ("5 euro", "two hundred and five euro"),
+        ("5 евро", "пять тысяч евро"),
+        ("2 Tage", "zweifellos"),
+        # Articles look like the word for 1, so it is not read.
+        ("1 page", "one of the pages"),
+    ],
+)
+def test_a_number_word_is_read_whole(draft: str, source: str) -> None:
+    assert _codes(checks.numbers_in("page"), draft, page=source) == [
+        "NUMBER_NOT_IN_SOURCE"
+    ]
+
+
 @pytest.mark.parametrize("check", [checks.quotes_in("x"), checks.numbers_in("x")])
 def test_a_draft_that_is_not_text_is_rejected(check) -> None:
     assert _codes(check, b"\xff 1", x="1") == ["NOT_UTF8"]

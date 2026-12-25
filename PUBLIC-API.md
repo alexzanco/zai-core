@@ -636,7 +636,9 @@ no round.
 **Ready-made checks**, in `zc.checks`: `schema(Model)`, `quotes_in(name)`,
 `links_reachable(max_links=20, timeout=10)` and `numbers_in(name)`. They show
 less than they may seem to: a number or a quote occurs in the input, not that it
-is the right one or who said it. `quotes_in` reads double quotes only.
+is the right one or who said it. `numbers_in` checks the draft's digits; in the
+input it also reads German, English and Russian words for 2 to 99. `quotes_in`
+reads double quotes only.
 `links_reachable` lets whoever writes the draft make your machine request any
 public URL.
 

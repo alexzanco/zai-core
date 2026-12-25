@@ -212,8 +212,93 @@ def _readings(token: str) -> set[Decimal | str]:
     return values or {token}
 
 
+def _number_words() -> dict[str, int]:
+    """German, English and Russian words for 1 to 99, in lower case."""
+    table = {
+        # The forms of 1 are here for "twenty-one" only.
+        1: "ein one один одна одно одного одной одному одну одним одном",
+        2: "zwei two два две двух двум двумя",
+        3: "drei three три трех трем тремя",
+        4: "vier four четыре четырех четырем четырьмя",
+        5: "fünf five пять пяти пятью",
+        6: "sechs six шесть шести шестью",
+        7: "sieben seven семь семи семью",
+        8: "acht eight восемь восьми восемью восьмью",
+        9: "neun nine девять девяти девятью",
+        10: "zehn ten десять десяти десятью",
+        11: "elf eleven одиннадцать",
+        12: "zwölf twelve двенадцать",
+        13: "dreizehn thirteen тринадцать",
+        14: "vierzehn fourteen четырнадцать",
+        15: "fünfzehn fifteen пятнадцать",
+        16: "sechzehn sixteen шестнадцать",
+        17: "siebzehn seventeen семнадцать",
+        18: "achtzehn eighteen восемнадцать",
+        19: "neunzehn nineteen девятнадцать",
+        20: "zwanzig twenty двадцать",
+        30: "dreissig thirty тридцать",
+        40: "vierzig forty сорок сорока",
+        50: "fünfzig fifty пятьдесят пятидесяти",
+        60: "sechzig sixty шестьдесят шестидесяти",
+        70: "siebzig seventy семьдесят семидесяти",
+        80: "achtzig eighty восемьдесят восьмидесяти",
+        90: "neunzig ninety девяносто девяноста",
+    }
+    words = {word: value for value, row in table.items() for word in row.split()}
+    for word, value in list(words.items()):
+        if 11 <= value <= 30 and word.endswith("ь"):
+            words[word[:-1] + "и"] = value
+    for tens in range(20, 100, 10):
+        for unit in range(1, 10):
+            german = f"{table[unit].split()[0]}und{table[tens].split()[0]}"
+            words[german] = tens + unit
+    return words
+
+
+_NUMBER_WORDS = _number_words()
+# Not "million": like "5 Milliarden" in digits, "fünf Milliarden" gives 5.
+_SCALE = re.compile(
+    "hundert|hundred|tausend|thousand|ст[оа]$|сот|двести|триста|четыреста|тысяч"
+)
+_WORD = re.compile(r"[^\W\d_]+")
+
+
+def _word_values(text: str) -> Iterator[Decimal]:
+    """Numbers up to 99 written in words. A part of a larger one is left out."""
+    # casefold turns "dreißig" into "dreissig", the usual Swiss spelling.
+    text = text.casefold().replace("ё", "е")
+    run: list[int | None] = []
+    end = -1
+
+    def number() -> Iterator[Decimal]:
+        match run:
+            case [int(value)] if value > 1:
+                yield Decimal(value)
+            case [int(tens), int(unit)] if tens >= 20 and tens % 10 == 0 and unit < 10:
+                yield Decimal(tens + unit)
+
+    for found in _WORD.finditer(text):
+        word = found[0]
+        value = _NUMBER_WORDS.get(word)
+        scale = _SCALE.match(word) is not None
+        joins = end >= 0 and re.fullmatch(r"[\s-]+", text[end : found.start()])
+        if not joins:
+            yield from number()
+            run = []
+        if value is not None or scale:
+            run.append(value)
+            end = found.end()
+        elif joins and run[-1:] == [None] and word in ("and", "und"):
+            end = found.end()
+        else:
+            yield from number()
+            run = []
+            end = -1
+    yield from number()
+
+
 def _source_values(text: str) -> set[Decimal | str]:
-    values: set[Decimal | str] = set()
+    values: set[Decimal | str] = set(_word_values(text))
     for pattern in (_NUMBER, _SPACED):
         for found in pattern.findall(text):
             values |= _readings(found)
@@ -225,9 +310,10 @@ def _source_values(text: str) -> set[Decimal | str]:
 def numbers_in(name: str) -> CheckFn:
     """Every number written in digits occurs in the input `name`.
 
-    It shows that the number is there, not that it is the right one. Signs,
-    units and numbers written in words are not compared. In a JSON draft, field
-    names that contain letters are not read.
+    It shows that the number is there, not that it is the right one. Signs and
+    units are not compared. In the input, German, English and Russian words for
+    2 to 99 count too ("sechs" for 6); number words in the draft are not checked.
+    In a JSON draft, field names that contain letters are not read.
     """
 
     def check(draft: Draft) -> list[Reason]:
