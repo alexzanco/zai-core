@@ -19,8 +19,10 @@ from pathlib import Path
 import zai_core.sandbox.client as client
 from zai_core.sandbox.broker import CapabilityBroker
 from zai_core.sandbox.broker_server import BrokerServer
+from zai_core.sandbox.host_proxy import HostProxy, parse_allowed_hosts, proxy_env
 from zai_core.sandbox.jail import (
     _NETWORK_CLASSES,
+    _PRIVATE_NETWORK_CLASSES,
     AgentExecutionPolicy,
     CompletionProbeError,
     JailRunner,
@@ -162,6 +164,7 @@ class SupervisorPolicy:
                     allowed_inputs=(packet,),
                     output_path=rw_output,
                     network_class=_network_class(values.get("net")),
+                    allowed_hosts=_allowed_hosts(values.get("net")),
                     tool_names=frozenset(_required_strings(values, "capabilities")),
                     max_tool_calls=_positive_int(values, "max_tool_calls", 12),
                     max_result_bytes=_positive_int(values, "max_result_bytes", 8192),
@@ -202,6 +205,8 @@ class SupervisorResult:
     returncode: int | None
     stdout: str = ""
     stderr: str = ""
+    # `net: {"allow": [...]}` only: destinations the author was refused.
+    refused_hosts: tuple[str, ...] = ()
 
 
 BrokerFactory = Callable[[SupervisorPolicy, AgentExecutionPolicy], CapabilityBroker]
@@ -251,6 +256,7 @@ def run_supervised(
         runtime_env=runtime_env,
     )
     relay: CredentialRelay | None = None
+    proxy: HostProxy | None = None
     stop = threading.Event()
     abort = abort_event or threading.Event()
     broker_abort = threading.Event()
@@ -278,6 +284,14 @@ def run_supervised(
                     *execution_policy.runtime_env,
                     *relay_env(port, relay_secret),
                 ),
+            )
+        if execution_policy.allowed_hosts:
+            proxy = HostProxy(execution_policy.allowed_hosts)
+            proxy.start()
+            execution_policy = replace(
+                execution_policy,
+                proxy_port=proxy.port,
+                runtime_env=(*execution_policy.runtime_env, *proxy_env(proxy.port)),
             )
         broker = broker_factory(policy, execution_policy)
         # The broker adds consumer declarations to the policy the jail validates.
@@ -420,6 +434,10 @@ def run_supervised(
         stop.set()
         if relay is not None:
             relay.stop()
+        if proxy is not None:
+            proxy.stop()
+            if result is not None:
+                result = replace(result, refused_hosts=tuple(proxy.refused))
         if server is not None:
             server.close()
         if thread is not None:
@@ -486,9 +504,9 @@ def _resolve_credential(
     if credential is None:
         return None
     network_class = policy.execution_policy.network_class
-    if network_class != "egress":
+    if network_class not in _PRIVATE_NETWORK_CLASSES:
         raise SupervisorError(
-            "a credential relay requires net 'egress' (true); "
+            "a credential relay requires net 'egress' (true) or an allowlist; "
             f"net {network_class!r} cannot use it safely"
         )
     passed = sorted(set(pass_env) & _REAL_CREDENTIAL_PASS_ENV)
@@ -671,7 +689,15 @@ def _network_class(net: object) -> str:
     loopback; a policy asking for "network" is asking to reach the internet, not
     to reach the host. Sharing the host namespace is still available, but a
     policy must now name it outright.
+
+    `net: {"allow": ["api.example.com", "*.example.com"]}` grants those hosts only.
     """
+    if isinstance(net, Mapping):
+        if set(net) != {"allow"}:
+            raise SupervisorError('policy net must be {"allow": [host, ...]}')
+        return "allowlist"
+    if net == "allowlist":
+        raise SupervisorError('write net as {"allow": [host, ...]} to name the hosts')
     if net is True:
         return "egress"
     if isinstance(net, str) and net in _NETWORK_CLASSES:
@@ -679,6 +705,15 @@ def _network_class(net: object) -> str:
     if net is False or net is None:
         return "none"
     raise SupervisorError(f"unsupported policy net value: {net!r}")
+
+
+def _allowed_hosts(net: object) -> tuple[str, ...]:
+    if not isinstance(net, Mapping):
+        return ()
+    try:
+        return parse_allowed_hosts(net["allow"])
+    except ValueError as exc:
+        raise SupervisorError(f"sandbox policy has invalid net: {exc}") from exc
 
 
 def _required_string(values: Mapping[str, object], name: str) -> str:

@@ -153,7 +153,8 @@ nowhere else, so a prompt-injected step cannot read or steal your credential.
 
 **What it does not protect.** While a step runs it can spend your quota through
 the relay. It can also send anything it can read to public hosts under the
-`egress` class; a host allowlist for author web access is not built. A setup
+`egress` class; a policy with `"net": {"allow": ["host", ...]}` limits it to the
+hosts you name. A setup
 that skips `zai-core setup` keeps the older behavior, where the setup token enters
 the jail. `agy` (Google login) is unchanged.
 

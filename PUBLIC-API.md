@@ -315,7 +315,10 @@ if it uses the jail).
   `--setenv`); run it with `env=JailRunner.env(policy)`, as `JailRunner.run`
   does (incompatible, unreleased). `network_class="egress"` requires pasta and
   nft and rejects private and host-owned destinations
-  (`contracts/agent-execution-policy.md`).
+  (`contracts/agent-execution-policy.md`). `network_class="allowlist"` (0.12.0, a
+  policy file's `"net": {"allow": [...]}`) limits the author to
+  `AgentExecutionPolicy.allowed_hosts` on port 443 through a proxy that
+  `run_supervised` starts; `SupervisorResult.refused_hosts` names what it refused.
 - `zai_core.adapters`, `zai_core.atomic`, and `zai_core.errors`: the `ADAPTERS`
   registry with its two judge engine adapters, `AntigravityAdapter`
   (`antigravity`) and `ClaudeCliAdapter` (`claude`, a compatible 0.2.x

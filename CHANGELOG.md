@@ -85,6 +85,17 @@ Breaking or changed behaviour:
 - `domain_write` that ends the guard's transaction now raises
   `guard-transaction-ended` instead of returning.
 
+### Network allowlist
+
+- A step can be limited to named hosts: `"net": {"allow": ["api.example.com",
+  "*.example.com"]}` in the policy file, `network_class="allowlist"` in Python. The
+  jail has no route and no DNS. Its only way out is a proxy in the supervisor that
+  tunnels to the listed hosts on port 443. With a credential relay the list may be
+  empty, and the step then reaches the model API and nothing else. `net: true` is
+  unchanged (REV-L4-004).
+- `SupervisorResult.refused_hosts`, also in the JSON that `zai-core-sandbox` prints,
+  names the destinations such a run was refused.
+
 ## 0.11.1 — 2026-12-25
 
 - The `fetch` extra stays below `readability-lxml` 0.9, which drops contact details,
