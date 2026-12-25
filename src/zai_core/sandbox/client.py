@@ -54,6 +54,17 @@ def _call(socket_path: str, request: Mapping[str, object]) -> dict[str, Any]:
     return response
 
 
+def _print_json(value: object) -> None:
+    """Print as UTF-8 whatever the locale; a lone surrogate stays escaped."""
+    try:
+        line = json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode()
+    except UnicodeEncodeError:
+        line = json.dumps(value, separators=(",", ":")).encode()
+    sys.stdout.flush()
+    sys.stdout.buffer.write(line + b"\n")
+    sys.stdout.buffer.flush()
+
+
 def _command_name(capability: Mapping[str, Any]) -> str:
     """Derive the author-visible verb from whatever the broker declared."""
     declared = capability.get("command", capability["name"])
@@ -131,7 +142,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)
         return 3
-    print(json.dumps(response, separators=(",", ":")))
+    _print_json(response)
     return 0 if response.get("ok") else 1
 
 

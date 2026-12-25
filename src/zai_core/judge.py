@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
+from zai_core._agy import APP_DIR, TOKEN_NAME
 from zai_core.adapters import (
     ADAPTERS,
     QUOTA_MAX_WAIT_S,
@@ -26,7 +27,7 @@ from zai_core.adapters import (
 )
 from zai_core.gate import Reason
 from zai_core.rubric import Rubric
-from zai_core.sandbox.jail import AgentExecutionPolicy, PolicyError
+from zai_core.sandbox.jail import AgentExecutionPolicy, PolicyError, user_runtime_dir
 from zai_core.sandbox.relay import credential_relay, relay_env
 from zai_core.state._ledger import read_artifact_bytes
 
@@ -67,6 +68,33 @@ JUDGE_ENGINE_RETRY_WAIT_S = 5.0
 _sleep = time.sleep
 MAX_ENGINE_META_VALUE_BYTES = 4 * 1024
 MIN_USEFUL_SOURCE_BYTES = 512
+# How long the gate keeps a judge call's prompt and raw output for inspection.
+JUDGE_WORKDIR_RETENTION_S = 7 * 24 * 3600
+_WORKDIR_PREFIX = "zai-core-judge-"
+
+
+def _judge_base() -> str:
+    """Where judge folders go: the user's runtime dir, else `/tmp`.
+
+    Not `TMPDIR`: the jail binds read-write only under these two.
+    """
+    runtime = user_runtime_dir()
+    return str(runtime) if runtime is not None and runtime.is_dir() else "/tmp"
+
+
+def _remove_old_workdirs(base: str) -> None:
+    """Drop this user's judge folders older than the retention; best effort."""
+    cutoff = time.time() - JUDGE_WORKDIR_RETENTION_S
+    with contextlib.suppress(OSError), os.scandir(base) as entries:
+        for entry in entries:
+            if not entry.name.startswith(_WORKDIR_PREFIX):
+                continue
+            with contextlib.suppress(OSError):
+                if not entry.is_dir(follow_symlinks=False):
+                    continue
+                info = entry.stat(follow_symlinks=False)
+                if info.st_uid == os.getuid() and info.st_mtime < cutoff:
+                    shutil.rmtree(entry.path, ignore_errors=True)
 
 
 def judge_output_schema(codes: Sequence[str]) -> dict[str, object]:
@@ -360,6 +388,27 @@ def _apply_advisory_codes(outcome: JudgeOutcome, rubric: Rubric) -> JudgeOutcome
     return JudgeOutcome("pass", outcome.reasons, meta)
 
 
+def _reason_defect(reason: object, rubric: Rubric) -> str | None:
+    """What is wrong with one reason, named for the retry prompt."""
+    if not isinstance(reason, dict):
+        return "reason is not an object"
+    if set(reason) - {"code", "message", "path"}:
+        return "unknown reason key"
+    if reason.get("code") not in rubric.codes:
+        return "unknown code"
+    message = reason.get("message")
+    if not isinstance(message, str) or not message:
+        return "empty message"
+    if len(message) > MAX_MESSAGE_CHARS:
+        return "message too long"
+    if "path" in reason:
+        if not isinstance(reason["path"], str):
+            return "path is not a string"
+        if len(reason["path"]) > MAX_PATH_CHARS:
+            return "path too long"
+    return None
+
+
 def _valid_verdict(output: object, rubric: Rubric) -> str | None:
     """Return the category for an invalid judge verdict, else ``None``.
 
@@ -375,23 +424,9 @@ def _valid_verdict(output: object, rubric: Rubric) -> str | None:
         return "unparseable reasons"
     if len(reasons) > MAX_REASONS:
         return "too many reasons"
-    if any(
-        not isinstance(reason, dict)
-        or set(reason) - {"code", "message", "path"}
-        or reason.get("code") not in rubric.codes
-        or not isinstance(reason.get("message"), str)
-        or not reason["message"]
-        or len(reason["message"]) > MAX_MESSAGE_CHARS
-        or (
-            "path" in reason
-            and (
-                not isinstance(reason["path"], str)
-                or len(reason["path"]) > MAX_PATH_CHARS
-            )
-        )
-        for reason in reasons
-    ):
-        return "unknown code"
+    for reason in reasons:
+        if defect := _reason_defect(reason, rubric):
+            return defect
     status = output.get("status")
     if status not in {"pass", "fail"}:
         return "invalid verdict shape"
@@ -506,9 +541,7 @@ def _judge_runtime(
         if token_source.is_file() and not token_source.is_symlink():
             # AGY 1.6 reads the legacy name in a fresh HOME and migrates it, so
             # the destination stays the same whichever host file is the source.
-            token_destination = (
-                judge_home / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
-            )
+            token_destination = judge_home / APP_DIR / TOKEN_NAME
             token_destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             shutil.copyfile(token_source, token_destination)
             os.chmod(token_destination, 0o600)
@@ -569,6 +602,44 @@ def _sum_usage(
     return total
 
 
+_MODEL_FAMILIES = ("sonnet", "opus", "haiku", "fable")
+# Aliases that stand for whatever the account or plan picks: nothing to compare.
+_OPEN_ALIASES = ("default", "best")
+
+
+def _bare_model(name: str) -> str:
+    """A model id without the context-window suffix, date stamp or `-latest`."""
+    name = name.strip().casefold().removesuffix("[1m]")
+    return re.sub(r"(?:[-@]\d{8}|-latest)$", "", name)
+
+
+def _model_matches(requested: str, reported: str) -> bool:
+    """Is `reported` what `requested` names? `claude` accepts family aliases."""
+    wanted, got = _bare_model(requested), _bare_model(reported)
+    if wanted == got or wanted in _OPEN_ALIASES:
+        return True
+    families = ("opus", "sonnet") if wanted == "opusplan" else (wanted,)
+    return any(
+        family in _MODEL_FAMILIES and family in got.split("-") for family in families
+    )
+
+
+def _flag_model_mismatch(meta: dict[str, object], reported: Sequence[str]) -> None:
+    """Mark a verdict when a call ran without the requested model.
+
+    One matching name is enough: an engine may also list a helper model.
+    """
+    requested = str(meta.get("model") or "")
+    if not reported or any(_model_matches(requested, name) for name in reported):
+        return
+    earlier = meta.get("modelMismatch")
+    seen = set(earlier["reported"]) if isinstance(earlier, Mapping) else set()
+    meta["modelMismatch"] = {
+        "requested": requested,
+        "reported": sorted(seen | set(reported)),
+    }
+
+
 def _record_engine_call(meta: dict[str, object], engine_meta: Mapping[str, object]):
     """Accumulate usage and the reported model of one engine call (retries too)."""
     meta["engineCalls"] = int(meta.get("engineCalls", 0)) + 1
@@ -581,6 +652,7 @@ def _record_engine_call(meta: dict[str, object], engine_meta: Mapping[str, objec
         meta["reportedModels"] = sorted(
             set(meta.get("reportedModels") or []) | {str(item) for item in reported}
         )
+        _flag_model_mismatch(meta, [str(item) for item in reported])
 
 
 def _merge_sample_usage(
@@ -599,6 +671,8 @@ def _merge_sample_usage(
             meta["tokenUsage"] = _sum_usage(
                 meta.get("tokenUsage") or {}, item["tokenUsage"]
             )
+        if isinstance(mismatch := item.get("modelMismatch"), Mapping):
+            _flag_model_mismatch(meta, mismatch["reported"])
         if item.get("reportedModels"):
             meta["reportedModels"] = sorted(
                 set(meta.get("reportedModels") or []) | set(item["reportedModels"])
@@ -617,7 +691,9 @@ def _run_attempts(
     prompt_path = judge_dir / f"{rubric.id}-prompt.md"
     output_schema = judge_output_schema(rubric.codes)
     with (
-        tempfile.TemporaryDirectory(prefix="zai-core-judge-runtime-") as runtime_dir,
+        tempfile.TemporaryDirectory(
+            prefix=f"{_WORKDIR_PREFIX}runtime-", dir=_judge_base()
+        ) as runtime_dir,
         contextlib.ExitStack() as relays,
     ):
         runtime_binds, runtime_env = _judge_runtime(prereq, Path(runtime_dir))
@@ -726,7 +802,14 @@ def _run_attempts(
                 if adapter.is_auth_failure(engine_meta):
                     raise _JudgeRefusal(
                         "JUDGE_ENGINE_UNAUTHENTICATED",
-                        "Judge engine authentication failed through the session bus.",
+                        "Judge engine authentication failed "
+                        f"(credential: {prereq.channel}).",
+                    )
+                if wait is not None:
+                    raise _JudgeRefusal(
+                        "JUDGE_QUOTA_EXHAUSTED",
+                        "Judge engine is still rate limited or out of quota "
+                        f"after {waits} waits.",
                     )
                 detail = str(engine_meta.get("error") or "").strip()
                 raise _JudgeRefusal(
@@ -965,7 +1048,10 @@ def run_judge(
     *,
     artifact_bytes: bytes | None = None,
 ) -> JudgeOutcome:
-    """Execute a rubric, retrying exactly once after malformed output.
+    """Execute a rubric: run its samples and merge them into one outcome.
+
+    Each sample is retried once after malformed output and once after a plain
+    engine error, and waits out a per-minute quota a bounded number of times.
 
     Gate callers pass ``artifact_bytes``: the exact bytes the verdict is bound
     to. Without them the artifact is read once, refusing symlinks.
@@ -1020,8 +1106,8 @@ def run_judge(
         if prompt_bytes > MAX_PROMPT_BYTES:
             raise _JudgeRefusal(
                 "JUDGE_INPUT_TOO_LARGE",
-                f"Prompt is {prompt_bytes:,} B; one argv string holds at most "
-                f"{MAX_PROMPT_BYTES:,} B.",
+                f"Prompt is {prompt_bytes:,} B; the judge limit is "
+                f"{MAX_PROMPT_BYTES:,} B (one argv string).",
             )
         prereq = adapter.prerequisites()
         meta["authChannel"] = prereq.channel

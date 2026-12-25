@@ -141,7 +141,8 @@ Check a host with `/usr/bin/bwrap --unshare-user --ro-bind / / true && echo ok`.
 
 `zai-core setup` stores one model credential, mode 0600, under `~/.config/zai-core/`,
 and adds `assistants.claude-cli` to `~/.archon/config.yaml` after showing you the
-diff.
+diff. It does not set `supervisorBin`: point that at your own supervisor
+executable ([example](examples/hello-note/supervisor.py)).
 
 - **API key (default, recommended).** An Anthropic API key.
 - **Subscription relay (opt-in).** A `claude setup-token` token. `zai-core setup`
@@ -153,7 +154,8 @@ nowhere else, so a prompt-injected step cannot read or steal your credential.
 
 **What it does not protect.** While a step runs it can spend your quota through
 the relay. It can also send anything it can read to public hosts under the
-`egress` class; a host allowlist for author web access is not built. A setup
+`egress` class; a policy with `"net": {"allow": ["host", ...]}` limits it to the
+hosts you name. A setup
 that skips `zai-core setup` keeps the older behavior, where the setup token enters
 the jail. `agy` (Google login) is unchanged.
 

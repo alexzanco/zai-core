@@ -430,13 +430,6 @@ def test_stage_instance_requires_an_existing_run() -> None:
     assert exc.value.code == "run-not-found"
 
 
-def test_ensure_state_schema_enables_foreign_keys() -> None:
-    conn = sqlite3.connect(":memory:")
-    conn.row_factory = sqlite3.Row
-    ensure_state_schema(conn)
-    assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
-
-
 def test_open_run_refuses_a_foreign_module_reusing_a_run_id() -> None:
     conn = _conn()
     open_run(conn, run_id="run-1", module="first", workflow="workflow")

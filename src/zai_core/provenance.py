@@ -23,9 +23,23 @@ from zai_core.errors import ValidationError
 DEFAULT_RUN_ID_ENV = "WORKFLOW_ID"
 
 
-def git_state(repo: str | Path) -> tuple[str, bool] | None:
-    """Return (HEAD sha, dirty) for the git work tree at ``repo``, else None."""
-    env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
+# These would point git at another repository than the one asked about.
+_GIT_LOCATION_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR")
+
+
+def git_state(
+    repo: str | Path, *, tracked: str | Path | None = None
+) -> tuple[str, bool] | None:
+    """Return (HEAD sha, dirty) for the git work tree at ``repo``, else None.
+
+    With ``tracked``, also None unless that work tree tracks the file.
+    """
+    env = {
+        name: value
+        for name, value in os.environ.items()
+        if name not in _GIT_LOCATION_ENV
+    }
+    env["GIT_OPTIONAL_LOCKS"] = "0"
 
     def run(*args: str) -> str | None:
         try:
@@ -41,6 +55,11 @@ def git_state(repo: str | Path) -> tuple[str, bool] | None:
             return None
         return done.stdout if done.returncode == 0 else None
 
+    if (
+        tracked is not None
+        and run("ls-files", "--error-unmatch", "--", str(tracked)) is None
+    ):
+        return None
     sha = run("rev-parse", "HEAD")
     if sha is None or not sha.strip():
         return None
@@ -99,7 +118,10 @@ def collect(
     version = _zai_core_version()
     if version:
         out["zaiCoreVersion"] = version
-    own = git_state(Path(__file__).resolve().parent)
+    # Only when git tracks this module: an installed copy inside a consumer's
+    # work tree (.venv) would otherwise report the consumer's commit.
+    module = Path(__file__).resolve()
+    own = git_state(module.parent, tracked=module)
     if own is not None:
         out["zaiCoreCodeSha"], dirty = own[0], own[1]
         out["zaiCoreCodeDirty"] = _flag(dirty)

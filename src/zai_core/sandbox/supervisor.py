@@ -3,24 +3,28 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
-import shutil
 import signal
 import stat
 import subprocess
+import sys
 import threading
 import uuid
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import zai_core.sandbox.client as client
+from zai_core.sandbox import _seeds
 from zai_core.sandbox.broker import CapabilityBroker
 from zai_core.sandbox.broker_server import BrokerServer
+from zai_core.sandbox.host_proxy import HostProxy, parse_allowed_hosts, proxy_env
 from zai_core.sandbox.jail import (
     _NETWORK_CLASSES,
+    _PRIVATE_NETWORK_CLASSES,
     AgentExecutionPolicy,
     CompletionProbeError,
     JailRunner,
@@ -70,8 +74,11 @@ POLICY_KEYS = frozenset(
         "packet",
         "packet_sha256",
         "rw_output",
+        "output_root",
         "capabilities",
         "net",
+        "allow_host_network",
+        "engine",
         "fail_closed",
         "max_tool_calls",
         "max_result_bytes",
@@ -80,6 +87,9 @@ POLICY_KEYS = frozenset(
         "credential",
     }
 )
+
+# What the policy's `engine` may name. "agy" turns on turn-stall detection.
+ENGINES = ("agy", "claude", "other")
 
 # A relayed run must not also receive a real credential by name.
 _REAL_CREDENTIAL_PASS_ENV = frozenset({"CLAUDE_CODE_OAUTH_TOKEN"})
@@ -102,6 +112,10 @@ class SupervisorPolicy:
     packet_sha256: str | None = None
     # Real model credential kept on the host and relayed (zai_core.sandbox.relay).
     credential: CredentialSpec | None = None
+    # The folder rw_output must lie under; the packet's folder when None.
+    output_root: Path | None = None
+    # One of ENGINES. None falls back to the command's file name (removed at 1.0).
+    engine: str | None = None
 
     @property
     def packet(self) -> Path:
@@ -117,7 +131,7 @@ class SupervisorPolicy:
     def from_file(cls, path: Path) -> SupervisorPolicy:
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+        except (OSError, ValueError) as exc:
             raise SupervisorError(f"invalid sandbox policy: {path}") from exc
         if not isinstance(raw, Mapping):
             raise SupervisorError("sandbox policy must be a JSON object")
@@ -129,7 +143,23 @@ class SupervisorPolicy:
                 f"sandbox policy has unknown keys: {', '.join(unknown)}; "
                 f"allowed keys: {', '.join(sorted(POLICY_KEYS))}"
             )
+        # Before substitution: these three become parts of paths.
+        for name in _PATH_SEGMENTS:
+            _require_segment(name, raw.get(name))
         values = _resolve_templates(raw)
+        allow_host = values.get("allow_host_network", False)
+        if not isinstance(allow_host, bool):
+            raise SupervisorError("allow_host_network must be true or false")
+        engine = values.get("engine")
+        if engine is not None and engine not in ENGINES:
+            raise SupervisorError(
+                f"sandbox policy engine must be one of {', '.join(ENGINES)}"
+            )
+        output_root = values.get("output_root")
+        if output_root is not None and not (
+            isinstance(output_root, str) and Path(output_root).is_absolute()
+        ):
+            raise SupervisorError("sandbox policy output_root must be an absolute path")
         try:
             credential = (
                 CredentialSpec.parse(values["credential"])
@@ -149,7 +179,7 @@ class SupervisorPolicy:
                     f"refusing a symlinked rw_output: {declared_output}"
                 )
             rw_output = declared_output.resolve()
-            return cls(
+            policy = cls(
                 run_id=_required_string(values, "run_id"),
                 stage=_required_string(values, "stage"),
                 item_key=_required_string(values, "item_key"),
@@ -157,11 +187,14 @@ class SupervisorPolicy:
                 packet_type=_required_string(values, "packet_type"),
                 packet_sha256=_optional_string(values, "packet_sha256"),
                 credential=credential,
+                output_root=None if output_root is None else Path(output_root),
+                engine=engine,
                 fail_closed=values.get("fail_closed") is not False,
                 execution_policy=AgentExecutionPolicy(
                     allowed_inputs=(packet,),
                     output_path=rw_output,
                     network_class=_network_class(values.get("net")),
+                    allowed_hosts=_allowed_hosts(values.get("net")),
                     tool_names=frozenset(_required_strings(values, "capabilities")),
                     max_tool_calls=_positive_int(values, "max_tool_calls", 12),
                     max_result_bytes=_positive_int(values, "max_result_bytes", 8192),
@@ -169,8 +202,11 @@ class SupervisorPolicy:
                         values, "max_cumulative_result_bytes", 32768
                     ),
                     max_wall_time_s=_positive_int(values, "max_wall_time_s", 300),
+                    allow_host_network=allow_host,
                 ),
             )
+            _check_instance(policy)
+            return policy
         except SupervisorError:
             raise
         except (TypeError, ValueError) as exc:
@@ -202,6 +238,8 @@ class SupervisorResult:
     returncode: int | None
     stdout: str = ""
     stderr: str = ""
+    # `net: {"allow": [...]}` only: destinations the author was refused.
+    refused_hosts: list[str] = field(default_factory=list)
 
 
 BrokerFactory = Callable[[SupervisorPolicy, AgentExecutionPolicy], CapabilityBroker]
@@ -227,19 +265,56 @@ def run_supervised(
     """Run one stage instance and always remove its broker/socket resources."""
     if not command:
         raise SupervisorError("sandbox supervisor requires an agent command")
+    _check_instance(policy)
     credential = _resolve_credential(policy, credential, pass_env)
     _verify_packet(policy)
     runtime_parent = _runtime_parent()
-    runtime_dir = runtime_parent / uuid.uuid4().hex
-    runtime_dir.mkdir(mode=0o700)
-    socket_path = runtime_dir / "broker.sock"
     output_path = policy.rw_output
     output_path.mkdir(mode=0o700, parents=True, exist_ok=True)
-    capture = (
-        _prepare_capture_root(capture_root, seed_files, reuse=reuse_capture_root)
+    seeded = (
+        _seeded_capture_root(
+            capture_root, seed_files, runtime_parent, reuse=reuse_capture_root
+        )
         if policy.execution_policy.network_class != "none"
-        else None
+        else contextlib.nullcontext()
     )
+    with seeded as capture:
+        return _supervise(
+            policy,
+            command,
+            runtime_parent=runtime_parent,
+            capture=capture,
+            broker_factory=broker_factory,
+            runner=runner,
+            abort_event=abort_event,
+            reuse_capture_root=reuse_capture_root,
+            snapshot=snapshot,
+            turn_exit_grace_s=turn_exit_grace_s,
+            pass_env=pass_env,
+            credential=credential,
+            stdin_path=stdin_path,
+        )
+
+
+def _supervise(
+    policy: SupervisorPolicy,
+    command: Sequence[str],
+    *,
+    runtime_parent: Path,
+    capture: Path | None,
+    broker_factory: BrokerFactory | None,
+    runner: JailRunner | None,
+    abort_event: threading.Event | None,
+    reuse_capture_root: bool,
+    snapshot: Snapshot | None,
+    turn_exit_grace_s: float,
+    pass_env: Sequence[str],
+    credential: CredentialSpec | None,
+    stdin_path: Path | None,
+) -> SupervisorResult:
+    """`run_supervised` once the capture root is prepared."""
+    runtime_dir = runtime_parent / uuid.uuid4().hex
+    socket_path = runtime_dir / "broker.sock"
     runtime_rw_binds, runtime_ro_binds, runtime_env = _author_runtime(
         policy.execution_policy.network_class, capture, pass_env
     )
@@ -251,6 +326,7 @@ def run_supervised(
         runtime_env=runtime_env,
     )
     relay: CredentialRelay | None = None
+    proxy: HostProxy | None = None
     stop = threading.Event()
     abort = abort_event or threading.Event()
     broker_abort = threading.Event()
@@ -261,6 +337,8 @@ def run_supervised(
     watchdog: threading.Thread | None = None
     result: SupervisorResult | None = None
     try:
+        # Inside the block that removes it: any later failure leaves nothing.
+        runtime_dir.mkdir(mode=0o700)
         if broker_factory is None:
             raise SupervisorError(
                 "sandbox supervisor requires a consumer-owned broker factory"
@@ -278,6 +356,14 @@ def run_supervised(
                     *execution_policy.runtime_env,
                     *relay_env(port, relay_secret),
                 ),
+            )
+        if execution_policy.allowed_hosts:
+            proxy = HostProxy(execution_policy.allowed_hosts)
+            proxy.start()
+            execution_policy = replace(
+                execution_policy,
+                proxy_port=proxy.port,
+                runtime_env=(*execution_policy.runtime_env, *proxy_env(proxy.port)),
             )
         broker = broker_factory(policy, execution_policy)
         # The broker adds consumer declarations to the policy the jail validates.
@@ -315,11 +401,10 @@ def run_supervised(
         )
         watchdog.start()
         run_options: dict[str, object] = {}
-        if (
-            capture is not None
-            and "--print" in command
-            and Path(command[0]).name == "agy"
-        ):
+        engine = policy.engine
+        if engine is None and Path(command[0]).name == "agy":
+            engine = "agy"
+        if capture is not None and "--print" in command and engine == "agy":
             conversation_id = None
             if "--conversation" in command:
                 index = command.index("--conversation")
@@ -420,6 +505,10 @@ def run_supervised(
         stop.set()
         if relay is not None:
             relay.stop()
+        if proxy is not None:
+            proxy.stop()
+            if result is not None:
+                result = replace(result, refused_hosts=list(proxy.refused))
         if server is not None:
             server.close()
         if thread is not None:
@@ -441,6 +530,71 @@ def run_supervised(
             pass
     assert result is not None
     return result
+
+
+_PATH_SEGMENTS = ("run_id", "stage", "item_key")
+
+
+def _require_segment(name: str, value: object) -> None:
+    """Refuse an identity that is not one plain path segment."""
+    if (
+        not isinstance(value, str)
+        or value in ("", ".", "..")
+        or any(c in "/\\" or not c.isprintable() for c in value)
+        or len(value.encode("utf-8", errors="replace")) > 255
+    ):
+        raise SupervisorError(
+            f"sandbox policy {name} must be a plain path segment (no slash, "
+            "backslash or control character, not '.' or '..', at most 255 bytes)"
+        )
+
+
+def _check_instance(policy: SupervisorPolicy) -> None:
+    for name in _PATH_SEGMENTS:
+        _require_segment(name, getattr(policy, name))
+    root = (policy.output_root or policy.packet.parent).resolve()
+    output = policy.rw_output.resolve()
+    # Strictly below: the root itself holds the packet the author must not edit.
+    if output == root or not output.is_relative_to(root):
+        raise SupervisorError(
+            f"rw_output {output} is not below {root}; put it under the packet's "
+            "folder or declare output_root in the policy"
+        )
+
+
+@contextlib.contextmanager
+def _seeded_capture_root(
+    capture_root: Path | None,
+    seed_files: Sequence[str],
+    runtime_parent: Path,
+    *,
+    reuse: bool,
+) -> Iterator[Path]:
+    """Prepare the capture root; seeded files exist only inside the block."""
+    seeded: list[tuple[str, str]] = []
+    root: Path | None = None
+    try:
+        root = _prepare_capture_root(
+            capture_root, seed_files, reuse=reuse, seeded=seeded
+        )
+        try:
+            if reuse:
+                for source, destination in _seeds.recorded(runtime_parent, root):
+                    seeded.append((source, destination))
+                    _seeds.copy(Path(source), root / "author-home", destination)
+            else:
+                _seeds.record(runtime_parent, root, seeded)
+        except (OSError, ValueError) as exc:
+            raise SupervisorError(
+                f"capture root cannot restore its seeded files: {exc}"
+            ) from exc
+        yield root
+    finally:
+        if seeded and capture_root is not None:
+            _seeds.remove(
+                capture_root.resolve() / "author-home",
+                [destination for _source, destination in seeded],
+            )
 
 
 def _runtime_parent() -> Path:
@@ -486,9 +640,9 @@ def _resolve_credential(
     if credential is None:
         return None
     network_class = policy.execution_policy.network_class
-    if network_class != "egress":
+    if network_class not in _PRIVATE_NETWORK_CLASSES:
         raise SupervisorError(
-            "a credential relay requires net 'egress' (true); "
+            "a credential relay requires net 'egress' (true) or an allowlist; "
             f"net {network_class!r} cannot use it safely"
         )
     passed = sorted(set(pass_env) & _REAL_CREDENTIAL_PASS_ENV)
@@ -573,7 +727,11 @@ def _author_runtime(
 
 
 def _prepare_capture_root(
-    capture_root: Path | None, seed_files: Sequence[str] = (), *, reuse: bool = False
+    capture_root: Path | None,
+    seed_files: Sequence[str] = (),
+    *,
+    reuse: bool = False,
+    seeded: list[tuple[str, str]] | None = None,
 ) -> Path:
     """Validate a trusted observation directory and prepare isolated author state.
 
@@ -637,9 +795,10 @@ def _prepare_capture_root(
             target = (author_home / destination).resolve()
             if not target.is_relative_to(author_home):
                 raise SupervisorError("seed file destination escapes author home")
-            target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            shutil.copyfile(source, target)
-            os.chmod(target, 0o600)
+            relative = str(target.relative_to(author_home))
+            if seeded is not None:
+                seeded.append((str(source.resolve()), relative))
+            _seeds.copy(source, author_home, relative)
     except OSError as exc:
         raise SupervisorError(
             "capture root cannot create isolated author state"
@@ -671,7 +830,15 @@ def _network_class(net: object) -> str:
     loopback; a policy asking for "network" is asking to reach the internet, not
     to reach the host. Sharing the host namespace is still available, but a
     policy must now name it outright.
+
+    `net: {"allow": ["api.example.com", "*.example.com"]}` grants those hosts only.
     """
+    if isinstance(net, Mapping):
+        if set(net) != {"allow"}:
+            raise SupervisorError('policy net must be {"allow": [host, ...]}')
+        return "allowlist"
+    if net == "allowlist":
+        raise SupervisorError('write net as {"allow": [host, ...]} to name the hosts')
     if net is True:
         return "egress"
     if isinstance(net, str) and net in _NETWORK_CLASSES:
@@ -679,6 +846,15 @@ def _network_class(net: object) -> str:
     if net is False or net is None:
         return "none"
     raise SupervisorError(f"unsupported policy net value: {net!r}")
+
+
+def _allowed_hosts(net: object) -> tuple[str, ...]:
+    if not isinstance(net, Mapping):
+        return ()
+    try:
+        return parse_allowed_hosts(net["allow"])
+    except ValueError as exc:
+        raise SupervisorError(f"sandbox policy has invalid net: {exc}") from exc
 
 
 def _required_string(values: Mapping[str, object], name: str) -> str:
@@ -765,6 +941,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             credential=flag_credential,
             stdin_path=args.stdin_file,
         )
+    except PolicyError as exc:
+        # A refused policy or capture root is a documented outcome, not a crash.
+        print(f"zai-core-sandbox: {exc}", file=sys.stderr)
+        result = SupervisorResult("SANDBOX_FAIL_CLOSED", None, stderr=str(exc))
     finally:
         signal.signal(signal.SIGTERM, previous_term)
         signal.signal(signal.SIGINT, previous_int)

@@ -98,6 +98,8 @@ def cmd_stage(run: str) -> dict:
         "rw_output": str(d / "out"),
         "capabilities": ["gate.run-deterministic"],
         "net": net,
+        # "host" also needs the explicit opt-in.
+        "allow_host_network": NET == "host",
         "fail_closed": True,
         "max_tool_calls": 12,
         "max_wall_time_s": 600,

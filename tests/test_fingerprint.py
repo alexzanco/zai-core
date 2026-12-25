@@ -1,10 +1,16 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import sqlite3
+from pathlib import Path
 
 from zai_core.gate import NamedCheck, judge_named_check, run_gate
+from zai_core.judge import _prompt_text, judge_output_schema
+from zai_core.rubric import Rubric
 from zai_core.state import ensure_state_schema, open_run
 from zai_core.state.fingerprint import (
+    _JUDGE_RUNTIME_REVISION,
     gate_definition_fingerprint,
     semantic_input_fingerprint,
 )
@@ -132,3 +138,50 @@ def test_full_gate_reuses_exact_identity_even_without_cacheable_flag(tmp_path) -
     run_gate(conn, **kwargs)
     run_gate(conn, **kwargs)
     assert calls == 1
+
+
+def test_only_llm_checks_carry_the_judge_runtime_revision(monkeypatch) -> None:
+    def fingerprint(kind: str) -> str:
+        return gate_definition_fingerprint(
+            module="m", stage="s", checks=[{"id": "c", "kind": kind}]
+        )
+
+    before = fingerprint("llm"), fingerprint("deterministic")
+    assert (fingerprint("llm"), fingerprint("deterministic")) == before
+    monkeypatch.setattr(
+        "zai_core.state.fingerprint._JUDGE_RUNTIME_REVISION", "judge.next"
+    )
+    assert fingerprint("llm") != before[0]
+    assert fingerprint("deterministic") == before[1]
+
+
+def test_deterministic_fingerprint_did_not_change() -> None:
+    """A gate without a judge must keep its stored verdicts across the upgrade."""
+    assert gate_definition_fingerprint(
+        module="m", stage="s", checks=[{"id": "c", "kind": "deterministic"}]
+    ) == ("sha256:29d0a185765dba2fef9e826d1c06722c34eb2ae7d796065cda84e97ea5492318")
+
+
+def test_judge_prompt_changes_need_a_runtime_revision_bump() -> None:
+    """Edited the prompt or output schema? Bump the revision, then both values."""
+    rubric = Rubric(
+        id="pinned",
+        description="d",
+        provider="claude",
+        model="m",
+        effort="low",
+        codes=("FALSE_CLAIM",),
+        scope="scope",
+        upstream=(),
+        earned_by="miss",
+        body="Judge.",
+        file_hash="sha256:" + "0" * 64,
+        path=Path("pinned.md"),
+    )
+    text = _prompt_text(rubric, b"{}") + json.dumps(
+        judge_output_schema(rubric.codes), sort_keys=True
+    )
+    assert (_JUDGE_RUNTIME_REVISION, hashlib.sha256(text.encode()).hexdigest()) == (
+        "judge.v1",
+        "2b30e43112f1123a0f1b5d4269f1c1a0a1bf1df7dfdbe67ce130b3064bedd888",
+    )

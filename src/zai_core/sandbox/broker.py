@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import re
+import warnings
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -15,6 +17,19 @@ from pydantic import BaseModel, ValidationError
 from zai_core.netguard import NonPublicHostError, public_addresses
 from zai_core.sandbox.broker_results import BUILTIN_RESULTS, closed_schema_violations
 from zai_core.sandbox.jail import AgentExecutionPolicy
+
+
+def encode_json(value: object) -> bytes:
+    """The bytes the broker meters and sends: UTF-8, not `\\uXXXX` escapes.
+
+    A lone surrogate has no UTF-8 form, so such a payload stays escaped.
+    """
+    try:
+        return json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode(
+            "utf-8"
+        )
+    except UnicodeEncodeError:
+        return json.dumps(value, separators=(",", ":")).encode("ascii")
 
 
 class BrokerDenied(PermissionError):
@@ -140,7 +155,9 @@ class CapabilityBroker:
         policy: AgentExecutionPolicy,
         capabilities: Mapping[str, Callable[..., Mapping[str, object]]],
         declarations: Sequence[CapabilitySpec] = (),
+        call_log: Callable[[dict[str, object]], None] | None = None,
     ) -> None:
+        self._call_log = call_log
         declared_names = {declaration.name for declaration in declarations}
         if len(declared_names) != len(declarations):
             raise ValueError("duplicate capability declaration")
@@ -210,7 +227,7 @@ class CapabilityBroker:
 
     def _record(self, result: Mapping[str, object]) -> dict[str, object]:
         try:
-            encoded = json.dumps(dict(result), separators=(",", ":")).encode("utf-8")
+            encoded = encode_json(dict(result))
         except TypeError as exc:
             raise BrokerDenied("capability result is not JSON-serializable") from exc
         if len(encoded) > self.policy.max_result_bytes:
@@ -285,6 +302,39 @@ class CapabilityBroker:
                 raise BrokerDenied("invalid source kind")
 
     def dispatch(self, request: Mapping[str, Any]) -> dict[str, object]:
+        """Serve one request and record it in the call log, if there is one."""
+        error: Exception | None = None
+        try:
+            return self._dispatch(request)
+        except Exception as exc:
+            error = exc
+            raise
+        finally:
+            if self._call_log is not None:
+                self._log_call(request, error)
+
+    def _log_call(self, request: Mapping[str, Any], error: Exception | None) -> None:
+        entry: dict[str, object] = {
+            "at": datetime.now(UTC).isoformat(),
+            "runId": self.context.run_id,
+            "externalId": self.context.external_id,
+            "capability": request.get("name"),
+            "arguments": request.get("arguments"),
+            "ok": error is None,
+        }
+        if error is not None:
+            entry["error"] = f"{type(error).__name__}: {error}"
+        try:
+            assert self._call_log is not None
+            self._call_log(entry)
+        except Exception as exc:  # noqa: BLE001 - the call already happened
+            warnings.warn(
+                f"broker call log failed: {type(exc).__name__}",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+
+    def _dispatch(self, request: Mapping[str, Any]) -> dict[str, object]:
         """JSON-tool adapter that rejects arbitrary commands, SQL, and paths."""
         name = request.get("name")
         arguments = request.get("arguments")

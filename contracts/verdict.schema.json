@@ -181,6 +181,26 @@
           },
           "description": "Models the engine reported running (claude: the modelUsage keys), across every call of this check; absent when the adapter exposes none. `model` is the one requested."
         },
+        "modelMismatch": {
+          "type": "object",
+          "required": [
+            "requested",
+            "reported"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "requested": {
+              "type": "string"
+            },
+            "reported": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "description": "Present when an engine call reported none of the requested model (aliases, `[1m]` and date stamps resolved). A flag only: the status is unchanged. Check it where the model matters."
+        },
         "effort": {
           "enum": [
             "low",

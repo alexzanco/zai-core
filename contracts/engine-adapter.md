@@ -82,7 +82,7 @@ filesystem policy.
 | id           | invocation shape (indicative)                                  |
 |--------------|----------------------------------------------------------------|
 | `antigravity`| `agy --print <prompt> --model <model> --effort <effort> --output-format json --json-schema <path>` |
-| `claude`     | `claude -p <prompt> --model <model> --effort <effort> --output-format json --tools "" --no-session-persistence --json-schema <schema>` |
+| `claude`     | `claude -p < prompt --model <model> --effort <effort> --output-format json --tools "" --no-session-persistence --json-schema <schema>` |
 
 Exact flags are implementation detail, pinned by adapter tests when the
 library lands (consumer milestone 1). The contract above is what freezes.

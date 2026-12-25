@@ -11,6 +11,14 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import BinaryIO
 
+from zai_core._agy import (
+    APP_DIR,
+    TRANSCRIPT_PARTS,
+    UNKNOWN_FORMAT_ROWS,
+    UnknownAgyFormat,
+    is_transcript_row,
+)
+
 
 class AgyTurnProbe:
     """Inspect complete JSONL rows of the selected conversation."""
@@ -33,7 +41,7 @@ class AgyTurnProbe:
         ):
             raise ValueError("invalid conversation ID")
         self._root = capture_root
-        self._brain = capture_root / "author-home/.gemini/antigravity-cli/brain"
+        self._brain = capture_root / "author-home" / APP_DIR / "brain"
         self._conversation_id = conversation_id
         self._active: Path | None = None
         self._identity: tuple[int, int] | None = None
@@ -41,6 +49,8 @@ class AgyTurnProbe:
         self._pending = b""
         self._skip_partial = False
         self._complete = False
+        self._rows_seen = 0
+        self._rows_recognised = 0
         self._running_steps: set[int] = set()
         self._unidentified_running = False
         if start_at_current_end:
@@ -91,10 +101,14 @@ class AgyTurnProbe:
         ):
             raise ValueError("transcript row exceeds observation limit")
         for raw in rows:
+            if not raw.strip():
+                continue
+            self._rows_seen += 1
             try:
                 row = json.loads(raw)
             except (UnicodeDecodeError, json.JSONDecodeError):
                 continue
+            self._rows_recognised += is_transcript_row(row)
             if not isinstance(row, dict):
                 continue
             step_index = row.get("step_index")
@@ -128,6 +142,11 @@ class AgyTurnProbe:
                     and bool(row["content"].strip())
                     and not row.get("tool_calls")
                 )
+        if not self._rows_recognised and self._rows_seen >= UNKNOWN_FORMAT_ROWS:
+            raise UnknownAgyFormat(
+                "unrecognised agy transcript format: completion and stall "
+                "detection cannot work with this agy version"
+            )
         return (
             self._complete
             and not self._running_steps
@@ -202,9 +221,9 @@ class AgyTurnProbe:
             if not conversations:
                 return None
             conversation = max(conversations)[1]
-        generated = conversation / ".system_generated"
-        logs = generated / "logs"
-        transcript = logs / "transcript_full.jsonl"
+        generated = conversation / TRANSCRIPT_PARTS[0]
+        logs = generated / TRANSCRIPT_PARTS[1]
+        transcript = logs / TRANSCRIPT_PARTS[2]
         for directory in (generated, logs):
             if directory.is_symlink():
                 raise OSError("unsafe transcript directory")

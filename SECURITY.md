@@ -36,7 +36,11 @@ What the design guarantees:
   or has the `credential` key in its policy; the Archon plugin sends it once
   `zai-core setup` has been run.
 - Network classes are explicit: `none`, `egress` (private network namespace, with
-  nftables rules that block private, loopback and host addresses) and `host`.
+  nftables rules that block private, loopback and host addresses), `allowlist`
+  (the same namespace, but only the hosts the policy names, on port 443, through a
+  proxy outside the jail) and `host`, which needs a second opt-in
+  (`allow_host_network`) because it exposes host loopback services and abstract
+  unix sockets to the jail.
   Missing tooling is an error before launch, not a fallback to the host network.
 - Fetching (`zai_core.fetch`, `zai_core.site`) connects only to public addresses,
   checked per connection, redirects and browser traffic included. The browser
@@ -47,12 +51,18 @@ What the design guarantees:
 What it does not guarantee:
 
 - A running step can spend your model quota through the relay.
-- With `egress`, a step can send anything it can read to public hosts. A host
-  allowlist for author web access is not built.
+- With `egress`, a step can send anything it can read to public hosts.
+- With `allowlist`, a step can still send data to the hosts you list. The proxy
+  checks the host name of a connection and does not look inside it. A listed host
+  that stores data for anyone with an account, or that shares its servers with
+  other sites, is a way out. A model API is such a host. List as few hosts as you
+  can, and avoid wildcards on shared domains.
 - Without the relay, a subscription setup token is passed into the jail, and a
   step can read it.
 - The relay covers Anthropic only. A token file seeded into the jail for `agy`
-  stays readable to the step.
+  stays readable to the step. There is no relay for it: Google's Antigravity terms
+  do not allow that login to be used by other software. Use `allowlist` to limit
+  where a step could send it.
 - There is no jail on macOS or Windows. The jail needs a Linux kernel with
   unprivileged user namespaces.
 - A judge is a model. It lowers risk; it is not proof that a document is correct.

@@ -8,8 +8,10 @@ import math
 import os
 import shutil
 import signal
+import socket
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -39,7 +41,9 @@ class CompletionProbeError(PolicyError):
     """The final-turn observation failed while the author was running."""
 
 
-def _pasta_prefix(forward_tcp_ports: Sequence[int] = ()) -> list[str]:
+def _pasta_prefix(
+    forward_tcp_ports: Sequence[int] = (), *, network_class: str = "egress"
+) -> list[str]:
     """Build the pasta wrapper that gives the jail outbound-only connectivity.
 
     Fails closed. Falling back to the host namespace when pasta is missing would
@@ -49,9 +53,9 @@ def _pasta_prefix(forward_tcp_ports: Sequence[int] = ()) -> list[str]:
     binary = getenv(_PASTA_ENV) or shutil.which("pasta")
     if not binary or not Path(binary).is_file():
         raise PolicyError(
-            "network class 'egress' requires pasta (Debian/Ubuntu: the 'passt' "
-            f"package), or {_PASTA_ENV} pointing at it; refusing to fall back to "
-            "the host network namespace"
+            f"network class {network_class!r} requires pasta (Debian/Ubuntu: the "
+            f"'passt' package), or {_PASTA_ENV} pointing at it; refusing to "
+            "fall back to the host network namespace"
         )
     return [
         binary,
@@ -78,8 +82,9 @@ def _pasta_prefix(forward_tcp_ports: Sequence[int] = ()) -> list[str]:
         # host stub resolver (127.0.0.53 on systemd hosts) is how the jail
         # resolves names, and `-U none` breaks resolution outright. Every other
         # UDP service bound to host loopback stays unreachable.
+        # An allowlist jail resolves nothing itself, so it gets no port at all.
         "-U",
-        "53",
+        "none" if network_class == "allowlist" else "53",
         "--quiet",
         "--",
     ]
@@ -159,14 +164,28 @@ def _write_jail_resolv_conf(destination: Path) -> bool:
         lines = _RESOLV_CONF.read_text(errors="replace").splitlines()
     except FileNotFoundError:
         return False
-    kept = [
-        line for line in lines if line.split()[:1] in (["nameserver"], ["options"])
-    ]
+    kept = [line for line in lines if line.split()[:1] in (["nameserver"], ["options"])]
     # A second argv() for the same staging directory rewrites a read-only file.
     destination.unlink(missing_ok=True)
     destination.write_text("".join(f"{line}\n" for line in kept))
     destination.chmod(0o444)
     return True
+
+
+def _write_jail_hosts(destination: Path) -> None:
+    """Loopback names only: the host's /etc/hosts lists its machines and VPN peers.
+
+    The jail shares the host's name (a copy of its UTS namespace), so that name
+    resolves to loopback as it usually does on the host.
+    """
+    name = socket.gethostname()
+    destination.unlink(missing_ok=True)
+    destination.write_text(
+        "127.0.0.1 localhost\n"
+        "::1 localhost ip6-localhost ip6-loopback\n"
+        + (f"127.0.1.1 {name}\n" if name and name != "localhost" else "")
+    )
+    destination.chmod(0o444)
 
 
 def _resolvers() -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
@@ -225,8 +244,20 @@ def _egress_ruleset() -> str:
     return "\n".join(rules)
 
 
-def _egress_filter_prefix() -> list[str]:
-    """Install the egress ruleset in pasta's namespace, then exec bwrap.
+# An allowlist jail may talk to itself and to the ports pasta forwards from its
+# loopback. Every packet that would leave through pasta's NAT is refused.
+_ALLOWLIST_RULESET = """table inet zai_egress {
+ chain output {
+  type filter hook output priority 0; policy drop;
+  oifname "lo" accept
+  reject
+ }
+}
+"""
+
+
+def _network_filter_prefix(network_class: str) -> list[str]:
+    """Install the network class's ruleset in pasta's namespace, then exec bwrap.
 
     Fails closed like `_pasta_prefix`: without nft the author would reach every
     host service bound to 0.0.0.0 through the host's other addresses.
@@ -236,16 +267,16 @@ def _egress_filter_prefix() -> list[str]:
     )
     if not binary or not Path(binary).is_file():
         raise PolicyError(
-            "network class 'egress' requires nft (Debian/Ubuntu: the 'nftables' "
-            f"package), or {_NFT_ENV} pointing at it; refusing to run without "
-            "the private-destination filter"
+            f"network class {network_class!r} requires nft (Debian/Ubuntu: the "
+            f"'nftables' package), or {_NFT_ENV} pointing at it; refusing to "
+            "run without the destination filter"
         )
     return [
         "/bin/sh",
         "-c",
         _EGRESS_FILTER_SCRIPT,
         "zai-core-egress-filter",
-        _egress_ruleset(),
+        _ALLOWLIST_RULESET if network_class == "allowlist" else _egress_ruleset(),
         binary,
     ]
 
@@ -259,9 +290,16 @@ def _egress_filter_prefix() -> list[str]:
 #           NOT confine exfiltration: anything the author holds (its model
 #           credential included) can be sent to any public host. See
 #           contracts/agent-execution-policy.md.
+# "allowlist"  the same private namespace, but nothing leaves through the NAT and
+#           no name resolves in it. The only way out is one loopback port that
+#           pasta forwards to `zai_core.sandbox.host_proxy`, which tunnels to
+#           the policy's named hosts on port 443. With a credential relay the
+#           relay's port is forwarded too, and the host list may be empty.
 # "host"    the host's own network namespace. This is the weak posture: the
-#           jailed process can reach every service bound to host loopback. Keep
-#           it for operator escape hatches, never for an author.
+#           jailed process can reach every service bound to host loopback and
+#           every abstract unix socket (X11, D-Bus and other desktop services).
+#           Keep it for operator escape hatches, never for an author. It needs
+#           `allow_host_network=True` besides the class name.
 #
 # "egress" exists because "host" was the only way to grant an author network at
 # all, and granting it is mandatory -- the jailed process is agy, which must
@@ -269,7 +307,9 @@ def _egress_filter_prefix() -> list[str]:
 # fetch candidate sites with raw `urllib.request`, bypassing the broker's budget,
 # provenance, and its `_deny_non_public_host` SSRF guard entirely. A jail probe
 # confirmed the same posture reads host-only loopback services verbatim.
-_NETWORK_CLASSES = frozenset({"none", "egress", "host"})
+_NETWORK_CLASSES = frozenset({"none", "egress", "allowlist", "host"})
+# The classes that get their own namespace from pasta.
+_PRIVATE_NETWORK_CLASSES = frozenset({"egress", "allowlist"})
 
 # pasta (from passt) builds the namespace and its NAT in userspace, no root and
 # no persistent host configuration.
@@ -296,6 +336,38 @@ _FORBIDDEN_BIND_NAMES = frozenset(
     {".gemini", "brain", "history", "scratch", "memory", "worktrees", "keyrings"}
 )
 _LOGIND_RUNTIME_ROOT = Path("/run/user")
+# Never writable by an author, nor anything below them.
+_SYSTEM_TREES = ("/boot", "/dev", "/etc", "/proc", "/sys", "/usr")
+_HOME_SECRET_DIRS = (
+    ".aws",
+    ".claude",
+    ".config",
+    ".gemini",
+    ".gnupg",
+    ".local/share/keyrings",
+    ".ssh",
+)
+
+
+def refuse_broad_output(path: Path, label: str = "output path") -> None:
+    """Refuse to hand an author a writable system, home or project tree.
+
+    Refused: ``/`` and the system trees, the home folder and its parents, the
+    folders in the home that hold logins, and the root of a git work tree.
+    """
+    resolved = path.resolve()
+    home = Path.home().resolve()
+    reason = None
+    if home.is_relative_to(resolved):
+        reason = "the home folder or a folder above it"
+    elif any(resolved.is_relative_to(tree) for tree in _SYSTEM_TREES):
+        reason = "a system folder"
+    elif any(resolved.is_relative_to(home / name) for name in _HOME_SECRET_DIRS):
+        reason = "a folder that holds logins or settings"
+    elif (resolved / ".git").exists():
+        reason = "the root of a git work tree"
+    if reason is not None:
+        raise PolicyError(f"refusing {label} {path}: it is {reason}")
 
 
 def user_runtime_dir() -> Path | None:
@@ -380,10 +452,18 @@ class AgentExecutionPolicy:
     runtime_rw_binds: tuple[Path, ...] = ()
     runtime_env: tuple[tuple[str, str], ...] = ()
     # Host loopback port of the credential relay (zai_core.sandbox.relay). Only
-    # valid under network_class "egress": pasta forwards exactly this one TCP
+    # valid under network_class "egress" or "allowlist": pasta forwards this TCP
     # port from namespace loopback. The base URL and per-run secret travel in
     # runtime_env like any other secret (environment, never argv).
     relay_port: int | None = None
+    # network_class "allowlist" only: the hosts the author may reach, as
+    # `host_proxy.parse_allowed_hosts` returns them, and the host loopback port
+    # of the proxy that enforces them.
+    allowed_hosts: tuple[str, ...] = ()
+    proxy_port: int | None = None
+    # Required with network_class "host": the class name alone is not enough to
+    # hand an author the host's loopback services and abstract unix sockets.
+    allow_host_network: bool = False
 
     def validate(self) -> None:
         if not self.allowed_inputs:
@@ -394,6 +474,13 @@ class AgentExecutionPolicy:
             raise PolicyError("execution policy input paths must be unique")
         if self.network_class not in _NETWORK_CLASSES:
             raise PolicyError(f"unsupported network class: {self.network_class}")
+        if self.network_class == "host" and self.allow_host_network is not True:
+            raise PolicyError(
+                "network class 'host' shares the host's loopback services and "
+                "abstract unix sockets with the jail; use 'egress', or set "
+                "allow_host_network to accept that"
+            )
+        refuse_broad_output(self.output_path)
         shadowed = self.declared_tool_names & _CAPABILITIES
         if shadowed:
             raise PolicyError(
@@ -443,17 +530,44 @@ class AgentExecutionPolicy:
                 raise PolicyError(f"invalid runtime env name: {name!r}")
         if self.relay_port is not None:
             self._validate_relay()
+        self._validate_allowlist()
+
+    def _validate_allowlist(self) -> None:
+        if self.network_class != "allowlist":
+            if self.allowed_hosts or self.proxy_port is not None:
+                raise PolicyError(
+                    "allowed hosts need network class 'allowlist', not "
+                    f"{self.network_class!r}: they would not be enforced"
+                )
+            return
+        if not self.allowed_hosts:
+            if self.relay_port is None:
+                raise PolicyError(
+                    "network class 'allowlist' names no host and has no credential "
+                    "relay, so the author could reach nothing; use 'none' for that"
+                )
+            if self.proxy_port is None:
+                return
+        port = self.proxy_port
+        if type(port) is not int or not 1024 <= port <= 65535:
+            raise PolicyError(
+                f"network class 'allowlist' needs the port of its proxy, not {port!r}"
+            )
+        if dict(self.runtime_env).get("HTTPS_PROXY") != f"http://127.0.0.1:{port}":
+            raise PolicyError(
+                "allowlist runtime env must point HTTPS_PROXY at the proxy"
+            )
 
     def _validate_relay(self) -> None:
         port = self.relay_port
         if type(port) is not int or not 1024 <= port <= 65535:
             raise PolicyError(f"invalid relay port: {port!r}")
-        if self.network_class != "egress":
+        if self.network_class not in _PRIVATE_NETWORK_CLASSES:
             # "none" could not reach the relay; "host" shares the host network,
             # which defeats the point of keeping the credential outside.
             raise PolicyError(
-                "a credential relay requires network class 'egress', not "
-                f"{self.network_class!r}"
+                "a credential relay requires network class 'egress' or "
+                f"'allowlist', not {self.network_class!r}"
             )
         env = dict(self.runtime_env)
         leaked = sorted(set(env) & _REAL_CREDENTIAL_ENV)
@@ -587,15 +701,20 @@ class JailRunner:
         if policy.network_class == "none":
             argv.append("--unshare-net")
         else:
-            # "egress" and "host" both need resolver and TLS trust material.
+            # Every networked class needs TLS trust material, and all but
+            # "allowlist", where the proxy resolves, a resolver.
             # Network is permitted: expose only the resolver/TLS trust material an
             # outbound HTTPS client needs, still read-only. No host secrets beyond
             # these.
             resolv_conf = staged_inputs.parent / "resolv.conf"
-            if _write_jail_resolv_conf(resolv_conf):
+            if policy.network_class != "allowlist" and _write_jail_resolv_conf(
+                resolv_conf
+            ):
                 argv.extend(["--ro-bind", str(resolv_conf), "/etc/resolv.conf"])
+            hosts = staged_inputs.parent / "hosts"
+            _write_jail_hosts(hosts)
+            argv.extend(["--ro-bind", str(hosts), "/etc/hosts"])
             for system_file in (
-                "/etc/hosts",
                 "/etc/nsswitch.conf",
                 "/etc/gai.conf",
                 "/etc/ssl",
@@ -607,13 +726,21 @@ class JailRunner:
                 if os.path.exists(system_file):
                     argv.extend(["--ro-bind", system_file, system_file])
         argv.extend(["--", *command])
-        if policy.network_class == "egress":
+        if policy.network_class in _PRIVATE_NETWORK_CLASSES:
             # pasta must own the namespace, so it wraps bwrap rather than the
             # reverse: it creates the netns, then execs the payload inside it.
             # bwrap therefore must NOT --unshare-net here, or it would replace
             # pasta's configured namespace with an empty one.
-            forwarded = () if policy.relay_port is None else (policy.relay_port,)
-            argv = [*_pasta_prefix(forwarded), *_egress_filter_prefix(), *argv]
+            forwarded = [
+                port
+                for port in (policy.relay_port, policy.proxy_port)
+                if port is not None
+            ]
+            argv = [
+                *_pasta_prefix(forwarded, network_class=policy.network_class),
+                *_network_filter_prefix(policy.network_class),
+                *argv,
+            ]
         return argv
 
     def env(self, policy: AgentExecutionPolicy) -> dict[str, str]:
@@ -663,9 +790,7 @@ class JailRunner:
         if policy.output_path.is_symlink():
             # Checked before resolve(), which would follow it and hand the author
             # a writable bind of wherever it points.
-            raise PolicyError(
-                f"refusing a symlinked output path: {policy.output_path}"
-            )
+            raise PolicyError(f"refusing a symlinked output path: {policy.output_path}")
         output_path = policy.output_path.resolve()
         output_path.mkdir(parents=True, exist_ok=True)
         if output_path.is_symlink() or not output_path.is_dir():
@@ -679,13 +804,17 @@ class JailRunner:
                 if stdin_path is None
                 else _open_stdin_copy(stdin_path, Path(temporary) / "stdin")
             ) as stdin:
+                argv = self.argv(
+                    command,
+                    staged_inputs=staged_inputs,
+                    output_path=output_path,
+                    policy=policy,
+                )
+                if policy.network_class in _PRIVATE_NETWORK_CLASSES:
+                    # Nothing else ties pasta, bwrap and this process together.
+                    argv = [*_reaper_prefix(), *argv]
                 process = subprocess.Popen(
-                    self.argv(
-                        command,
-                        staged_inputs=staged_inputs,
-                        output_path=output_path,
-                        policy=policy,
-                    ),
+                    argv,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
                     stdin=stdin,
@@ -705,6 +834,12 @@ class JailRunner:
                 # leave the jail running.
                 if process.returncode is None:
                     _stop_jail(capture)
+
+
+def _reaper_prefix() -> list[str]:
+    """Run the jail below `_reaper.py`, so no part of it outlives the rest."""
+    reaper = str(Path(__file__).with_name("_reaper.py"))
+    return [sys.executable, "-I", "-S", reaper, str(os.getpid())]
 
 
 def _open_stdin_copy(source: Path, copy: Path) -> BinaryIO:
@@ -810,7 +945,7 @@ def _watch_until_done(
                 if observer.error is not None:
                     _stop_jail(capture)
                     raise CompletionProbeError(
-                        "final-turn observation failed"
+                        f"final-turn observation failed: {observer.error}"
                     ) from observer.error
                 if not observer.complete:
                     turn_deadline = None
@@ -844,9 +979,7 @@ def _watch_until_done(
                         process.args, process.returncode, stdout, stderr
                     )
                 stdout, stderr = _stop_jail(capture)
-                raise subprocess.TimeoutExpired(
-                    process.args, timeout, stdout, stderr
-                )
+                raise subprocess.TimeoutExpired(process.args, timeout, stdout, stderr)
 
 
 def _processes() -> dict[int, tuple[int, int]]:

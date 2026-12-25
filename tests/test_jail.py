@@ -119,6 +119,7 @@ def test_jail_filesystem_only_binds_runtime_but_still_hides_project(
         allowed_inputs=(packet,),
         output_path=output,
         network_class="host",
+        allow_host_network=True,
         tool_names=frozenset(),
         max_tool_calls=1,
         max_result_bytes=1,
@@ -244,6 +245,7 @@ def _egress_policy(tmp_path: Path, network_class: str) -> AgentExecutionPolicy:
         allowed_inputs=(),
         output_path=tmp_path,
         network_class=network_class,
+        allow_host_network=network_class == "host",
         tool_names=frozenset(),
         max_tool_calls=1,
         max_result_bytes=1024,
@@ -388,6 +390,7 @@ def _env_policy(tmp_path: Path, network_class: str) -> AgentExecutionPolicy:
         allowed_inputs=(packet,),
         output_path=tmp_path / "output",
         network_class=network_class,
+        allow_host_network=network_class == "host",
         tool_names=frozenset(),
         max_tool_calls=1,
         max_result_bytes=1024,
@@ -739,6 +742,7 @@ def test_jail_gives_the_stdin_file_to_the_command(
     policy = replace(
         _policy(packet, output),
         network_class=network_class,
+        allow_host_network=network_class == "host",
     )
 
     result = JailRunner().run(

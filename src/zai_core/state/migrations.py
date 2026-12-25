@@ -10,6 +10,7 @@ Migration 005 renames every table and index to ``zai_*``, so a fresh store runs
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterator
 
 from zai_core.errors import ValidationError
 
@@ -277,6 +278,9 @@ INSERT INTO zai_schema_version (version, applied_at)
 COMMIT;
 """
 
+# Another process may be migrating a large store when this one arrives.
+_MIGRATION_WAIT_MS = 30_000
+
 MIGRATIONS = {
     1: MIGRATION_001,
     2: MIGRATION_002,
@@ -302,35 +306,95 @@ def _stored_version(conn: sqlite3.Connection) -> int:
     return 0
 
 
+def refuse_newer_store(conn: sqlite3.Connection) -> int:
+    """Return the stored schema version, refusing one this library doesn't know."""
+    current = _stored_version(conn)
+    if current > max(MIGRATIONS):
+        raise ValidationError(
+            "state-schema-newer",
+            f"This store has state schema version {current}; this zai-core knows "
+            f"versions up to {max(MIGRATIONS)}. Upgrade zai-core to use it.",
+        )
+    return current
+
+
+def _statements(script: str) -> Iterator[str]:
+    """Split a migration into statements, without its own BEGIN and COMMIT.
+
+    ``executescript`` commits whatever transaction is open before it runs, so
+    it can't run inside the lock under which the version is checked.
+    """
+    pending = ""
+    # A semicolon ends a statement only outside strings and comments.
+    for piece in script.split(";")[:-1]:
+        pending += piece + ";"
+        if sqlite3.complete_statement(pending):
+            statement = pending.strip()
+            if statement not in ("BEGIN;", "COMMIT;"):
+                yield statement
+            pending = ""
+
+
+def _version_snapshot(conn: sqlite3.Connection) -> int:
+    """Read the version while no other process can rename the table under us."""
+    if conn.in_transaction:
+        return refuse_newer_store(conn)
+    conn.execute("BEGIN")
+    try:
+        return refuse_newer_store(conn)
+    finally:
+        conn.execute("ROLLBACK")
+
+
+def _apply_next_migration(conn: sqlite3.Connection) -> bool:
+    """Apply one pending migration; False when another process left none."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        current = refuse_newer_store(conn)
+        pending = [version for version in sorted(MIGRATIONS) if version > current]
+        if pending:
+            for statement in _statements(MIGRATIONS[pending[0]]):
+                conn.execute(statement)
+        conn.execute("COMMIT")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
+    return bool(pending)
+
+
 def ensure_state_schema(conn: sqlite3.Connection) -> None:
     """Apply pending migrations without touching PRAGMA user_version.
 
     Stores written by zanco 0.7 (``zanco_*`` tables, schema version 1-4) are
     upgraded in place; each migration is one transaction, so a failure leaves
-    the previous schema intact.
+    the previous schema intact. Processes opening one store at once take turns:
+    the version is read again under the write lock. A store newer than this
+    library is refused (``state-schema-newer``). The connection's
+    ``foreign_keys`` and ``busy_timeout`` settings are left as they were.
     """
     if conn.row_factory is not sqlite3.Row:
         raise ValidationError(
             "state-row-factory-required",
             "zai_core.state requires conn.row_factory = sqlite3.Row.",
         )
-    conn.execute("PRAGMA foreign_keys = ON")
-    current = _stored_version(conn)
-    if current >= max(MIGRATIONS):
-        return
-    if conn.in_transaction:
-        raise ValidationError(
-            "schema-migration-in-transaction",
-            "Schema migration requires a connection with no active transaction.",
-        )
-    for version, script in sorted(MIGRATIONS.items()):
-        if version > current:
-            try:
-                conn.executescript(script)
-            except BaseException:
-                # executescript leaves the failed migration's BEGIN open.
-                if conn.in_transaction:
-                    conn.rollback()
-                raise
-    # executescript commits, and foreign_keys is a no-op inside a transaction.
-    conn.execute("PRAGMA foreign_keys = ON")
+    timeout = int(conn.execute("PRAGMA busy_timeout").fetchone()[0])
+    conn.execute(f"PRAGMA busy_timeout = {max(timeout, _MIGRATION_WAIT_MS)}")
+    try:
+        if _version_snapshot(conn) == max(MIGRATIONS):
+            return
+        if conn.in_transaction:
+            raise ValidationError(
+                "schema-migration-in-transaction",
+                "Schema migration requires a connection with no active transaction.",
+            )
+        # Both pragmas are no-ops inside a transaction, so set them outside.
+        foreign_keys = int(conn.execute("PRAGMA foreign_keys").fetchone()[0])
+        conn.execute("PRAGMA foreign_keys = ON")
+        try:
+            while _apply_next_migration(conn):
+                pass
+        finally:
+            conn.execute(f"PRAGMA foreign_keys = {foreign_keys}")
+    finally:
+        conn.execute(f"PRAGMA busy_timeout = {timeout}")

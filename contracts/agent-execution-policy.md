@@ -13,7 +13,7 @@ supervisor reaps it and reports `AUTHOR_TURN_EXIT_STALLED`. The grace can be set
 per call with `run_supervised(turn_exit_grace_s=...)`; it does not extend the wall
 budget. A missing transcript leaves the wall budget in force.
 
-The current local runner supports `network_class: none|egress|host` and five
+The current local runner supports `network_class: none|egress|allowlist|host` and five
 built-in capabilities (`source.fetch`, `source.get-slice`,
 `gate.run-deterministic`, `gate.run`, `gate.report`; the keys of
 `zai_core.sandbox.broker_results.BUILTIN_RESULTS`) plus capabilities the consumer
@@ -50,7 +50,8 @@ field locations, never values. Gate handlers return `gate_feedback(report)` or
 `report_feedback(stage_report)`, not the full verdict report. Only a
 `source.fetch` result's `id` adds a source to the instance's readable set.
 
-Under `network_class: host` (and, for public hosts, `egress`), the author holds
+Under `network_class: host` (and, for public hosts, `egress`; for the listed
+hosts, `allowlist`), the author holds
 unrestricted outbound network, so broker mediation of `source.fetch` is
 accounting, not confinement; the capability boundary is load-bearing only under
 `network_class: none`.
@@ -66,18 +67,40 @@ allowed set (a misspelt budget would otherwise fall back to its default):
 | `run_id`, `stage`, `item_key`, `external_id`, `packet_type` | yes | Non-empty strings binding the session to one stage instance. |
 | `packet` | yes | Path of the staged packet; `${RUN_ID}`, `${STAGE}`, `${ITEM}` are substituted. |
 | `rw_output` | yes | The one writable output directory (same substitution). |
+| `output_root` | no | Absolute folder `rw_output` must lie strictly below. Default: the packet's folder. |
 | `capabilities` | yes | Non-empty list of capability names. |
 | `packet_sha256` | no | `sha256:<hex>` the packet must match. |
-| `net` | no | `false`/absent = `none`, `true` = `egress`, or a class name (`none`, `egress`, `host`). |
+| `net` | no | `false`/absent = `none`, `true` = `egress`, `{"allow": ["host", "*.domain"]}` = [`allowlist`](#named-hosts-only-posture-network_class-allowlist), or a class name (`none`, `egress`, `host`). |
+| `allow_host_network` | no | Default `false`; `net: "host"` is refused without a literal `true`. |
+| `engine` | no | `agy`, `claude` or `other`. `agy` turns on turn-stall detection for `--print` runs. Without it the command's file name decides (deprecated). |
 | `fail_closed` | no | Default `true`; only a literal `false` relaxes it. |
-| `credential` | no | `{"kind": "anthropic-api-key" \| "claude-setup-token", "path": "<host file>"}`: relay this host credential instead of passing it into the jail; see [Credential relay](#credential-relay). Needs `net: true`. `zai-core-sandbox run --credential KIND:PATH` supplies the same value. |
+| `credential` | no | `{"kind": "anthropic-api-key" \| "claude-setup-token", "path": "<host file>"}`: relay this host credential instead of passing it into the jail; see [Credential relay](#credential-relay). Needs `net: true` or an allowlist. `zai-core-sandbox run --credential KIND:PATH` supplies the same value. |
 | `max_tool_calls` | no | Default 12. |
 | `max_result_bytes` | no | Default 8192. |
 | `max_cumulative_result_bytes` | no | Default 32768. |
 | `max_wall_time_s` | no | Default 300. |
 
+Both result budgets count the compact UTF-8 JSON the broker sends (0.12.0; before, non-ASCII characters counted as their `\uXXXX` escapes).
+
 Budgets are positive integers; a boolean is refused (`true` is not a budget
 of 1).
+
+`run_id`, `stage` and `item_key` become parts of paths, so each must be one path
+segment: no slash, backslash or control character, not `.` or `..`, at most 255
+bytes.
+
+An author's output path is never `/`, a system folder (`/boot`, `/dev`, `/etc`,
+`/proc`, `/sys`, `/usr`), the home folder or one above it, a login or settings
+folder in the home (`.ssh`, `.gnupg`, `.config`, `.aws`, `.claude`, `.gemini`,
+the keyring), or the root of a git work tree.
+
+A policy or capture root that is refused makes `zai-core-sandbox` print a
+`SANDBOX_FAIL_CLOSED` status and exit 2.
+
+Files seeded with `--seed-file` (and the copies agy makes of its login) are in
+the capture root only while a run is in progress. The host remembers their
+sources in the runtime folder, outside every jail, and copies them in again when
+the root is reused. A run that is itself killed with SIGKILL removes nothing.
 
 `rw_output` itself must not be a symlink. The supervisor keeps broker sockets in
 `zai-core` under the user runtime directory, or in `/tmp/zai-core-<uid>` without
@@ -88,7 +111,9 @@ with no group or other access.
 
 Stopping a run (wall-clock budget, abort, turn stall, probe failure) kills every
 process of the jail, not only pasta. The jail stays in the caller's process
-group, so killing that group ends it too. The runner keeps the last 32 MiB of
+group, so killing that group ends it too. An `egress` jail runs below a small
+reaper process, so it also ends when pasta dies alone, only the supervisor is
+killed, or the group gets a SIGTERM. The runner keeps the last 32 MiB of
 each of stdout and stderr and marks a cut stream on its first line.
 
 ## Strict posture: `network_class: none`
@@ -134,11 +159,48 @@ can read, to a server it chooses. A malicious or injected author can also fetch
 from the public internet without the broker's budget or provenance. This
 posture protects host and LAN services; it is not an exfiltration boundary. The
 [credential relay](#credential-relay) removes the model credential from the
-jail; what the author can read and send to public hosts is unchanged until a
-host allowlist exists. A public address that NATs back to the host (the host's
+jail; what the author can read and send to public hosts is limited only by the
+`allowlist` posture below. A public address that NATs back to the host (the host's
 own public IP behind a router) is not detected either.
 
-### Credential relay
+## Named-hosts-only posture: `network_class: allowlist`
+
+What `"net": {"allow": ["api.example.com", "*.example.com"]}` means. The namespace
+is built as for `egress`, with these differences:
+
+- The nftables table drops every packet that is not on the namespace's own
+  loopback, and pasta forwards no UDP. There is no `/etc/resolv.conf`. The author
+  can't connect to any address or look up any name.
+- The supervisor runs a proxy on host loopback for the length of the run. pasta
+  forwards that one TCP port, and the jail environment names it in `HTTPS_PROXY`
+  (loopback is excluded in `NO_PROXY`). A program that ignores `HTTPS_PROXY`
+  reaches nothing. Claude Code and agy both honour it.
+- The proxy accepts only `CONNECT <host>:443`. It compares the name with the list
+  first; a name that is not listed is never looked up. It then resolves the name,
+  refuses any answer that is not a public address, and connects to the address it
+  checked. It does not decrypt the connection.
+- Refused destinations are listed in the result as `refused_hosts` (at most 50).
+
+An entry is a host name or `*.` and a domain of at least two labels. The wildcard
+covers names below the domain, not the domain itself. IP addresses, ports, schemes
+and `*.com` are refused. An empty list is accepted only with a credential relay:
+the author then reaches the model API through the relay and nothing else.
+
+Lists that were enough for a full turn on 2026-12-25 (vendors can change them;
+`refused_hosts` shows what a run missed):
+
+| CLI | `allow` |
+|---|---|
+| Claude Code, credential relay | `[]` |
+| Claude Code, login passed into the jail | `["api.anthropic.com"]` |
+| agy 1.6.3 | `["daily-cloudcode-pa.googleapis.com", "www.googleapis.com", "oauth2.googleapis.com"]` |
+
+Residual risk: whatever a listed host accepts. The proxy sees the host name of a
+connection, not its content, so it can't tell your account from another one at the
+same vendor, and a name served by shared front-end servers may lead to other sites
+on them. Judges do not use this posture yet.
+
+## Credential relay
 
 With a `credential` (policy key or `--credential`), the supervisor starts a
 relay in its own process, on host loopback, before the jail and stops it in the
@@ -180,9 +242,14 @@ explicit, opt-in choice; see `README.md`.
 No built-in caller uses this class any more: supervisor policies must name it
 outright (`net: host`), and judges run in `egress`.
 
-A networked jail, `egress` or `host`, gets a generated `/etc/resolv.conf` with
+An `egress` or `host` jail gets a generated `/etc/resolv.conf` with
 only the host's `nameserver` and `options` lines, so it does not learn the
-host's search domain.
+host's search domain, and a generated `/etc/hosts` with loopback names only.
+
+`host` shares the host's network namespace. The jail can connect to every
+service on host loopback, and to every abstract unix socket, which the
+filesystem isolation does not cover: X11 (guarded only by its cookie), D-Bus and
+systemd peers, desktop agents. It therefore needs `allow_host_network`.
 
 The same project/database isolation and staged-input/output layout apply, but a
 full agent runtime needs outbound network access. Each invocation receives a

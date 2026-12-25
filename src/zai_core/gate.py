@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 import sqlite3
 import tempfile
@@ -31,6 +30,7 @@ from zai_core.state.fingerprint import (
 
 if TYPE_CHECKING:
     from zai_core.judge import JudgeSourceDoc
+    from zai_core.rubric import Rubric
 
 Reason = dict[str, str]
 CheckFn = Callable[[bytes, dict[str, object]], object]
@@ -55,6 +55,11 @@ class NamedCheck:
     samples: int | None = None
 
     def __post_init__(self) -> None:
+        # A judge function knows which rubric and model it runs. What it says
+        # wins over the fields, so `replace(check, fn=...)` cannot keep the
+        # identity of the judge it replaced.
+        for name, value in getattr(self.fn, "rubric_identity", {}).items():
+            object.__setattr__(self, name, value)
         if not self.id:
             raise ValidationError("invalid-check-id", "Check id cannot be empty.")
         if self.kind not in {"deterministic", "llm"}:
@@ -91,13 +96,20 @@ class CheckOutcome:
 
 
 def judge_check(
-    rubric_path: str | Path,
+    rubric: str | Path | Rubric,
     upstream_docs_fn: UpstreamDocsFn | None = None,
 ) -> CheckFn:
-    """Build a gate check backed by an earned rubric judge."""
-    from zai_core.rubric import load_rubric
+    """Build a gate check backed by an earned rubric judge.
 
-    rubric = load_rubric(rubric_path)
+    `rubric` is a rubric file or a loaded `Rubric` (for one with a field
+    replaced, such as the model). The returned function carries the rubric's
+    hash, provider, model, effort and samples, which `NamedCheck` takes over, so
+    a stored verdict is not reused after any of them changes.
+    """
+    from zai_core.rubric import Rubric, load_rubric
+
+    if not isinstance(rubric, Rubric):
+        rubric = load_rubric(rubric)
     if rubric.provider not in ADAPTERS:
         raise ValidationError(
             "invalid-rubric-provider",
@@ -107,15 +119,14 @@ def judge_check(
     return _judge_check(rubric, upstream_docs_fn)
 
 
-def _judge_base() -> str | None:
-    """Per-user runtime dir when there is one, else the default temp dir."""
-    runtime = os.environ.get("XDG_RUNTIME_DIR", "")
-    return runtime if runtime and os.path.isdir(runtime) else None
-
-
-def _judge_check(rubric: object, upstream_docs_fn: UpstreamDocsFn | None) -> CheckFn:
+def _judge_check(rubric: Rubric, upstream_docs_fn: UpstreamDocsFn | None) -> CheckFn:
     """Build a check from an already-loaded rubric to avoid duplicate reads."""
-    from zai_core.judge import run_judge
+    from zai_core.judge import (
+        _WORKDIR_PREFIX,
+        _judge_base,
+        _remove_old_workdirs,
+        run_judge,
+    )
 
     def prepare(ctx: dict[str, object]) -> Callable[[], object]:
         # Upstream docs may read the consumer's store (a thread-bound SQLite
@@ -137,13 +148,14 @@ def _judge_check(rubric: object, upstream_docs_fn: UpstreamDocsFn | None) -> Che
 
         # The judge's prompt and raw output never go next to the artifact: that
         # directory is often author-writable and author-readable. A fresh
-        # private directory (0700) per call, kept for inspection.
+        # private directory (0700) per call, kept for inspection until a later
+        # call finds it older than JUDGE_WORKDIR_RETENTION_S.
         def call() -> object:
+            base = _judge_base()
+            _remove_old_workdirs(base)
             workdir = (
                 Path(
-                    tempfile.mkdtemp(
-                        prefix=f"zai-core-judge-{rubric.id}-", dir=_judge_base()
-                    )
+                    tempfile.mkdtemp(prefix=f"{_WORKDIR_PREFIX}{rubric.id}-", dir=base)
                 )
                 / rubric.id
             )
@@ -163,6 +175,13 @@ def _judge_check(rubric: object, upstream_docs_fn: UpstreamDocsFn | None) -> Che
         return prepare(ctx)()
 
     check.prepare = prepare  # type: ignore[attr-defined]
+    check.rubric_identity = {  # type: ignore[attr-defined]
+        "rubric_hash": rubric.file_hash,
+        "provider": rubric.provider,
+        "model": rubric.model,
+        "effort": rubric.effort,
+        "samples": rubric.samples,
+    }
     return check
 
 
@@ -249,8 +268,13 @@ def run_gate(
     item_key: str = "__singleton__",
     semantic_inputs: Mapping[str, str] | None = None,
     input_projection_revision: str = "v1",
+    _before_record: Callable[[], None] = lambda: None,
 ) -> tuple[str, dict[str, object]]:
-    """Run every deterministic check and persist a zai-verdict.v1 report."""
+    """Run the checks on one artifact and persist a zai-verdict.v1 report.
+
+    Deterministic checks all run; llm checks run only when none of those failed.
+    A settled verdict of the same identity is reused unless `force` is set.
+    """
     if attempt < 1:
         raise ValidationError("invalid-attempt", "Attempt must be at least 1.")
     if not checks:
@@ -306,6 +330,7 @@ def run_gate(
                 return str(existing["verdict"]), json.loads(
                     str(existing["report_json"])
                 )
+            _before_record()
             artifact_id = record_artifact(
                 conn,
                 run_id=run_id,
@@ -430,6 +455,7 @@ def run_gate(
         "checks": [item.as_dict() for item in outcomes],
     }
     if full_scope:
+        _before_record()
         artifact_id = record_artifact(
             conn,
             run_id=run_id,

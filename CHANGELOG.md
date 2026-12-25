@@ -4,6 +4,137 @@ What changed in `zai-core` (named `zanco` before 0.8.0) and when it was proven. 
 incompatible changes; [PUBLIC-API.md](PUBLIC-API.md) has the full interface
 text.
 
+## 0.12.0 — 2026-12-25
+
+### Gate, judge and broker
+
+**The first run of each open item after the upgrade pays for its judge again.**
+Every stored verdict of a gate with an llm check is void, once: the gate
+fingerprint now carries a judge runtime revision. A green that was evaluated but
+not yet committed has to be evaluated again before `commit`. After that, an
+unchanged rubric, model and runtime reuse a verdict as before. Gates with only
+deterministic checks keep their verdicts.
+
+- A check built as `NamedCheck(..., judge_check(rubric))` did not carry the
+  rubric into the fingerprint, so an edited rubric reused the old green
+  (REV2-R7-003). `judge_check` also takes a loaded `Rubric` now.
+- A verdict whose engine reports another model than the requested one gets
+  `judge.modelMismatch` (REV-P1-033). Its status does not change.
+- Exception text, host paths included, reached the author through gate feedback
+  (REV2-R7-006).
+- A rubric with an empty body loaded and was sent with no instructions
+  (REV2-R7-007).
+- Judge work folders were never removed (REV-L2-002). The gate removes those
+  older than 7 days.
+- Jailed judges failed on every call with `TMPDIR` outside `/tmp` and the
+  runtime dir (REV2-R1-009).
+- A rate limit or quota that outlasted the waits ended as
+  `JUDGE_EXECUTION_ERROR` (REV-P1-004).
+- The claude judge's prompt, artifact and sources included, was on its command
+  line, readable by every local user; it is on stdin now (REV-L4-015). `agy`
+  still takes it as an argument.
+- The broker counted and sent non-ASCII text as `\uXXXX` escapes and refused
+  results well under the budget (REV2-R7-004).
+- A refused verdict was always retried as "unknown code" (REV-L7-006); three
+  messages and docstrings were wrong (REV-L7-004).
+- Removed an unused tool-call watcher that could block forever on timeout
+  (REV-L5-006, REV-L7-010).
+
+Breaking changes:
+
+- Gate feedback and stage reports for the author
+  (`sandbox.broker_results.gate_feedback`, `report_feedback`) replace the text of
+  `CHECK_EXECUTION_ERROR`, `JUDGE_EXECUTION_ERROR`,
+  `JUDGE_ENGINE_UNAUTHENTICATED` and `JUDGE_UNSAFE_WORKDIR` with the check id and
+  error type. The stored report keeps the full text.
+- `JUDGE_QUOTA_EXHAUSTED` also covers a short rate limit that did not clear.
+- `ClaudeCliAdapter.argv` no longer contains the prompt. A subclass or a stand-in
+  for `claude` must read it from stdin (`EngineAdapter` subclasses name the file
+  in `stdin_path`).
+- `load_rubric` refuses an empty body (`invalid-rubric`).
+- `NamedCheck` takes rubric hash, provider, model, effort and samples from a
+  judge function, over values passed to it.
+- With `no_tools=True` and no execution policy, `agy` is no longer killed at its
+  first tool call; the call is reported as `toolCallBlocked` after it ends.
+- Broker results with non-ASCII text are smaller, so some that were refused now
+  pass, and the client prints UTF-8.
+
+### State
+
+Run records and verdicts survive locks, crashes and parallel starts. No schema
+change.
+
+- Processes that opened a fresh or old store at the same time crashed with
+  errors such as `no such table`. They now take turns (REV2-R1-001).
+- A store written by a newer zai-core was used as if it were current. It is now
+  refused with `state-schema-newer` (REV-L2-006).
+- A lock held while a verdict was recorded lost the judge's result and left the
+  attempt `running`. `evaluate` now waits up to 120 seconds, and a stranded
+  attempt is closed by the next one (REV-L5-004).
+- `END`, or a `COMMIT` behind a comment, got through `RestrictedWriter`, so a
+  failing `domain_write` could leave its rows committed (REV-L5-021).
+- New: `StageRuntime.finish_run`, `finish_running_runs(idle_for=...)`
+  (REV-P1-002), `StageEvaluationRequest.max_item_attempts` (REV-L3-006) and
+  `CapabilityBroker(call_log=...)` (REV-P1-021).
+
+Breaking or changed behaviour:
+
+- `ensure_state_schema` and `StageRuntime` no longer leave
+  `PRAGMA foreign_keys` on. A module that relied on that must set it on its own
+  connections (REV-L2-007).
+- `domain_write` that ends the guard's transaction now raises
+  `guard-transaction-ended` instead of returning.
+
+### Network allowlist
+
+- A step can be limited to named hosts: `"net": {"allow": ["api.example.com",
+  "*.example.com"]}` in the policy file, `network_class="allowlist"` in Python. The
+  jail has no route and no DNS. Its only way out is a proxy in the supervisor that
+  tunnels to the listed hosts on port 443. With a credential relay the list may be
+  empty, and the step then reaches the model API and nothing else. `net: true` is
+  unchanged (REV-L4-004).
+- `SupervisorResult.refused_hosts`, also in the JSON that `zai-core-sandbox` prints,
+  names the destinations such a run was refused.
+
+### Sandbox and setup
+
+Breaking changes:
+
+- **Breaking:** `run_id`, `stage` and `item_key` of a sandbox policy must be plain
+  path segments (no slash, backslash or control character, not `.` or `..`).
+- **Breaking:** `rw_output` must lie strictly below the packet's folder, or below
+  the new policy key `output_root`.
+- **Breaking:** an author's output path may not be `/`, a system folder, the home
+  folder or one above it, a login or settings folder in the home, or the root of
+  a git work tree.
+- **Breaking:** `host` networking needs `allow_host_network`, in the policy file
+  and on `AgentExecutionPolicy`, besides the class name.
+- **Breaking:** a `config.json` of the credential setup that exists but cannot be
+  read or names no `auth` is a `PolicyError`. Before, it silently turned the relay
+  off and the real token entered the jail.
+- **Breaking:** an agy transcript or token database in an unrecognised format is
+  an error. Before, stall detection stayed silent and token totals were zero.
+
+Fixes:
+
+- The jail dies when pasta dies alone, when the supervisor is killed, or when a
+  SIGTERM reaches the process group; before, the author kept running without any
+  limit.
+- A networked jail gets its own `/etc/hosts`; it no longer reads the host's.
+- Seeded login files are removed after every run, agy's renamed copies included,
+  and copied in again when the capture root is reused.
+- A run that fails during setup leaves no runtime folder behind.
+- `zai-core-sandbox` answers a bad policy or capture root with
+  `SANDBOX_FAIL_CLOSED` and exit code 2, not a traceback.
+- A policy can name its `engine` (`agy`, `claude`, `other`); agy stall detection
+  no longer depends on the executable's name when it does.
+- `zai-core setup` uses the config file's own indentation (with 4 spaces it
+  nested the other assistants under `claude-cli`), leaves a layout it cannot be
+  sure of unchanged, gives its backup the original file's mode, and no longer
+  writes `supervisorBin: zai-core-sandbox`, which refuses every run.
+- `provenance.collect` records `zaiCoreCodeSha` only when git tracks the module,
+  not the commit of a project that holds it in `.venv`, and ignores `GIT_DIR`.
+
 ## 0.11.1 — 2026-12-25
 
 - The `fetch` extra stays below `readability-lxml` 0.9, which drops contact details,

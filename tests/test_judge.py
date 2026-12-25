@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 import shutil
 import socket
 import subprocess
 import threading
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -20,8 +22,10 @@ from zai_core.adapters import (
     ClaudeCliAdapter,
     EngineResult,
 )
+from zai_core.gate import _judge_check
 from zai_core.judge import (
     JUDGE_TIMEOUT_S,
+    JUDGE_WORKDIR_RETENTION_S,
     MAX_ENGINE_META_VALUE_BYTES,
     JudgeOutcome,
     JudgeSourceDoc,
@@ -32,7 +36,7 @@ from zai_core.judge import (
     run_judge,
 )
 from zai_core.rubric import Rubric
-from zai_core.sandbox.jail import JailRunner
+from zai_core.sandbox.jail import JailRunner, runtime_bind_parents
 
 
 class FakeAdapter:
@@ -1131,18 +1135,22 @@ def test_judge_waits_out_a_spent_quota(tmp_path, monkeypatch) -> None:
     assert outcome.judge_meta["quotaWaits"] == 1
 
 
-def test_judge_gives_up_after_bounded_quota_waits(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("stderr", [QUOTA_STDERR, "RESOURCE_EXHAUSTED (code 429)"])
+def test_judge_gives_up_after_bounded_quota_waits(
+    tmp_path, monkeypatch, stderr
+) -> None:
     artifact = tmp_path / "artifact.md"
     artifact.write_text("draft")
     slept = []
     monkeypatch.setattr("zai_core.judge._sleep", slept.append)
-    quota = ("error", None, {"isolation": "jail", "stderr": QUOTA_STDERR})
+    quota = ("error", None, {"isolation": "jail", "stderr": stderr})
     adapter = QuotaAdapter([quota] * 4)
     outcome = run_judge(
         _rubric(tmp_path), artifact, [], tmp_path / "w", {"fake": adapter}
     )
     assert outcome.status == "error"
-    assert [r["code"] for r in outcome.reasons] == ["JUDGE_EXECUTION_ERROR"]
+    assert [r["code"] for r in outcome.reasons] == ["JUDGE_QUOTA_EXHAUSTED"]
+    assert "after 3 waits" in outcome.reasons[0]["message"]
     assert len(slept) == 3 and adapter.calls == 4
 
 
@@ -1575,3 +1583,269 @@ def test_sample_rule_all_advisory_only_disagreement_passes(tmp_path) -> None:
     )
 
     assert outcome.status == "pass"
+
+
+@pytest.mark.parametrize(
+    ("requested", "reported"),
+    [
+        ("sonnet", ["claude-sonnet-5-6"]),
+        ("opus[1m]", ["claude-opus-5-6"]),
+        ("haiku", ["claude-haiku-4-5-20251001"]),
+        ("haiku", ["claude-3-5-haiku-20241022"]),
+        ("fable", ["claude-fable-5-2"]),
+        ("opusplan", ["claude-sonnet-5-6"]),
+        ("best", ["claude-opus-5-6"]),
+        ("default", ["claude-opus-5-6"]),
+        ("claude-haiku-4-5", ["claude-haiku-4-5-20251001"]),
+        ("claude-haiku-4-5-20251001", ["claude-haiku-4-5"]),
+        ("claude-3-5-haiku-latest", ["claude-3-5-haiku-20241022"]),
+        ("claude-opus-5-5[1m]", ["claude-opus-5-5"]),
+        ("claude-opus-5-5", ["claude-opus-5-5[1m]"]),
+        ("claude-opus-5-5", ["claude-haiku-4-5", "claude-opus-5-5"]),
+        ("gemini-4-hydrogen", []),
+    ],
+)
+def test_the_requested_model_is_not_flagged(tmp_path, requested, reported) -> None:
+    meta = _judged_meta(tmp_path, requested, reported)
+    assert "modelMismatch" not in meta
+
+
+@pytest.mark.parametrize(
+    ("requested", "reported"),
+    [
+        ("claude-sonnet-5", ["claude-sonnet-5-5"]),
+        ("claude-opus-5-5", ["claude-opus-5-6"]),
+        ("sonnet", ["claude-opus-5-6"]),
+        ("opus[1m]", ["claude-sonnet-5-6"]),
+        ("claude-haiku-4-5", ["claude-haiku-5-5-20260101"]),
+    ],
+)
+def test_another_reported_model_is_flagged(tmp_path, requested, reported) -> None:
+    meta = _judged_meta(tmp_path, requested, reported)
+    assert meta["modelMismatch"] == {"requested": requested, "reported": reported}
+
+
+def test_one_sample_on_another_model_flags_the_verdict(tmp_path) -> None:
+    artifact = tmp_path / "artifact.md"
+    artifact.write_text("draft")
+    rubric = replace(_rubric(tmp_path), model="claude-opus-5-5", samples=2)
+    green = {"status": "pass", "reasons": []}
+    adapter = FakeAdapter(
+        [
+            ("ok", green, {"reportedModels": ["claude-opus-5-5"]}),
+            ("ok", green, {"reportedModels": ["claude-sonnet-5-5"]}),
+        ]
+    )
+    outcome = run_judge(rubric, artifact, [], tmp_path / "work", {"fake": adapter})
+    assert outcome.status == "pass"
+    assert outcome.judge_meta["modelMismatch"] == {
+        "requested": "claude-opus-5-5",
+        "reported": ["claude-sonnet-5-5"],
+    }
+
+
+def _judged_meta(tmp_path, requested: str, reported: list[str]) -> dict[str, object]:
+    artifact = tmp_path / "artifact.md"
+    artifact.write_text("draft")
+    adapter = FakeAdapter(
+        [("ok", {"status": "pass", "reasons": []}, {"reportedModels": reported})]
+    )
+    rubric = replace(_rubric(tmp_path), model=requested)
+    return run_judge(
+        rubric, artifact, [], tmp_path / "work", {"fake": adapter}
+    ).judge_meta
+
+
+@pytest.mark.parametrize("runtime_dir", ["set", "unset"])
+def test_judge_folders_ignore_tmpdir(tmp_path, monkeypatch, runtime_dir) -> None:
+    """A TMPDIR on disk is outside what the jail may bind read-write."""
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.setattr("tempfile.tempdir", str(elsewhere))
+    if runtime_dir == "unset":
+        monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    artifact = tmp_path / "artifact.md"
+    artifact.write_text("draft")
+    adapter = FakeAdapter([("ok", {"status": "pass", "reasons": []})])
+    outcome = run_judge(
+        _rubric(tmp_path), artifact, [], tmp_path / "work", {"fake": adapter}
+    )
+    assert outcome.status == "pass"
+    policy = adapter.requests[0].execution_policy
+    allowed = runtime_bind_parents()
+    for bind in policy.runtime_rw_binds:
+        assert not bind.is_relative_to(elsewhere), bind
+        assert any(bind.resolve().is_relative_to(parent) for parent in allowed), bind
+
+
+def test_old_judge_work_folders_are_removed_by_age(tmp_path, monkeypatch) -> None:
+    base = tmp_path / "runtime"
+    base.mkdir()
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(base))
+    old = base / "zai-core-judge-honesty-old"
+    fresh = base / "zai-core-judge-honesty-new"
+    other = base / "somebody-elses-folder"
+    for folder in (old, fresh, other):
+        (folder / "honesty").mkdir(parents=True)
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    (victim / "keep").write_text("keep")
+    link = base / "zai-core-judge-link"
+    link.symlink_to(victim)
+    monkeypatch.setattr(
+        "zai_core.judge.JUDGE_WORKDIR_RETENTION_S", JUDGE_WORKDIR_RETENTION_S
+    )
+    past = time.time() - JUDGE_WORKDIR_RETENTION_S - 60
+    for folder in (old, other, victim):
+        os.utime(folder, (past, past))
+    os.utime(link, (past, past), follow_symlinks=False)
+    monkeypatch.setattr(
+        "zai_core.judge.run_judge",
+        lambda *_a, **_k: JudgeOutcome("pass", (), {}),
+    )
+    artifact = tmp_path / "artifact.md"
+    artifact.write_text("draft")
+
+    _judge_check(_rubric(tmp_path), None)(b"draft", {"artifact_path": artifact})
+
+    assert not old.exists()
+    assert fresh.exists() and other.exists()
+    assert (victim / "keep").exists()
+    created = set(base.glob("zai-core-judge-honesty-*")) - {fresh}
+    assert len(created) == 1
+
+
+@pytest.mark.parametrize(
+    ("reason", "defect"),
+    [
+        ("text", "reason is not an object"),
+        ({"code": "FALSE_CLAIM", "message": "m", "line": 1}, "unknown reason key"),
+        ({"code": "OTHER", "message": "m"}, "unknown code"),
+        ({"code": "FALSE_CLAIM", "message": ""}, "empty message"),
+        ({"code": "FALSE_CLAIM"}, "empty message"),
+        ({"code": "FALSE_CLAIM", "message": "m" * 2001}, "message too long"),
+        ({"code": "FALSE_CLAIM", "message": "m", "path": 1}, "path is not a string"),
+        ({"code": "FALSE_CLAIM", "message": "m", "path": "p" * 1025}, "path too long"),
+    ],
+)
+def test_the_retry_names_the_defect_of_a_refused_verdict(
+    tmp_path, reason, defect
+) -> None:
+    artifact = tmp_path / "artifact.md"
+    artifact.write_text("draft")
+    adapter = FakeAdapter(
+        [
+            ("ok", {"status": "fail", "reasons": [reason]}),
+            ("ok", {"status": "pass", "reasons": []}),
+        ]
+    )
+    outcome = run_judge(
+        _rubric(tmp_path), artifact, [], tmp_path / "work", {"fake": adapter}
+    )
+    assert outcome.judge_meta["retryReason"] == defect
+    retry = adapter.requests[1].prompt_path.read_text(encoding="utf-8")
+    assert f"failed validation ({defect})" in retry
+
+
+def test_an_auth_failure_names_the_credential_in_use(tmp_path) -> None:
+    artifact = tmp_path / "artifact.md"
+    artifact.write_text("draft")
+
+    class TokenAdapter(FakeAdapter):
+        def prerequisites(self):
+            return AdapterPrereqs("oauth-token", "ok")
+
+    error = ("error", None, {"stderr": "Authentication required"})
+    outcome = run_judge(
+        _rubric(tmp_path), artifact, [], tmp_path / "w", {"fake": TokenAdapter([error])}
+    )
+    assert outcome.reasons[0] == {
+        "code": "JUDGE_ENGINE_UNAUTHENTICATED",
+        "message": "Judge engine authentication failed (credential: oauth-token).",
+    }
+
+
+# A post-sized draft in text of two, three and four bytes per character.
+_SENTENCES = (
+    "Η άδεια διαμονής ισχύει για τρία χρόνια από την ημέρα έκδοσης.",
+    "申請には身分証明書と住民票の写しが必要です。",
+    "Über die Gebühren entscheidet die zuständige Behörde. 🙂",
+)
+
+
+def _long_draft(size: int) -> str:
+    lines, total, number = [], 0, 0
+    while total < size:
+        line = f"{number}. {_SENTENCES[number % len(_SENTENCES)]}"
+        lines.append(line)
+        total += len(line.encode("utf-8")) + 1
+        number += 1
+    return "\n".join(lines)
+
+
+@pytest.mark.parametrize("padding", [0, 1, 2, 3])
+def test_multibyte_sources_are_cut_to_the_byte_budget(tmp_path, padding) -> None:
+    artifact = tmp_path / "draft.mdx"
+    artifact.write_text("a" * padding + _long_draft(40 * 1024), encoding="utf-8")
+    docs = [
+        JudgeSourceDoc(
+            f"s{number}",
+            "https://example.test",
+            _long_draft(90 * 1024),
+            stage="research",
+        )
+        for number in range(3)
+    ]
+    adapter = FakeAdapter([("ok", {"status": "pass", "reasons": []})])
+
+    outcome = run_judge(
+        replace(_rubric(tmp_path), upstream=("research",)),
+        artifact,
+        docs,
+        tmp_path / "work",
+        {"fake": adapter},
+    )
+
+    assert outcome.status == "pass"
+    used = outcome.judge_meta["inputBytes"]
+    # Nearly the whole budget is used; newline escapes leave a little over.
+    assert 0.95 * judge.MAX_INLINE_INPUT_BYTES < used <= judge.MAX_INLINE_INPUT_BYTES
+    prompt = adapter.requests[0].prompt_path.read_bytes()
+    assert len(prompt) <= judge.MAX_PROMPT_BYTES
+    assert "\ufffd" not in prompt.decode("utf-8")
+    sources = outcome.judge_meta["inputManifest"]["sources"]
+    assert all(source["truncated"] for source in sources)
+    assert all(source["suppliedBytes"] > 20_000 for source in sources)
+
+
+def test_multibyte_quotes_of_a_long_draft_merge_across_samples(tmp_path) -> None:
+    artifact = tmp_path / "draft.mdx"
+    artifact.write_text(_long_draft(60 * 1024), encoding="utf-8")
+
+    def finding(message: str) -> dict[str, str]:
+        return {"code": "FALSE_CLAIM", "message": message}
+
+    first = [
+        finding("Falsch: «申請には身分証明書と住民票の写しが必要です»"),
+        finding("Unbelegt: «Η άδεια διαμονής ισχύει για τρία χρόνια»"),
+    ]
+    second = [
+        finding("Die Frist fehlt: «άδεια διαμονής ισχύει για τρία χρόνια»"),
+    ]
+    adapter = FakeAdapter(
+        [
+            ("ok", {"status": "fail", "reasons": first}),
+            ("ok", {"status": "fail", "reasons": second}),
+        ]
+    )
+
+    outcome = run_judge(
+        replace(_rubric(tmp_path), samples=2),
+        artifact,
+        [],
+        tmp_path / "work",
+        {"fake": adapter},
+    )
+
+    assert outcome.status == "fail"
+    assert outcome.reasons == (first[1],)

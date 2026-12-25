@@ -1,5 +1,6 @@
 """Brokered results reach the author only through closed, declared models."""
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -280,3 +281,46 @@ def test_a_declaration_needs_a_result_model() -> None:
         CapabilitySpec("page.list", (Arg("url", str),))  # type: ignore[call-arg]
     with pytest.raises(ValueError, match="pydantic model"):
         CapabilitySpec("page.list", result=dict)  # type: ignore[arg-type]
+
+
+def test_author_gets_check_id_and_error_type_not_exception_text() -> None:
+    secret = "/home/someone/private-store/missing.txt"
+    raised = {
+        "code": "CHECK_EXECUTION_ERROR",
+        "message": f"Check 'cites' raised FileNotFoundError: no such file: {secret}",
+    }
+    judged = {
+        "code": "JUDGE_EXECUTION_ERROR",
+        "message": f"Could not prepare judge input: {secret}",
+    }
+    checks = [
+        {"id": "cites", "status": "error", "reasons": [raised]},
+        {"id": "honesty", "status": "error", "reasons": [judged]},
+    ]
+    feedback = gate_feedback({"verdict": "error", "checks": checks})
+    report = report_feedback(
+        {
+            "stage": "s",
+            "artifactExists": True,
+            "verdicts": [{"verdict": "error", "checks": checks}],
+            "verdictLineage": [
+                {
+                    "artifactHash": "sha256:x",
+                    "verdict": "error",
+                    "createdAt": "now",
+                    "reasons": [raised, judged],
+                }
+            ],
+        }
+    )
+    assert secret not in json.dumps([feedback, report])
+    assert [item["reasons"][0]["message"] for item in feedback["failing"]] == [
+        "Check 'cites' raised FileNotFoundError.",
+        "Check 'honesty' could not run (JUDGE_EXECUTION_ERROR).",
+    ]
+    assert [r["message"] for r in report["verdictLineage"][0]["reasons"]] == [
+        "Check 'cites' raised FileNotFoundError.",
+        "A check could not run (JUDGE_EXECUTION_ERROR).",
+    ]
+    # The stored report keeps the full text for the operator.
+    assert secret in raised["message"]
