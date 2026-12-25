@@ -182,9 +182,9 @@ class _Binding:
         data_dir = None
 
 
-def test_a_blocked_row_is_fetched_again(tmp_path, monkeypatch) -> None:
-    blocked, good = _result("blocked", "wall"), _result(None, "the real page")
-    results = [blocked, good, replace(good, title="unused")]
+def test_a_row_with_an_error_kind_is_fetched_again(tmp_path, monkeypatch) -> None:
+    thin, good = _result("parse_thin", "loading"), _result(None, "the real page")
+    results = [thin, good, replace(good, title="unused")]
     first = _zfetch(tmp_path, monkeypatch, results)
     second = _zfetch(tmp_path, monkeypatch, results)
     third = _zfetch(tmp_path, monkeypatch, results)
