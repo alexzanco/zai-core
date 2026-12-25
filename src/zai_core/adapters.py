@@ -17,6 +17,7 @@ from typing import Protocol
 from zai_core.claude_auth import SETUP_HINT as CLAUDE_SETUP_HINT
 from zai_core.claude_auth import TOKEN_ENV as CLAUDE_TOKEN_ENV
 from zai_core.claude_auth import claude_oauth_token, relay_credential
+from zai_core.sandbox._capture import TRUNCATED_PREFIX
 from zai_core.sandbox.jail import AgentExecutionPolicy, JailRunner, PolicyError
 from zai_core.sandbox.relay import KIND_API_KEY, CredentialSpec, load_credential
 
@@ -313,6 +314,11 @@ class AntigravityAdapter:
                     timeout_s=req.timeout_s,
                 )
                 meta["isolation"] = "jail"
+                if completed.stdout.startswith(TRUNCATED_PREFIX):
+                    raise PolicyError(
+                        "engine output passed the capture limit, so it cannot be "
+                        "inspected for tool calls"
+                    )
             elif req.no_tools:
                 completed, tool_call_blocked = _run_with_tool_fuse(
                     argv, cwd, req.timeout_s
