@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from zai_core.errors import GateRefusedError, IoError, ValidationError
-from zai_core.state.migrations import ensure_state_schema
+from zai_core.state.migrations import ensure_state_schema, refuse_newer_store
 
 _HASH_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _RUN_STATUSES = {"running", "complete", "needs_review", "failed"}
@@ -109,6 +109,7 @@ def open_run(
 
 def finish_run(conn: sqlite3.Connection, run_id: str, status: str) -> None:
     _one_of(status, _RUN_STATUSES - {"running"}, "run_status")
+    refuse_newer_store(conn)
     cursor = conn.execute(
         "UPDATE zai_runs SET status = ?, finished_at = ? WHERE id = ?",
         (status, _now(), run_id),
@@ -513,6 +514,7 @@ def commit_guard(
         )
     try:
         conn.execute("BEGIN IMMEDIATE")
+        refuse_newer_store(conn)
         instance = stage_instance_id(
             conn, run_id=run_id, stage=stage, item_key=item_key
         )
