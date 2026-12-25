@@ -5,13 +5,14 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from zai_core.errors import IoError, ValidationError
+from zai_core.errors import GateRefusedError, IoError, ValidationError
 from zai_core.state._ledger import (
     SINGLETON_ITEM_KEY,
     RestrictedWriter,
@@ -20,6 +21,7 @@ from zai_core.state._ledger import (
     fail_attempt,
     finish_attempt,
     finish_run,
+    latest_verdict,
     open_run,
     provenance_json,
     read_artifact_bytes,
@@ -57,6 +59,28 @@ def _declared_inputs(
     return semantic_inputs
 
 
+# How long evaluate() waits for another writer before it gives up on recording a
+# result. The result may be a paid judge's, so this is far longer than SQLite's
+# default.
+_LOCK_WAIT_S = 120.0
+
+
+def _retry_locked(action: Callable[[], object]) -> None:
+    """Run one SQL transaction step, again for as long as the store is locked."""
+    deadline = time.monotonic() + _LOCK_WAIT_S
+    pause = 0.05
+    while True:
+        try:
+            action()
+            return
+        except sqlite3.OperationalError as exc:
+            busy = "locked" in str(exc) or "busy" in str(exc)
+            if not busy or time.monotonic() >= deadline:
+                raise
+        time.sleep(pause)
+        pause = min(pause * 2, 1.0)
+
+
 Verdict = Literal["green", "red", "error"]
 DomainWrite = Callable[[RestrictedWriter, bytes], object]
 
@@ -83,6 +107,9 @@ class StageEvaluationRequest:
     # keys and values such as orchestratorRunId, authorModel, authorPromptSha256,
     # codeSha, codeDirty, operatorMinutes. Build it with zai_core.provenance.collect.
     provenance: Mapping[str, str] | None = None
+    # Optional limit on authoritative attempts for this item and stage, counted
+    # across all of the module's runs since the item's last commit.
+    max_item_attempts: int | None = None
 
 
 @dataclass(frozen=True)
@@ -171,6 +198,11 @@ class StageRuntime:
             raise ValidationError("invalid-evaluation-mode", "Unknown evaluation mode.")
         inputs = _declared_inputs(request.semantic_inputs, request.stage)
         provenance_json(request.provenance)  # refuse a malformed mapping up front
+        limit = request.max_item_attempts
+        if limit is not None and (type(limit) is not int or limit < 1):
+            raise ValidationError(
+                "invalid-max-item-attempts", "max_item_attempts must be at least 1."
+            )
         self._require_idle_connection("evaluate")
         ensure_state_schema(self._conn)
         attempt = self._allocate_attempt(request)
@@ -193,7 +225,9 @@ class StageRuntime:
                 item_key=request.item_key,
                 semantic_inputs=inputs,
                 input_projection_revision=request.input_projection_revision,
+                _before_record=self._begin_recording,
             )
+            self._begin_recording()
             finish_attempt(
                 self._conn,
                 run_id=request.run_id,
@@ -202,7 +236,7 @@ class StageRuntime:
                 status=verdict,
                 item_key=request.item_key,
             )
-            self._conn.commit()
+            _retry_locked(lambda: self._conn.execute("COMMIT"))
         except Exception:
             if self._conn.in_transaction:
                 self._conn.rollback()
@@ -456,20 +490,61 @@ class StageRuntime:
             for row in rows
         )
 
+    def finish_run(self, run_id: str, *, module: str, status: str) -> None:
+        """Close one of this module's runs and recover its running attempts.
+
+        Inside a caller's transaction the change joins it and the caller
+        commits; otherwise it is committed here.
+        """
+        owns = not self._conn.in_transaction
+        if owns:
+            ensure_state_schema(self._conn)
+            self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            row = self._conn.execute(
+                "SELECT module FROM zai_runs WHERE id = ?", (run_id,)
+            ).fetchone()
+            if row is not None and row["module"] != module:
+                raise ValidationError(
+                    "run-identity-mismatch",
+                    f"Run {run_id!r} belongs to a different module.",
+                )
+            finish_run(self._conn, run_id, status)
+            if owns:
+                self._conn.commit()
+        except Exception:
+            if owns and self._conn.in_transaction:
+                self._conn.rollback()
+            raise
+
     def finish_running_runs(
-        self, *, module: str, status: str = "failed"
+        self,
+        *,
+        module: str,
+        status: str = "failed",
+        idle_for: timedelta | None = None,
     ) -> tuple[str, ...]:
-        """Terminalize this module's running runs and recover their attempts."""
+        """Terminalize this module's running runs and recover their attempts.
+
+        ``idle_for`` spares every run that was created, or started or finished
+        an attempt, more recently than that. A check in progress writes nothing,
+        so choose more than the longest evaluation.
+        """
         self._require_idle_connection("finish_running_runs")
         ensure_state_schema(self._conn)
         try:
             self._conn.execute("BEGIN IMMEDIATE")
             rows = self._conn.execute(
-                "SELECT id FROM zai_runs WHERE module = ? AND status = 'running' "
+                "SELECT id, created_at FROM zai_runs "
+                "WHERE module = ? AND status = 'running' "
                 "ORDER BY created_at DESC, id DESC",
                 (module,),
             ).fetchall()
-            run_ids = tuple(str(row["id"]) for row in rows)
+            run_ids = tuple(
+                str(row["id"])
+                for row in rows
+                if idle_for is None or self._idle(row, idle_for)
+            )
             for run_id in run_ids:
                 finish_run(self._conn, run_id, status)
             self._conn.commit()
@@ -478,6 +553,22 @@ class StageRuntime:
             if self._conn.in_transaction:
                 self._conn.rollback()
             raise
+
+    def _idle(self, run: sqlite3.Row, idle_for: timedelta) -> bool:
+        stamps = [str(run["created_at"])]
+        for row in self._conn.execute(
+            "SELECT started_at, finished_at FROM zai_stage_attempts WHERE run_id = ?",
+            (run["id"],),
+        ):
+            stamps.extend(str(value) for value in row if value is not None)
+        cutoff = datetime.now(UTC) - idle_for
+        try:
+            instants = [datetime.fromisoformat(stamp) for stamp in stamps]
+        except ValueError:
+            return False  # an unreadable age never closes a run
+        return all(
+            (at if at.tzinfo else at.replace(tzinfo=UTC)) <= cutoff for at in instants
+        )
 
     def run_is_open(self, run_id: str, *, module: str) -> bool:
         """Return whether one module-owned workflow run remains active."""
@@ -524,6 +615,15 @@ class StageRuntime:
                 stage=request.stage,
                 item_key=request.item_key,
             )
+            self._enforce_attempt_limit(request)
+            # An earlier attempt still running was stranded by a crash or a
+            # failed write. If it is in fact alive, finishing restores it.
+            self._conn.execute(
+                "UPDATE zai_stage_attempts SET status = 'error', finished_at = ?, "
+                "recovery_reason = 'recovered-stranded-attempt' "
+                "WHERE stage_instance_id = ? AND status = 'running'",
+                (datetime.now(UTC).isoformat(), instance),
+            )
             row = self._conn.execute(
                 "SELECT COALESCE(MAX(attempt), 0) AS attempt "
                 "FROM zai_stage_attempts WHERE stage_instance_id = ?",
@@ -546,6 +646,70 @@ class StageRuntime:
             if self._conn.in_transaction:
                 self._conn.rollback()
             raise
+
+    def _enforce_attempt_limit(self, request: StageEvaluationRequest) -> None:
+        """Refuse an attempt over the item's limit unless it would cost nothing."""
+        limit = request.max_item_attempts
+        if limit is None or request.mode != "authoritative":
+            return
+        scope = (request.module, request.stage, request.item_key)
+        used = self._conn.execute(
+            "SELECT COUNT(*) FROM zai_stage_attempts p "
+            "JOIN zai_stage_instances i ON i.id = p.stage_instance_id "
+            "JOIN zai_runs r ON r.id = i.run_id "
+            "WHERE r.module = ? AND i.stage = ? AND i.item_key = ? "
+            "AND p.attempt_kind = 'authoritative' "
+            "AND p.id > (SELECT COALESCE(MAX(a.attempt_id), 0) FROM zai_artifacts a "
+            "  JOIN zai_stage_instances ci ON ci.id = a.stage_instance_id "
+            "  JOIN zai_runs cr ON cr.id = ci.run_id "
+            "  WHERE cr.module = ? AND ci.stage = ? AND ci.item_key = ? "
+            "  AND a.committed_at IS NOT NULL) "
+            "AND NOT EXISTS (SELECT 1 FROM zai_verdicts v "
+            "  WHERE v.attempt_id = p.id AND v.reused_from_verdict_id IS NOT NULL)",
+            scope + scope,
+        ).fetchone()[0]
+        if used < limit or self._has_reusable_verdict(request):
+            return
+        raise GateRefusedError(
+            "item-attempt-limit",
+            f"Item {request.item_key!r} has used {used} of {limit} attempts at "
+            f"stage {request.stage!r} since its last commit.",
+            {"used": used, "limit": limit},
+        )
+
+    def _has_reusable_verdict(self, request: StageEvaluationRequest) -> bool:
+        if request.force:
+            return False
+        try:
+            raw = read_artifact_bytes(request.artifact_path)
+        except FileNotFoundError:
+            raw = b""
+        except OSError:
+            return False
+        existing = latest_verdict(
+            self._conn,
+            request.stage,
+            f"sha256:{hashlib.sha256(raw).hexdigest()}",
+            gate_definition_fingerprint=gate_definition_fingerprint(
+                module=request.module,
+                stage=request.stage,
+                checks=request.checks,
+                input_projection_revision=request.input_projection_revision,
+            ),
+            semantic_input_fingerprint=semantic_input_fingerprint(
+                request.semantic_inputs
+            ),
+            run_id=request.run_id,
+            item_key=request.item_key,
+            settled_only=True,
+        )
+        return existing is not None
+
+    def _begin_recording(self) -> None:
+        """Take the write lock for the result, waiting out other writers."""
+        if self._conn.in_transaction:
+            return  # a check wrote through this connection; its writes join
+        _retry_locked(lambda: self._conn.execute("BEGIN IMMEDIATE"))
 
     def _terminalize_failed_attempt(
         self, request: StageEvaluationRequest, attempt: int

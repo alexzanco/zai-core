@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import re
+import warnings
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -153,7 +155,9 @@ class CapabilityBroker:
         policy: AgentExecutionPolicy,
         capabilities: Mapping[str, Callable[..., Mapping[str, object]]],
         declarations: Sequence[CapabilitySpec] = (),
+        call_log: Callable[[dict[str, object]], None] | None = None,
     ) -> None:
+        self._call_log = call_log
         declared_names = {declaration.name for declaration in declarations}
         if len(declared_names) != len(declarations):
             raise ValueError("duplicate capability declaration")
@@ -298,6 +302,39 @@ class CapabilityBroker:
                 raise BrokerDenied("invalid source kind")
 
     def dispatch(self, request: Mapping[str, Any]) -> dict[str, object]:
+        """Serve one request and record it in the call log, if there is one."""
+        error: Exception | None = None
+        try:
+            return self._dispatch(request)
+        except Exception as exc:
+            error = exc
+            raise
+        finally:
+            if self._call_log is not None:
+                self._log_call(request, error)
+
+    def _log_call(self, request: Mapping[str, Any], error: Exception | None) -> None:
+        entry: dict[str, object] = {
+            "at": datetime.now(UTC).isoformat(),
+            "runId": self.context.run_id,
+            "externalId": self.context.external_id,
+            "capability": request.get("name"),
+            "arguments": request.get("arguments"),
+            "ok": error is None,
+        }
+        if error is not None:
+            entry["error"] = f"{type(error).__name__}: {error}"
+        try:
+            assert self._call_log is not None
+            self._call_log(entry)
+        except Exception as exc:  # noqa: BLE001 - the call already happened
+            warnings.warn(
+                f"broker call log failed: {type(exc).__name__}",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+
+    def _dispatch(self, request: Mapping[str, Any]) -> dict[str, object]:
         """JSON-tool adapter that rejects arbitrary commands, SQL, and paths."""
         name = request.get("name")
         arguments = request.get("arguments")

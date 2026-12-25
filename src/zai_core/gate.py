@@ -268,6 +268,7 @@ def run_gate(
     item_key: str = "__singleton__",
     semantic_inputs: Mapping[str, str] | None = None,
     input_projection_revision: str = "v1",
+    _before_record: Callable[[], None] = lambda: None,
 ) -> tuple[str, dict[str, object]]:
     """Run the checks on one artifact and persist a zai-verdict.v1 report.
 
@@ -329,6 +330,7 @@ def run_gate(
                 return str(existing["verdict"]), json.loads(
                     str(existing["report_json"])
                 )
+            _before_record()
             artifact_id = record_artifact(
                 conn,
                 run_id=run_id,
@@ -453,6 +455,7 @@ def run_gate(
         "checks": [item.as_dict() for item in outcomes],
     }
     if full_scope:
+        _before_record()
         artifact_id = record_artifact(
             conn,
             run_id=run_id,
