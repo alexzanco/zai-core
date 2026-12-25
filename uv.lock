@@ -1618,10 +1618,12 @@ source = { editable = "." }
 dependencies = [
     { name = "httpx" },
     { name = "pydantic" },
-    { name = "zcap-python" },
 ]
 
 [package.optional-dependencies]
+cli = [
+    { name = "zcap-python" },
+]
 fetch = [
     { name = "idna" },
     { name = "markitdown", extra = ["docx"] },
@@ -1659,9 +1661,9 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.9" },
     { name = "readability-lxml", marker = "extra == 'fetch'", specifier = ">=0.8.4.1,<0.9" },
     { name = "selectolax", marker = "extra == 'fetch'", specifier = ">=0.4,<1" },
-    { name = "zcap-python", specifier = ">=0.7,<2" },
+    { name = "zcap-python", marker = "extra == 'cli'", specifier = ">=0.7,<2" },
 ]
-provides-extras = ["fetch", "sandbox"]
+provides-extras = ["cli", "fetch", "sandbox"]
 
 [package.metadata.requires-dev]
 compare = [

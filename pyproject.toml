@@ -41,13 +41,14 @@ classifiers = [
 dependencies = [
     "httpx>=0.27",
     "pydantic>=2.9",
-    "zcap-python>=0.7,<2",
 ]
 
 # Heavy, optional packages. `import zai_core` and `zai_core.sandbox` stay light;
 # `zai_core.fetch`, `zai_core.site` and the `zfetch` CLI need the `fetch` extra
 # and raise an ImportError naming it when it is missing (see zai_core._extras).
 [project.optional-dependencies]
+# Module command lines (`zai_core.cli`) and, with `fetch`, the `zfetch` command.
+cli = ["zcap-python>=0.7,<2"]
 fetch = [
     "idna>=3.7",
     "markitdown[docx]>=0.1.10",

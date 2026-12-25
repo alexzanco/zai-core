@@ -4,7 +4,15 @@
 envelope and exit codes. This package adds the stage gate operations.
 """
 
-from zai_core.cli.module import ModuleCapability, StageAdapter, StageBinding
+from zai_core._extras import require_extra
+
+require_extra("cli", ("zcap",))
+
+from zai_core.cli.module import (  # noqa: E402
+    ModuleCapability,
+    StageAdapter,
+    StageBinding,
+)
 
 __all__ = [
     "ModuleCapability",

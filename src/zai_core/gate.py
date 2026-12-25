@@ -15,7 +15,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from zai_core.adapters import ADAPTERS
 from zai_core.errors import IoError, ValidationError
 from zai_core.state._ledger import (
     latest_verdict,
@@ -106,6 +105,7 @@ def judge_check(
     hash, provider, model, effort and samples, which `NamedCheck` takes over, so
     a stored verdict is not reused after any of them changes.
     """
+    from zai_core.adapters import ADAPTERS
     from zai_core.rubric import Rubric, load_rubric
 
     if not isinstance(rubric, Rubric):
@@ -193,6 +193,7 @@ def judge_named_check(
     check_id: str | None = None,
 ) -> NamedCheck:
     """Build a fully fingerprinted LLM check from one earned rubric."""
+    from zai_core.adapters import ADAPTERS
     from zai_core.rubric import load_rubric
 
     rubric = load_rubric(rubric_path)

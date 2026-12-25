@@ -28,20 +28,22 @@ reaches a verdict makes each open item be judged again once.
 that is not listed under Names, a name that is not listed under its module, and
 the framework's SQL. Private things may change in any release.
 
-## Install and extras (0.9.0)
+## Install and extras
 
-`pip install zai-core-python` installs only the light core: `httpx`, `pydantic` and
-`zcap-python` (`>=0.7,<2`). `import zai_core`, `zai_core.sandbox`,
-`zai_core.state`, `zai_core.gate`, `zai_core.judge` and `zai_core.netguard`
-import none of the heavy packages below.
+`pip install zai-core-python` installs only the light core: `httpx` and
+`pydantic`. `import zai_core`, `zai_core.sandbox`, `zai_core.state`,
+`zai_core.gate`, `zai_core.judge` and `zai_core.netguard` need nothing else.
+`import zai_core` itself loads neither zcap, the jail nor a model adapter.
 
 | Extra | Needed by | Installs |
 |---|---|---|
+| `cli` | `zai_core.cli`, the `zfetch` script | `zcap-python` (`>=0.7,<2`) |
 | `fetch` | `zai_core.fetch`, `zai_core.site`, `zai_core.zfetch`, the `zfetch` script | `playwright`, `playwright-stealth`, `markitdown`, `pdfminer.six`, `pdfplumber`, `readability-lxml`, `selectolax`, `py3langid` |
 | `sandbox` | `zai_core.sandbox` | nothing: the jail needs only the standard library plus the system tools `bwrap`, `passt` and `nft`. The extra is declared empty so `zai-core-python[fetch,sandbox]` is a stable spec. |
 
-Importing `zai_core.fetch` or `zai_core.site` without the `fetch` extra raises
-`ImportError` that names `pip install 'zai-core-python[fetch]'`.
+Importing `zai_core.fetch` or `zai_core.site` without the `fetch` extra, or
+`zai_core.cli` without the `cli` extra, raises `ImportError` that names the
+`pip install` command.
 
 ## Names
 

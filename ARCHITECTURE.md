@@ -16,7 +16,8 @@ consumer project: database, domain writes, checks, rubrics, broker factory
 zai-core: state, gate, judge, sandbox, cli, fetch, site
         |
         v
-zcap-python, pydantic, httpx, standard library; bwrap, pasta, nft on the host
+pydantic, httpx, standard library; zcap-python for the CLI extra;
+bwrap, pasta, nft on the host
 ```
 
 Archon and the plugin are not part of this repository. The library does not
@@ -200,7 +201,7 @@ zfetch -> site -> fetch
 
 state.runtime -> state._ledger, state.fingerprint
 state._ledger -> state.migrations
-gate          -> adapters, state._ledger, state.fingerprint
+gate          -> state._ledger, state.fingerprint
 judge         -> gate, rubric, adapters, sandbox.jail, sandbox.relay,
                  state._ledger, _agy
 adapters      -> claude_auth, sandbox.jail, sandbox.relay, sandbox._capture, _agy
@@ -217,7 +218,8 @@ module is loaded half-way:
 
 - `state.runtime` -> `gate`: `StageRuntime.evaluate` runs the gate.
 - `state.runtime` -> `judge`: `provenance_report` adds up token counts.
-- `gate` -> `judge` and `rubric`: building and running a judge check. `judge`
+- `gate` -> `adapters`, `judge` and `rubric`: building and running a judge
+  check. `judge`
   imports `gate` at the top, so the other direction has to wait. At the top of
   `gate` they are imported for type checking only.
 
@@ -230,8 +232,10 @@ Rules that hold:
 - `netguard` and `_tunnel` are shared by the fetch side and the jail.
 - `sandbox.jail` is below `sandbox.broker`: the jail cannot import the broker,
   and a test keeps their two capability lists equal.
-- The layering is about source dependencies, not loading. `import zai_core`
-  loads the gate, the judge and the whole `zai_core.sandbox` package.
+- The layering is about source dependencies, not loading.
+- `import zai_core` loads neither zcap, the jail, the judge nor an adapter.
+  `gate` imports `adapters` and `judge` inside the functions that build a judge
+  check, and `zai_core` loads them as attributes on first use.
 - `fetch.http`, `fetch.probe` and `site.transport` import some fetch modules
   inside functions, to load `httpx` and Playwright only when they are used.
   `fetch.convert_child` does the same with `fetch.pdf`, which only the child
