@@ -1849,3 +1849,41 @@ def test_multibyte_quotes_of_a_long_draft_merge_across_samples(tmp_path) -> None
 
     assert outcome.status == "fail"
     assert outcome.reasons == (first[1],)
+
+
+def test_merge_samples_refuses_no_outcomes(tmp_path) -> None:
+    with pytest.raises(ValueError, match="at least one"):
+        merge_samples([], _sampled("all", tmp_path))
+
+
+@pytest.mark.parametrize("rule", ["all", "any"])
+@pytest.mark.parametrize("status", ["error", "skipped", ""])
+def test_merge_samples_refuses_a_sample_that_is_not_a_verdict(
+    tmp_path, rule: str, status: str
+) -> None:
+    outcomes = [JudgeOutcome("pass", (), {}), JudgeOutcome(status, (), {})]
+    with pytest.raises(ValueError, match="pass or fail"):
+        merge_samples(outcomes, _sampled(rule, tmp_path))
+
+
+def test_one_failed_sample_makes_the_judge_result_an_error(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr("zai_core.judge._sleep", lambda _s: None)
+    artifact = tmp_path / "artifact.md"
+    artifact.write_text(ARTIFACT)
+    broken = ("error", None, {"error": "engine crashed"})
+    adapter = FakeAdapter(
+        [("ok", {"status": "pass", "reasons": []}), broken, broken],
+    )
+
+    outcome = _run_judge(
+        _sampled("all", tmp_path),
+        artifact,
+        [],
+        tmp_path / "work",
+        {"fake": adapter},
+    )
+
+    assert outcome.status == "error"
+    assert outcome.reasons[0]["code"] == "JUDGE_EXECUTION_ERROR"

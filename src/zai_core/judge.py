@@ -960,8 +960,9 @@ def merge_samples(
 ) -> JudgeOutcome:
     """Merge independent samples by the rubric's `sampleRule`.
 
-    Pass at least one outcome, each a finished verdict (`pass` or `fail`): an
-    `error` sample is not a verdict and must be handled before merging. Pass the
+    Raises `ValueError` without an outcome, or when one is not a finished verdict
+    (`pass` or `fail`): merging an `error` sample could turn it into a pass. Pass
+    the
     judged artifact's text so that only quotes of it count when two findings are
     compared. The result's `judge_meta` holds only what the merge decided:
     `sampleRule`, `sampleReasonCounts` and, when every sample failed without a
@@ -981,6 +982,11 @@ def merge_samples(
     blocking finding replaces an earlier advisory one on the same phrase. Use it
     where one reader's correct finding must not be lost for lack of agreement.
     """
+    if not outcomes:
+        raise ValueError("merge_samples needs at least one outcome")
+    other = [o.status for o in outcomes if o.status not in ("pass", "fail")]
+    if other:
+        raise ValueError(f"every sample must be pass or fail, not {other[0]!r}")
     headings = artifact_headings(artifact_text)
     searchable = _searchable(artifact_text)
     advisory = set(rubric.advisory_codes)

@@ -32,7 +32,7 @@ Every break is in this table. The state store and stored verdicts do not change.
 | `zai_core.judge.run_judge`, `zai_core.run_judge` | `zai_core.gate.judge_check(rubric)`, used as the function of an `llm` `NamedCheck`. `rubric` is a path or a loaded `Rubric`. |
 | `zai_core.judge.judge_output_schema`, `zai_core.judge_output_schema` | No replacement. The judge builds the schema itself. |
 | `zai_core.gate._judge_check(rubric, fn)` (private) | `zai_core.gate.judge_check(rubric, fn)` |
-| `zai_core.judge._agreed_samples(outcomes, rubric, meta, text)` (private) | `zai_core.judge.merge_samples(outcomes, rubric, text)`. The merge's keys are on the result's `judge_meta`; no `meta` argument is changed. |
+| `zai_core.judge._agreed_samples(outcomes, rubric, meta, text)` (private) | `zai_core.judge.merge_samples(outcomes, rubric, text)`. The merge's keys are on the result's `judge_meta`; no `meta` argument is changed. It raises `ValueError` without an outcome, or for a sample that is not `pass` or `fail`. |
 | `zai_core.judge._quoted_phrases(reason, headings)` (private) | `zai_core.judge.quoted_phrases(reason, headings)` |
 | `zai_core.judge._artifact_headings(text)` (private) | `zai_core.judge.artifact_headings(text)` |
 | Sandbox policy key `max_tool_calls` | `max_broker_calls`. The old key is refused. |

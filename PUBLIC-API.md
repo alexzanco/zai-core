@@ -400,8 +400,9 @@ you declined), 2 (it cannot run as asked) or 130 (cancelled).
   `quoted_phrases(reason, headings=frozenset())` returns the phrases one
   finding's message quotes, lower-cased, without those `headings` and without
   phrases under 3 characters. `merge_samples(outcomes, rubric, artifact_text="")`
-  merges samples by the rubric's `sampleRule`, as the judge does. Give it at
-  least one outcome, each `pass` or `fail`: an `error` sample is not a verdict.
+  merges samples by the rubric's `sampleRule`, as the judge does. It raises
+  `ValueError` without an outcome, or when one is not `pass` or `fail`: an
+  `error` sample is not a verdict.
   It returns a new `JudgeOutcome` whose `judge_meta` has only `sampleRule`,
   `sampleReasonCounts` and, when every sample failed without a shared blocking
   finding, `sampleDisagreement`. Judge meta (0.7.0) records `reportedModels` (what the engine says it
