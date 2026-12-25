@@ -42,6 +42,7 @@ from urllib.parse import urlsplit
 from zai_core._env import getenv
 from zai_core.errors import IoError, ResourceLimitError, ValidationError
 from zai_core.fetch.browser_proxy import BrowserProxy
+from zai_core.fetch.deadline import guarded_browser
 from zai_core.fetch.playwright_provider import (
     _LAUNCH_ARGS,
     RenderedPage,
@@ -84,6 +85,8 @@ _CHALLENGE_SECONDS = 15.0
 _POLL_MS = 500
 _READ_TIMEOUT_MS = 10_000
 _PROFILE_LOCK_SECONDS = 60.0
+# Launch, scroll and page reads, on top of the navigation and challenge waits.
+_HEADED_EXTRA_SECONDS = 45.0
 _XVFB_START_SECONDS = 10.0
 _PROFILE_ENV = "ZAI_CORE_FETCH_CHROME_PROFILE"
 
@@ -291,6 +294,7 @@ def render_headed(
     max_bytes: int | None = None,
     scroll: bool = False,
     lock_timeout_s: float = _PROFILE_LOCK_SECONDS,
+    total_timeout_ms: int | None = None,
 ) -> RenderedPage:
     """Render `url` in real Chrome with a window, on the persistent profile."""
     if not policy.allows(url):
@@ -305,10 +309,19 @@ def render_headed(
 
     human_seconds = policy.human_captcha_seconds
     profile = policy.profile_dir or default_profile_dir()
+    total_s = (
+        total_timeout_ms / 1000
+        if total_timeout_ms is not None
+        else timeout_ms / 1000
+        + _CHALLENGE_SECONDS
+        + human_seconds
+        + _HEADED_EXTRA_SECONDS
+    )
     with (
         _profile_lock(profile, timeout_s=lock_timeout_s),
         _display(want_real=human_seconds > 0) as (display, real_display),
         BrowserProxy() as proxy,
+        guarded_browser(url, proxy.port, total_s),
     ):
         playwright = None
         context = None

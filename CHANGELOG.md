@@ -9,6 +9,12 @@ text.
 - `zai-core-sandbox run --stdin-file PATH` gives the jailed command a host file as
   stdin, for prompts too long for one argument. `run_supervised` and
   `JailRunner.run` take `stdin_path=None`.
+- Every request and render now has a total time limit; a server that sent a byte
+  now and then, or a page that never left its main thread, held a call for ever
+  (REV2-R2-007, REV2-R2-008). New `total_timeout` / `total_timeout_ms` keywords,
+  error code `fetch-deadline-exceeded`.
+- Counting the words of a rendered page is linear; a page full of unclosed
+  `<script` strings stalled every render (REV2-R2-009).
 
 ## 0.10.2 — 2026-12-25
 

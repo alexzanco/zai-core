@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 from zai_core.errors import IoError, ResourceLimitError
 from zai_core.fetch.browser_proxy import BrowserProxy
+from zai_core.fetch.deadline import guarded_browser
 from zai_core.fetch.quality import JS_REQUIRED_WORD_FLOOR
 from zai_core.netguard import NonPublicHostError, public_addresses
 
@@ -17,7 +18,14 @@ _NAVIGATION_RETRIES = 3
 _NAVIGATION_SETTLE_MS = 500
 _THIN_PAGE_SETTLE_MS = 6_000
 _THIN_PAGE_POLL_MS = 500
-_MARKUP = re.compile(r"<(script|style)[^>]*>.*?</\1>|<[^>]+>", re.S | re.I)
+_BLOCK_OPEN = re.compile(r"<(script|style)", re.I)
+_BLOCK_CLOSE = {
+    name: re.compile(f"</{name}>", re.I) for name in ("script", "style")
+}
+# What a whole render or XML fetch may take beyond its navigation timeout: the
+# launch, the settle waits and the scroll.
+_RENDER_EXTRA_MS = 45_000
+_XML_EXTRA_MS = 30_000
 
 
 @dataclass(frozen=True)
@@ -199,7 +207,33 @@ def _content_after_navigation(page, error_type, *, timeout_ms: int) -> str:
 
 
 def _visible_words(html: str) -> int:
-    return len(_MARKUP.sub(" ", html).split())
+    """Count the words outside tags, scripts and styles, in one pass.
+
+    A page controls the input, so this must stay linear: a regular expression
+    that backtracks to the end of the page for every unclosed `<script` held a
+    render for minutes.
+    """
+    text: list[str] = []
+    kept_from = position = 0
+    unclosed: set[str] = set()
+    while (start := html.find("<", position)) >= 0:
+        end = html.find(">", start + 1)
+        if end < 0:
+            break
+        if end == start + 1:  # "<>" is not a tag
+            position = end
+            continue
+        if block := _BLOCK_OPEN.match(html, start):
+            name = block.group(1).lower()
+            if name not in unclosed:
+                if close := _BLOCK_CLOSE[name].search(html, end + 1):
+                    end = close.end() - 1
+                else:
+                    unclosed.add(name)
+        text.append(html[kept_from:start])
+        kept_from = position = end + 1
+    text.append(html[kept_from:])
+    return len(" ".join(text).split())
 
 
 def _settle_thin_page(page, error_type, *, html: str, timeout_ms: int) -> str:
@@ -251,7 +285,16 @@ def render(
     scroll: bool = False,
     scroll_steps: int = 14,
     scroll_pause_ms: int = 400,
+    total_timeout_ms: int | None = None,
 ) -> RenderedPage:
+    """Render `url` in headless Chromium.
+
+    `timeout_ms` limits the navigation. `total_timeout_ms` limits the whole
+    render (default: `timeout_ms` plus 45 seconds); at the deadline the browser
+    is killed and `ResourceLimitError` `fetch-deadline-exceeded` is raised.
+    """
+    if total_timeout_ms is None:
+        total_timeout_ms = timeout_ms + _RENDER_EXTRA_MS
     try:
         from playwright.sync_api import Error as PlaywrightError
         from playwright.sync_api import sync_playwright
@@ -259,7 +302,10 @@ def render(
     except ModuleNotFoundError as exc:
         raise _unavailable_error(str(exc)) from exc
 
-    with BrowserProxy() as proxy:
+    with (
+        BrowserProxy() as proxy,
+        guarded_browser(url, proxy.port, total_timeout_ms / 1000),
+    ):
         playwright = None
         browser = None
         page = None
@@ -351,8 +397,16 @@ def _settle_document_response(page, response, *, timeout_ms: int):
         return response
 
 
-def fetch_xml(url: str, *, timeout_ms: int = 30_000) -> tuple[int, str | None]:
-    """Fetch raw XML bytes before Chromium can apply its XSLT viewer."""
+def fetch_xml(
+    url: str, *, timeout_ms: int = 30_000, total_timeout_ms: int | None = None
+) -> tuple[int, str | None]:
+    """Fetch raw XML bytes before Chromium can apply its XSLT viewer.
+
+    `total_timeout_ms` limits the whole call (default: `timeout_ms` plus 30
+    seconds).
+    """
+    if total_timeout_ms is None:
+        total_timeout_ms = timeout_ms + _XML_EXTRA_MS
     try:
         from playwright.sync_api import Error as PlaywrightError
         from playwright.sync_api import sync_playwright
@@ -360,7 +414,10 @@ def fetch_xml(url: str, *, timeout_ms: int = 30_000) -> tuple[int, str | None]:
     except ModuleNotFoundError as exc:
         raise _unavailable_error(str(exc)) from exc
 
-    with BrowserProxy() as proxy:
+    with (
+        BrowserProxy() as proxy,
+        guarded_browser(url, proxy.port, total_timeout_ms / 1000),
+    ):
         playwright = None
         browser = None
         page = None

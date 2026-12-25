@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from urllib.parse import urlparse
 
 from zai_core.errors import IoError
+from zai_core.fetch.deadline import Deadline
 from zai_core.fetch.quality import BLOCK_PAGE_SCRIPTS, BLOCK_PAGE_TITLES
 from zai_core.fetch.reader import (
     ACCEPT_ENCODING,
@@ -25,6 +26,9 @@ SITE_USER_AGENT = (
     "Chrome/131.0.0.0 Safari/537.36"
 )
 MAX_RESPONSE_BYTES = 20_000_000
+# Longest one request may take, redirects and body included.
+TEXT_TOTAL_TIMEOUT_S = 60.0
+RESOLVE_TOTAL_TIMEOUT_S = 30.0
 
 CHALLENGE_HOSTS: dict[str, str] = {
     "validate.perfdrive.com": "imperva",
@@ -59,6 +63,7 @@ def default_fetch_text(
     *,
     user_agent: str = SITE_USER_AGENT,
     timeout: float = 15.0,
+    total_timeout: float = TEXT_TOTAL_TIMEOUT_S,
 ) -> FetchedText:
     try:
         import httpx
@@ -70,13 +75,17 @@ def default_fetch_text(
 
     from zai_core.fetch.public_transport import PublicOnlyTransport
 
+    deadline = Deadline(total_timeout)
     try:
-        with httpx.Client(
-            headers={"User-Agent": user_agent, "Accept-Encoding": ACCEPT_ENCODING},
-            follow_redirects=False,
-            timeout=timeout,
-            transport=PublicOnlyTransport(),
-        ) as client:
+        with (
+            deadline,
+            httpx.Client(
+                headers={"User-Agent": user_agent, "Accept-Encoding": ACCEPT_ENCODING},
+                follow_redirects=False,
+                timeout=timeout,
+                transport=PublicOnlyTransport(),
+            ) as client,
+        ):
             with open_url(client, "GET", url) as (_, response):
                 status = response.status_code
                 declared = _declared_length(response.headers.get("content-length"))
@@ -86,6 +95,8 @@ def default_fetch_text(
                     content = read_body(response, MAX_RESPONSE_BYTES)
                 except BodyTooLarge:
                     return FetchedText(status, None, False)
+                if deadline.expired:
+                    return FetchedText(0, None, False)
                 content_type = response.headers.get("content-type", "").lower()
                 encoding = response.encoding
     except httpx.HTTPError:
@@ -133,7 +144,9 @@ def default_xml_fetcher(url: str) -> tuple[int, str | None]:
         raise
 
 
-def default_resolve_base_url(url: str) -> tuple[str, str | None]:
+def default_resolve_base_url(
+    url: str, *, total_timeout: float = RESOLVE_TOTAL_TIMEOUT_S
+) -> tuple[str, str | None]:
     """Resolve redirects with HEAD then GET, returning any challenge signal."""
     try:
         import httpx
@@ -144,12 +157,16 @@ def default_resolve_base_url(url: str) -> tuple[str, str | None]:
         ) from exc
     from zai_core.fetch.public_transport import PublicOnlyTransport
 
-    with httpx.Client(
-        headers={"Accept-Encoding": ACCEPT_ENCODING},
-        timeout=10.0,
-        follow_redirects=False,
-        transport=PublicOnlyTransport(),
-    ) as client:
+    deadline = Deadline(total_timeout)
+    with (
+        deadline,
+        httpx.Client(
+            headers={"Accept-Encoding": ACCEPT_ENCODING},
+            timeout=10.0,
+            follow_redirects=False,
+            transport=PublicOnlyTransport(),
+        ) as client,
+    ):
         # Only where the redirects end matters, so no body is read.
         try:
             with open_url(client, "HEAD", url) as (_, response):

@@ -58,6 +58,19 @@ if it uses the jail).
   `Content-Encoding` (`gzip` or `deflate`) is accepted. Anything else, or a
   truncated or corrupt stream, fails: `fetch-failed` from `http_get`/`fetch_url`,
   status 0 from the site fetcher.
+  Every request and render has a total time limit (0.11.0), apart from the
+  per-read `timeout`. Keyword `total_timeout`, in seconds: `http_get` (default
+  120, or `timeout` when longer), `probe_url` (default twice `timeout`),
+  `zai_core.site.transport.default_fetch_text` (60) and
+  `default_resolve_base_url` (30). `total_timeout_ms` on the headless, XML and
+  headed renders (default: the navigation timeout plus 45, 30 and 45 seconds;
+  headed adds the challenge and captcha waits). At the deadline sockets are shut
+  down or the browser and its child processes are killed. `http_get`,
+  `fetch_url` and the renders raise `ResourceLimitError` with code
+  `fetch-deadline-exceeded`; `probe_url` raises `ProbeUnanswered` with it as the
+  cause; `default_fetch_text` returns status 0 and `default_resolve_base_url`
+  the URL it was given. `fetch_url` has no limit of its own: each request and
+  render inside it has one.
   0.9.0 compatible additions: `FetchResult` has `final_url` (the URL after
   redirects; the request URL when the transport reports none), `rendered`
   (`True` only when the kept bytes came from a Playwright render, never when the
