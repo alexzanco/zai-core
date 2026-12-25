@@ -35,3 +35,19 @@ def test_token_accounting_refuses_an_unreadable_database(tmp_path: Path) -> None
     connection.close()
     with pytest.raises(UnknownAgyFormat, match="gen_metadata"):
         token_accounting.collect([database])
+
+
+def test_token_accounting_accepts_a_turn_that_used_no_tokens(tmp_path: Path) -> None:
+    # The usage message holds only the model number: protobuf leaves zeros out.
+    usage = b"\x08\x01"
+    step = b"\x8a\x01\x04\x12\x02" + usage  # field 17 { field 2 { usage } }
+    database = tmp_path / "session.db"
+    connection = sqlite3.connect(database)
+    connection.execute("CREATE TABLE gen_metadata (idx INTEGER, data BLOB)")
+    connection.execute(
+        "INSERT INTO gen_metadata VALUES (1, ?)", (b"\x0a" + bytes([len(step)]) + step,)
+    )
+    connection.commit()
+    connection.close()
+    totals = token_accounting.collect([database])["totals"]
+    assert totals["steps"] == 0 and totals["output_tokens"] == 0

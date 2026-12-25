@@ -78,12 +78,11 @@ def _fields(data: bytes) -> list[tuple[int, int | bytes | None]]:
     return fields
 
 
-def step_usage(blob: bytes) -> dict[int, int] | None:
-    """One step's token counts, or None when the blob holds none that can be read.
+def _usage_message(blob: bytes) -> list[tuple[int, int | bytes | None]] | None:
+    """The fields of one step's usage message; None when the blob has none.
 
     The path is walked field by field: a byte scan reads the wrong bytes once a
-    length needs more than one byte. Protobuf leaves zero values out, so a count
-    missing beside the others is zero. Field 2 is new input, 3 output, 5 cached.
+    length needs more than one byte.
     """
     try:
         message = _fields(blob)
@@ -100,6 +99,24 @@ def step_usage(blob: bytes) -> dict[int, int] | None:
                 return None
             message = _fields(nested)
     except ValueError:
+        return None
+    return message
+
+
+def has_usage_message(blob: bytes) -> bool:
+    """Whether the blob has the known layout, with or without token counts."""
+    return _usage_message(blob) is not None
+
+
+def step_usage(blob: bytes) -> dict[int, int] | None:
+    """One step's token counts, or None when it has none.
+
+    Protobuf leaves zero values out, so a count missing beside the others is
+    zero, and a step that used no tokens has no count at all. Field 2 is new
+    input, 3 output, 5 cached.
+    """
+    message = _usage_message(blob)
+    if message is None:
         return None
     counts = {field: value for field, value in message if isinstance(value, int)}
     return counts if counts.keys() & {2, 3, 5} else None
