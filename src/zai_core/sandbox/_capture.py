@@ -10,7 +10,6 @@ from __future__ import annotations
 import subprocess
 import threading
 import time
-from collections import deque
 from typing import IO
 
 # Bytes kept per stream. The tail is kept: an agent CLI prints its result last.
@@ -23,8 +22,9 @@ class _Tail:
     def __init__(self, stream: IO[bytes], limit: int) -> None:
         self._stream = stream
         self._limit = limit
-        self._chunks: deque[bytes] = deque()
-        self._kept = 0
+        # One flat buffer: a list of reads would cost an object per write, so an
+        # author printing two bytes at a time could use many times the limit.
+        self._kept = bytearray()
         self._seen = 0
         self._lock = threading.Lock()
         self.thread = threading.Thread(
@@ -36,15 +36,14 @@ class _Tail:
         with self._stream:
             while chunk := self._stream.read1(65536):  # type: ignore[attr-defined]
                 with self._lock:
-                    self._chunks.append(chunk)
-                    self._kept += len(chunk)
+                    self._kept += chunk
                     self._seen += len(chunk)
-                    while self._kept - len(self._chunks[0]) >= self._limit:
-                        self._kept -= len(self._chunks.popleft())
+                    if len(self._kept) >= 2 * self._limit:
+                        del self._kept[: -self._limit]
 
     def text(self) -> str:
         with self._lock:
-            data = b"".join(self._chunks)[-self._limit :]
+            data = bytes(self._kept[-self._limit :])
             dropped = self._seen - len(data)
         text = data.decode("utf-8", errors="replace")
         text = text.replace("\r\n", "\n").replace("\r", "\n")

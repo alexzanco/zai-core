@@ -1398,3 +1398,31 @@ def test_tmp_fallback_runtime_folder_is_per_user(tmp_path: Path, monkeypatch) ->
         assert [entry.name for entry in Path(root).iterdir()] == [
             f"zai-core-{os.getuid()}"
         ]
+
+
+def test_capture_memory_does_not_grow_with_the_number_of_writes() -> None:
+    # Two-byte writes: counting only payload bytes let the per-read objects use
+    # over forty times the limit.
+    from zai_core.sandbox._capture import _Tail
+
+    class TinyReads:
+        def __init__(self, count: int) -> None:
+            self.left = count
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc) -> None:
+            return None
+
+        def read1(self, _size: int) -> bytes:
+            self.left -= 1
+            return b"ab"[:] if self.left >= 0 else b""
+
+    limit = 64 * 1024
+    tail = _Tail(TinyReads(limit * 2), limit)  # type: ignore[arg-type]
+    tail.thread.join(30)
+    assert not tail.thread.is_alive()
+    assert isinstance(tail._kept, bytearray)
+    assert len(tail._kept) < 2 * limit
+    assert tail.text().endswith("ab" * 100)
