@@ -17,6 +17,14 @@ from zai_core.errors import GateRefusedError, IoError, ValidationError
 from zai_core.state.migrations import ensure_state_schema, refuse_newer_store
 
 _HASH_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+# What SQLite skips before the first keyword of a statement: blanks, empty
+# statements and comments. execute() runs one statement, so that keyword
+# decides whether it ends or opens a transaction. END is COMMIT.
+_TRANSACTION_CONTROL_RE = re.compile(
+    r"(?:[\s;\ufeff]|--[^\n]*|/\*(?:[^*]|\*(?!/))*(?:\*/|\Z))*"
+    r"(?:BEGIN|COMMIT|END|ROLLBACK|SAVEPOINT|RELEASE)\b",
+    re.I,
+)
 _RUN_STATUSES = {"running", "complete", "needs_review", "failed"}
 _ATTEMPT_STATUSES = {"running", "green", "red", "error"}
 _ATTEMPT_KINDS = {"authoritative", "feedback"}
@@ -437,6 +445,14 @@ def record_verdict(
     return int(cursor.lastrowid)
 
 
+def _transaction_ended() -> ValidationError:
+    return ValidationError(
+        "guard-transaction-ended",
+        "The commit guard's transaction ended inside domain_write; writes made "
+        "before that may be committed without the artifact receipt.",
+    )
+
+
 class RestrictedWriter:
     """The callback's deliberately small view of a guard-owned connection."""
 
@@ -444,20 +460,22 @@ class RestrictedWriter:
         self._conn = conn
 
     def execute(self, sql: str, parameters: object = ()) -> sqlite3.Cursor:
-        if re.match(r"^\s*(BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE)\b", sql, re.I):
-            raise ValidationError(
-                "guard-transaction-control-forbidden",
-                "The commit guard owns transaction control.",
-            )
+        self._check(sql)
         return self._conn.execute(sql, parameters)
 
     def executemany(self, sql: str, parameters: object) -> sqlite3.Cursor:
-        if re.match(r"^\s*(BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE)\b", sql, re.I):
+        self._check(sql)
+        return self._conn.executemany(sql, parameters)
+
+    def _check(self, sql: str) -> None:
+        if _TRANSACTION_CONTROL_RE.match(sql):
             raise ValidationError(
                 "guard-transaction-control-forbidden",
                 "The commit guard owns transaction control.",
             )
-        return self._conn.executemany(sql, parameters)
+        # Without a transaction every statement would commit by itself.
+        if not self._conn.in_transaction:
+            raise _transaction_ended()
 
 
 def read_artifact_bytes(path: str | Path) -> bytes:
@@ -565,7 +583,15 @@ def commit_guard(
                 "green-verdict-superseded",
                 "A newer non-green verdict supersedes the green verdict for these bytes.",
             )
-        result = domain_write(RestrictedWriter(conn), raw)
+        try:
+            result = domain_write(RestrictedWriter(conn), raw)
+        except Exception as exc:
+            # SQLite itself rolls back on some errors; those stay as they are.
+            if not conn.in_transaction and not isinstance(exc, sqlite3.Error):
+                raise _transaction_ended() from exc
+            raise
+        if not conn.in_transaction:
+            raise _transaction_ended()
         try:
             result_json: str | None = json.dumps(
                 result, ensure_ascii=False, sort_keys=True, separators=(",", ":")

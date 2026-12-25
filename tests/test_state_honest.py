@@ -131,3 +131,102 @@ def test_a_recovered_attempt_that_was_still_alive_keeps_its_own_verdict(
         ("r", 1, "green", None),
         ("r", 2, "green", None),
     ]
+
+
+# --- REV-L5-021: transaction control inside domain_write ----------------------
+
+
+def _green(tmp_path: Path) -> tuple[sqlite3.Connection, StageRuntime, Path]:
+    conn = _connect(tmp_path / "s.db")
+    conn.execute("CREATE TABLE dom (x UNIQUE)")
+    conn.commit()
+    artifact = _artifact(tmp_path)
+    stage = StageRuntime(conn)
+    stage.evaluate(_request(artifact))
+    return conn, stage, artifact
+
+
+def _commit(stage: StageRuntime, artifact: Path, write) -> object:
+    return stage.commit(
+        StageCommitRequest(
+            module="m",
+            run_id="r",
+            stage="s",
+            artifact_path=artifact,
+            checks=_checks(),
+            domain_write=write,
+            semantic_inputs={},
+        )
+    )
+
+
+def _rows(tmp_path: Path) -> int:
+    return _connect(tmp_path / "s.db").execute("SELECT COUNT(*) FROM dom").fetchone()[0]
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "END",
+        "end transaction",
+        "/* x */ COMMIT",
+        "-- x\nCOMMIT",
+        ";COMMIT",
+        " /* a */ -- b\n /* c */ ROLLBACK",
+    ],
+)
+@pytest.mark.parametrize("method", ["execute", "executemany"])
+def test_disguised_transaction_control_is_refused(
+    tmp_path: Path, statement: str, method: str
+) -> None:
+    _conn, stage, artifact = _green(tmp_path)
+
+    def write(writer, _raw: bytes) -> None:
+        writer.execute("INSERT INTO dom VALUES (1)")
+        getattr(writer, method)(statement, () if method == "execute" else [()])
+
+    with pytest.raises(ValidationError) as refused:
+        _commit(stage, artifact, write)
+
+    assert refused.value.code == "guard-transaction-control-forbidden"
+    assert _rows(tmp_path) == 0
+
+
+@pytest.mark.parametrize("ending", ["returns", "writes on", "raises"])
+def test_a_domain_write_that_ends_the_transaction_is_reported(
+    tmp_path: Path, ending: str
+) -> None:
+    _conn, stage, artifact = _green(tmp_path)
+
+    def write(writer, _raw: bytes) -> None:
+        writer.execute("INSERT INTO dom VALUES (1)").connection.commit()
+        if ending == "writes on":
+            writer.execute("INSERT INTO dom VALUES (2)")
+        if ending == "raises":
+            raise RuntimeError("after its own commit")
+
+    with pytest.raises(ZaiCoreError) as refused:
+        _commit(stage, artifact, write)
+
+    assert refused.value.code == "guard-transaction-ended"
+    assert _rows(tmp_path) == 1
+
+
+def test_no_statement_runs_after_sqlite_rolled_the_transaction_back(
+    tmp_path: Path,
+) -> None:
+    _conn, stage, artifact = _green(tmp_path)
+
+    def write(writer, _raw: bytes) -> None:
+        writer.execute("INSERT INTO dom VALUES (1)")
+        try:
+            writer.execute("INSERT OR ROLLBACK INTO dom VALUES (1)")
+        except sqlite3.IntegrityError:
+            pass
+        writer.execute("INSERT INTO dom VALUES (2)")
+
+    with pytest.raises(ValidationError) as refused:
+        _commit(stage, artifact, write)
+
+    assert refused.value.code == "guard-transaction-ended"
+    assert _rows(tmp_path) == 0
