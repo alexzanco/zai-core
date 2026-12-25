@@ -54,8 +54,8 @@ names.
 
 `ADAPTERS`, `Attempt`, `CallbackTarget`, `Draft`, `FetchQualityError`,
 `FileTarget`, `IoError`, `Reason`, `Result`, `SqliteTarget`, `ValidationError`,
-`ZaiCoreError`, `check`, `judge_check`, `judge_named_check`, `load_rubric`,
-`run`
+`ZaiCoreError`, `check`, `command`, `judge_check`, `judge_named_check`,
+`load_rubric`, `run`
 
 ### `zai_core.adapters`
 
@@ -114,6 +114,10 @@ names.
 ### `zai_core.netguard`
 
 `NonPublicHostError`, `is_public_address`, `public_addresses`
+
+### `zai_core.producers` (experimental)
+
+`command`
 
 ### `zai_core.provenance`
 

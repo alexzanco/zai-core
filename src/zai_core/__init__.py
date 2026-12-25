@@ -16,6 +16,7 @@ from zai_core.rubric import load_rubric
 if TYPE_CHECKING:
     from zai_core.adapters import ADAPTERS
     from zai_core.light import Attempt, Draft, Reason, Result, check, run
+    from zai_core.producers import command
     from zai_core.targets import CallbackTarget, FileTarget, SqliteTarget
 
 __all__ = [
@@ -32,6 +33,7 @@ __all__ = [
     "ValidationError",
     "ZaiCoreError",
     "check",
+    "command",
     "judge_check",
     "judge_named_check",
     "load_rubric",
@@ -40,7 +42,7 @@ __all__ = [
 
 # Names that live in a module which is loaded on first use.
 _LAZY = (
-    {"ADAPTERS": "zai_core.adapters"}
+    {"ADAPTERS": "zai_core.adapters", "command": "zai_core.producers"}
     | {
         name: "zai_core.light"
         for name in ("Attempt", "Draft", "Reason", "Result", "check", "run")
@@ -59,6 +61,7 @@ _SUBMODULES = frozenset(
         "judge",
         "light",
         "netguard",
+        "producers",
         "provenance",
         "sandbox",
         "state",
