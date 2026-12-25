@@ -369,3 +369,70 @@ def test_a_meaningless_attempt_limit_is_refused(tmp_path: Path, limit: int) -> N
     with pytest.raises(ValidationError) as refused:
         stage.evaluate(_request(_artifact(tmp_path), max_item_attempts=limit))
     assert refused.value.code == "invalid-max-item-attempts"
+
+
+# --- REV-L5-014: behaviour the mutation run found undefended ------------------
+
+
+def test_run_is_open_follows_the_run_status(tmp_path: Path) -> None:
+    stage = StageRuntime(_connect(tmp_path / "s.db"))
+    stage.evaluate(_request(_artifact(tmp_path)))
+
+    assert stage.run_is_open("r", module="m") is True
+    assert stage.run_is_open("r", module="other") is False
+    assert stage.run_is_open("missing", module="m") is False
+    stage.finish_run("r", module="m", status="complete")
+    assert stage.run_is_open("r", module="m") is False
+
+
+def test_an_unknown_evaluation_mode_is_refused(tmp_path: Path) -> None:
+    conn = _connect(tmp_path / "s.db")
+    with pytest.raises(ValidationError) as refused:
+        StageRuntime(conn).evaluate(_request(_artifact(tmp_path), mode="dry-run"))
+    assert refused.value.code == "invalid-evaluation-mode"
+
+
+def test_report_history_bounds(tmp_path: Path) -> None:
+    stage = StageRuntime(_connect(tmp_path / "s.db"))
+    artifact = _artifact(tmp_path)
+    stage.evaluate(_request(artifact))
+    stage.evaluate(_request(artifact, force=True))
+
+    def report(limit: int):
+        return stage.report(
+            run_id="r", stage="s", artifact_path=artifact, max_history=limit
+        )
+
+    assert (len(report(2).verdicts), report(2).truncated) == (2, False)
+    assert (len(report(1).verdicts), report(1).truncated) == (1, True)
+    assert (len(report(0).verdicts), report(0).truncated) == (0, True)
+    with pytest.raises(ValidationError):
+        report(-1)
+
+
+def test_lineage_keeps_rejections_and_names_each_reason_once(tmp_path: Path) -> None:
+    stage = StageRuntime(_connect(tmp_path / "s.db"))
+    for text in ("first", "second"):
+        stage.evaluate(_request(_artifact(tmp_path, text), checks=_red()))
+    artifact = _artifact(tmp_path, "third")
+    stage.evaluate(_request(artifact))
+
+    lineage = stage.report(
+        run_id="r", stage="s", artifact_path=artifact
+    ).verdict_lineage
+
+    # Newest first: the clean green is left out; the older red stays in the
+    # lineage although its reason was already named by the newer one.
+    assert [entry["verdict"] for entry in lineage] == ["red", "red"]
+    assert [[r["code"] for r in entry["reasons"]] for entry in lineage] == [["NO"], []]
+
+
+def test_finish_running_runs_reports_its_failure(tmp_path: Path) -> None:
+    conn = _connect(tmp_path / "s.db")
+    stage = StageRuntime(conn)
+    stage.evaluate(_request(_artifact(tmp_path)))
+
+    with pytest.raises(ValidationError):
+        stage.finish_running_runs(module="m", status="running")
+
+    assert not conn.in_transaction and _status(conn) == {"r": "running"}
