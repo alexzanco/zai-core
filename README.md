@@ -77,6 +77,30 @@ it is declared so the spec stays stable. Importing `zai_core.fetch` without the
 `fetch`, run `playwright install chromium` for the render fallback.
 See [PUBLIC-API.md](PUBLIC-API.md#install-and-extras-090).
 
+### Browser sandbox
+
+The render fallback opens pages from the internet, so Chromium runs with its own
+sandbox. Where the host does not allow that, a render fails with
+`browser-sandbox-unavailable`. Ubuntu 23.10 and later block it for the Chromium
+that Playwright installs. To allow it, save this as
+`/etc/apparmor.d/playwright-chromium` and run
+`sudo apparmor_parser -r /etc/apparmor.d/playwright-chromium`:
+
+```text
+abi <abi/4.0>,
+include <tunables/global>
+
+profile playwright-chromium @{HOME}/.cache/ms-playwright/chromium*/*/{chrome,chrome-headless-shell} flags=(unconfined) {
+  userns,
+}
+```
+
+It lets any program at that path create user namespaces, and your user can write
+there. In a container, or as root, Chromium's sandbox usually cannot start at all.
+`ZAI_CORE_FETCH_CHROMIUM_SANDBOX=off` renders without it: a browser bug could then
+give a hostile page your user's access, so use it only for sites you trust or
+inside another sandbox.
+
 ## Requirements
 
 The library imports anywhere Python 3.12+ runs. Python 3.12 to 3.14 are

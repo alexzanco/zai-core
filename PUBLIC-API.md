@@ -41,10 +41,23 @@ if it uses the jail).
   Every fetch path (`fetch_url`, `http_get`, `render_url`, `probe_url` and the
   `zai_core.site` fetchers) reaches only public hosts (0.5.0 security fix, a
   behavior change): each connection, redirect hops included, is checked with
-  `zai_core.netguard` and pinned to the address that passed, and environment
-  proxies are not used. A refused `http_get`/`fetch_url` raises `IoError`
-  with code `fetch-non-public-host`; a refused render fails with
-  `playwright-render-failed` (`net::ERR_BLOCKED_BY_CLIENT`).
+  `zai_core.netguard` and made to the address that passed, and environment
+  proxies are not used. For the browser this holds since 0.10.1: all its traffic,
+  WebSockets included, goes through a local proxy that makes the check, and
+  WebRTC cannot use UDP. Before 0.10.1 a render followed redirects to private
+  hosts. A refused `http_get`/`fetch_url` raises `IoError` with code
+  `fetch-non-public-host`; a refused render fails with `playwright-render-failed`
+  and names the refused host.
+  The browser runs in Chromium's own sandbox and does not inherit the host's
+  environment (0.10.1, a behavior change). Where the sandbox cannot start, a
+  render raises `IoError` with code `browser-sandbox-unavailable`; see "Browser
+  sandbox" in the README for the fix and the `ZAI_CORE_FETCH_CHROMIUM_SANDBOX=off`
+  opt-out.
+  Byte limits apply to the decoded body and hold in memory (0.10.1): bodies are
+  decompressed incrementally, redirect bodies are never read, and one
+  `Content-Encoding` (`gzip` or `deflate`) is accepted. Anything else, or a
+  truncated or corrupt stream, fails: `fetch-failed` from `http_get`/`fetch_url`,
+  status 0 from the site fetcher.
   0.9.0 compatible additions: `FetchResult` has `final_url` (the URL after
   redirects; the request URL when the transport reports none), `rendered`
   (`True` only when the kept bytes came from a Playwright render, never when the
