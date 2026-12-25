@@ -485,3 +485,109 @@ def test_a_swapped_judge_function_brings_its_own_identity(tmp_path) -> None:
     other = load_rubric(tmp_path / "honesty.md")
     swapped = replace(first, fn=judge_check(replace(other, model="model-b")))
     assert (swapped.model, swapped.rubric_hash) == ("model-b", first.rubric_hash)
+
+
+def _gate(tmp_path, conn, checks, **kwargs) -> tuple[str, dict[str, object]]:
+    artifact = tmp_path / "artifact.json"
+    artifact.write_bytes(b"{}")
+    return run_gate(
+        conn,
+        module="test-module",
+        stage="curate",
+        run_id="run-1",
+        attempt=1,
+        artifact_path=artifact,
+        checks=checks,
+        **kwargs,
+    )
+
+
+def test_force_bypasses_a_stored_verdict(tmp_path) -> None:
+    calls: list[int] = []
+    check = NamedCheck("c", "deterministic", lambda _r, _c: calls.append(1) or [])
+    conn = _conn()
+    _gate(tmp_path, conn, [check])
+    _gate(tmp_path, conn, [check])
+    assert len(calls) == 1
+    _gate(tmp_path, conn, [check], force=True)
+    assert len(calls) == 2
+
+
+def test_a_partial_scope_run_neither_reuses_nor_stores(tmp_path) -> None:
+    calls: list[int] = []
+    check = NamedCheck("c", "deterministic", lambda _r, _c: calls.append(1) or [])
+    conn = _conn()
+    _gate(tmp_path, conn, [check])
+    _gate(tmp_path, conn, [check], kinds={"deterministic"})
+    assert len(calls) == 2
+    assert conn.execute("SELECT COUNT(*) FROM zai_verdicts").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize(
+    ("returned", "refusal"),
+    [
+        ({"code": "X"}, "must return a list"),
+        (["X"], "must be an object"),
+        ([{"code": "X", "message": "m", "extra": 1}], "Reason keys must be"),
+        ([{"code": "lower", "message": "m"}], "UPPER_SNAKE_CASE"),
+        ([{"message": "m"}], "UPPER_SNAKE_CASE"),
+        ([{"code": "X", "message": ""}], "message cannot be empty"),
+        ([{"code": "X"}], "message cannot be empty"),
+        ([{"code": "X", "message": "m", "path": 1}], "path must be a string"),
+    ],
+)
+def test_a_malformed_reason_is_an_error_not_a_verdict(
+    tmp_path, returned, refusal
+) -> None:
+    check = NamedCheck("c", "deterministic", lambda _r, _c: returned)
+    verdict, report = _gate(tmp_path, _conn(), [check])
+    assert verdict == "error"
+    [outcome] = report["checks"]
+    assert outcome["reasons"][0]["code"] == "CHECK_EXECUTION_ERROR"
+    assert refusal in outcome["reasons"][0]["message"]
+
+
+@pytest.mark.parametrize(
+    ("returned", "refusal"),
+    [
+        ([], "must return a JudgeOutcome"),
+        (None, "must return a JudgeOutcome"),
+        (JudgeOutcome("skipped", (), {}), "Unknown judge status"),
+    ],
+)
+def test_a_judge_that_returns_no_verdict_is_an_error(
+    tmp_path, returned, refusal
+) -> None:
+    check = NamedCheck("j", "llm", lambda _r, _c: returned)
+    verdict, report = _gate(tmp_path, _conn(), [check])
+    assert verdict == "error"
+    assert refusal in report["checks"][0]["reasons"][0]["message"]
+
+
+@pytest.mark.parametrize("failure", ["fail", "error"])
+def test_a_deterministic_failure_skips_the_judge(tmp_path, failure) -> None:
+    def check(_raw: bytes, _ctx: dict[str, object]) -> list[dict[str, str]]:
+        if failure == "error":
+            raise RuntimeError("boom")
+        return [{"code": "BAD", "message": "bad"}]
+
+    calls: list[int] = []
+    judge = NamedCheck("j", "llm", lambda _r, _c: calls.append(1))
+    _verdict, report = _gate(
+        tmp_path, _conn(), [NamedCheck("d", "deterministic", check), judge]
+    )
+    assert calls == []
+    assert [item["status"] for item in report["checks"]] == [failure, "skipped"]
+
+
+def test_an_error_verdict_is_judged_again(tmp_path) -> None:
+    calls: list[int] = []
+
+    def broken(_raw: bytes, _ctx: dict[str, object]) -> object:
+        calls.append(1)
+        return JudgeOutcome("error", ({"code": "X", "message": "m"},), {})
+
+    conn = _conn()
+    _gate(tmp_path, conn, [NamedCheck("j", "llm", broken)])
+    _gate(tmp_path, conn, [NamedCheck("j", "llm", broken)])
+    assert len(calls) == 2
