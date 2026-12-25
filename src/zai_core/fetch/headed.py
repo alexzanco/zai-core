@@ -41,13 +41,18 @@ from urllib.parse import urlsplit
 
 from zai_core._env import getenv
 from zai_core.errors import IoError, ResourceLimitError, ValidationError
+from zai_core.fetch.browser_proxy import BrowserProxy
 from zai_core.fetch.playwright_provider import (
     _LAUNCH_ARGS,
     RenderedPage,
     _content_after_navigation,
     _scroll_to_bottom,
     _unavailable_error,
+    browser_env,
     guard_public_hosts,
+    raise_if_sandbox_failed,
+    refused_note,
+    sandbox_enabled,
 )
 from zai_core.fetch.quality import BLOCK_PAGE_TITLES
 
@@ -81,21 +86,6 @@ _READ_TIMEOUT_MS = 10_000
 _PROFILE_LOCK_SECONDS = 60.0
 _XVFB_START_SECONDS = 10.0
 _PROFILE_ENV = "ZAI_CORE_FETCH_CHROME_PROFILE"
-# Chrome sees only what it needs to run and draw, never the host's secrets.
-_CHROME_ENV_KEYS = (
-    "PATH",
-    "HOME",
-    "LANG",
-    "LANGUAGE",
-    "LC_ALL",
-    "TZ",
-    "XAUTHORITY",
-    "XDG_RUNTIME_DIR",
-    "XDG_CONFIG_HOME",
-    "XDG_CACHE_HOME",
-    "DBUS_SESSION_BUS_ADDRESS",
-    "FONTCONFIG_PATH",
-)
 
 
 def is_walled(status_code: int, html: str) -> bool:
@@ -182,9 +172,7 @@ class HeadedFetch:
 
 
 def _chrome_env(display: str) -> dict[str, str]:
-    env = {key: os.environ[key] for key in _CHROME_ENV_KEYS if key in os.environ}
-    env["DISPLAY"] = display
-    return env
+    return {**browser_env(), "DISPLAY": display}
 
 
 @contextmanager
@@ -320,6 +308,7 @@ def render_headed(
     with (
         _profile_lock(profile, timeout_s=lock_timeout_s),
         _display(want_real=human_seconds > 0) as (display, real_display),
+        BrowserProxy() as proxy,
     ):
         playwright = None
         context = None
@@ -330,13 +319,15 @@ def render_headed(
                     str(profile),
                     channel="chrome",
                     headless=False,
-                    args=list(_LAUNCH_ARGS),
+                    args=[*_LAUNCH_ARGS, *proxy.chromium_args],
+                    chromium_sandbox=sandbox_enabled(),
                     env=_chrome_env(display),
                     locale="de-DE",
                     viewport={"width": 1366, "height": 900},
                     service_workers="block",
                 )
             except PlaywrightError as exc:
+                raise_if_sandbox_failed(exc)
                 raise IoError(
                     "headed-chrome-unavailable",
                     f"Could not start headed Chrome: {exc}",
@@ -398,7 +389,8 @@ def render_headed(
             )
         except PlaywrightError as exc:
             raise IoError(
-                "playwright-render-failed", f"Could not render {url}: {exc}"
+                "playwright-render-failed",
+                f"Could not render {url}: {exc}{refused_note(proxy)}",
             ) from exc
         finally:
             if context is not None:

@@ -38,6 +38,9 @@ What the design guarantees:
 - Network classes are explicit: `none`, `egress` (private network namespace, with
   nftables rules that block private, loopback and host addresses) and `host`.
   Missing tooling is an error before launch, not a fallback to the host network.
+- Fetching (`zai_core.fetch`, `zai_core.site`) connects only to public addresses,
+  checked per connection, redirects and browser traffic included. The browser
+  runs in Chromium's sandbox unless `ZAI_CORE_FETCH_CHROMIUM_SANDBOX=off` is set.
 - Broker capabilities are named and typed. The broker accepts no shell
   commands, SQL or caller-chosen paths.
 
