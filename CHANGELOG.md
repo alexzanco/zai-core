@@ -4,6 +4,34 @@ What changed in `zai-core` (named `zanco` before 0.8.0) and when it was proven. 
 incompatible changes; [PUBLIC-API.md](PUBLIC-API.md) has the full interface
 text.
 
+## 0.12.0 — unreleased
+
+### State
+
+Run records and verdicts survive locks, crashes and parallel starts. No schema
+change.
+
+- Processes that opened a fresh or old store at the same time crashed with
+  errors such as `no such table`. They now take turns (REV2-R1-001).
+- A store written by a newer zai-core was used as if it were current. It is now
+  refused with `state-schema-newer` (REV-L2-006).
+- A lock held while a verdict was recorded lost the judge's result and left the
+  attempt `running`. `evaluate` now waits up to 120 seconds, and a stranded
+  attempt is closed by the next one (REV-L5-004).
+- `END`, or a `COMMIT` behind a comment, got through `RestrictedWriter`, so a
+  failing `domain_write` could leave its rows committed (REV-L5-021).
+- New: `StageRuntime.finish_run`, `finish_running_runs(idle_for=...)`
+  (REV-P1-002), `StageEvaluationRequest.max_item_attempts` (REV-L3-006) and
+  `CapabilityBroker(call_log=...)` (REV-P1-021).
+
+Breaking or changed behaviour:
+
+- `ensure_state_schema` and `StageRuntime` no longer leave
+  `PRAGMA foreign_keys` on. A module that relied on that must set it on its own
+  connections (REV-L2-007).
+- `domain_write` that ends the guard's transaction now raises
+  `guard-transaction-ended` instead of returning.
+
 ## 0.11.1 — 2026-12-25
 
 - The `fetch` extra stays below `readability-lxml` 0.9, which drops contact details,

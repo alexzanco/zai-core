@@ -140,6 +140,44 @@ if it uses the jail).
   outside the artifact bytes the checks read, or `{}` to declare there are
   none; leaving it out is refused (`semantic-inputs-required`) because an
   undeclared input lets a changed upstream fact reuse an old green.
+  State store version (0.12.0): a store older than the library is upgraded in
+  place on first use; a store newer than the library is refused before anything
+  is written to it (`ValidationError` `state-schema-newer`, naming both
+  versions). `ensure_state_schema` takes the write lock before it decides what
+  to apply, so processes may open one store at once. It leaves the connection's
+  `foreign_keys` and `busy_timeout` settings as they were (incompatible: it
+  used to turn `foreign_keys` on and leave it on). A module whose own tables
+  rely on foreign keys sets `PRAGMA foreign_keys = ON` itself.
+  `StageRuntime.evaluate` (0.12.0) waits up to 120 seconds for another writer
+  before recording a result. If it still can't, it raises the
+  `sqlite3.OperationalError` and the result is lost. An attempt left `running`
+  is marked `error` (`recovered-stranded-attempt`) when the next attempt of the
+  same stage instance is allocated; one that was still alive gets its own
+  status back when it finishes.
+  `StageEvaluationRequest.max_item_attempts` (0.12.0, optional, default no
+  limit) limits authoritative attempts per module, stage and item key, counted
+  across runs since that item's last commit. Attempts that reused a verdict are
+  not counted, attempts that ended in an error are. Over the limit, `evaluate`
+  raises `GateRefusedError` `item-attempt-limit` (details `used`, `limit`) and
+  records nothing, unless the request would only reuse a verdict of this run;
+  the module decides what happens to the item, for example `needs_review`.
+  Feedback attempts are neither counted nor refused. A value below 1 is
+  `invalid-max-item-attempts`. Keys that are shared by every run, such as
+  `SINGLETON_ITEM_KEY`, share one count.
+  `StageRuntime.finish_run(run_id, module=..., status=...)` (0.12.0) closes one
+  run of the module with status `complete`, `needs_review` or `failed`
+  (`run-not-found`, `run-identity-mismatch`). Inside a transaction the caller
+  already holds, it joins it and the caller commits.
+  `StageRuntime.finish_running_runs(..., idle_for=timedelta)` (0.12.0,
+  optional) closes only runs that were created, and last started or finished an
+  attempt, at least that long ago; without it every running run of the module
+  is closed. A check in progress writes nothing, so choose more than the
+  longest evaluation.
+  In `domain_write` (0.12.0), `RestrictedWriter` also refuses `END` and
+  transaction statements behind comments or semicolons, and runs no statement
+  once the guard's transaction is gone. A transaction that ended inside
+  `domain_write` is reported as `ValidationError` `guard-transaction-ended`;
+  what was written before that may already be committed.
   `StageRuntime.commit` is idempotent per stage instance and artifact bytes
   (0.5.0): a repeated commit of already-committed bytes does not run the domain
   write again and returns the first commit's result as decoded JSON (tuples
@@ -235,7 +273,12 @@ if it uses the jail).
   a keyword `result` model, the built-ins use `SourceFetchResult`, `SourceSlice`,
   `GateFeedback` and `GateReportFeedback`, and `gate_feedback` /
   `report_feedback` project verdict and stage reports onto the gate models.
-  `BrokerResult` is a closed base class for consumer models. For AGY `--print` with a private capture
+  `BrokerResult` is a closed base class for consumer models.
+  `CapabilityBroker(call_log=...)` (0.12.0, optional) is called once per
+  dispatched request, after it was served or refused, with a mapping of `at`,
+  `runId`, `externalId`, `capability`, `arguments`, `ok` and, for a failure,
+  `error`. Arguments are the author's own, unredacted. An exception from the
+  log is a `RuntimeWarning` and does not change the call's result. For AGY `--print` with a private capture
   root, `run_supervised` watches a completed final transcript response and allows
   `turn_exit_grace_s` (default 20 seconds) for normal exit. A stalled process is
   reaped and returns `SupervisorResult.status == "AUTHOR_TURN_EXIT_STALLED"` with

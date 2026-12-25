@@ -157,7 +157,9 @@ ignores `sandbox` on `loop:` nodes. The contract is:
   follow-up inside any prior session.
 - Iterations are bounded (3–5). On exhaustion the stage exits with a typed
   failure and the item lands in `needs_review` for a human. Never
-  auto-accept, never infinite.
+  auto-accept, never infinite. An engine's bound starts again with every
+  run; `max_item_attempts` on the evaluation request bounds an item across
+  runs.
 - Not chosen, deliberately: same-session revision (anchored on its own
   flawed reasoning; degrades with length) and dedicated rewriter agents
   (optimize for the verdict's literal wording — rubric-hacking by
