@@ -230,3 +230,69 @@ def test_no_statement_runs_after_sqlite_rolled_the_transaction_back(
 
     assert refused.value.code == "guard-transaction-ended"
     assert _rows(tmp_path) == 0
+
+
+# --- REV-P1-002: closing runs -------------------------------------------------
+
+
+def _status(conn: sqlite3.Connection) -> dict[str, str]:
+    return dict(tuple(row) for row in conn.execute("SELECT id, status FROM zai_runs"))
+
+
+def test_finish_run_closes_one_run(tmp_path: Path) -> None:
+    conn = _connect(tmp_path / "s.db")
+    stage = StageRuntime(conn)
+    artifact = _artifact(tmp_path)
+    stage.evaluate(_request(artifact, "a"))
+    stage.evaluate(_request(artifact, "b"))
+
+    stage.finish_run("a", module="m", status="complete")
+
+    assert _status(conn) == {"a": "complete", "b": "running"}
+    assert not conn.in_transaction
+    for run_id, module, code in (
+        ("missing", "m", "run-not-found"),
+        ("b", "other", "run-identity-mismatch"),
+    ):
+        with pytest.raises(ValidationError) as refused:
+            stage.finish_run(run_id, module=module, status="failed")
+        assert refused.value.code == code
+    assert _status(conn)["b"] == "running" and not conn.in_transaction
+
+
+def test_finish_run_joins_the_callers_transaction(tmp_path: Path) -> None:
+    conn = _connect(tmp_path / "s.db")
+    stage = StageRuntime(conn)
+    stage.evaluate(_request(_artifact(tmp_path)))
+
+    conn.execute("BEGIN IMMEDIATE")
+    stage.finish_run("r", module="m", status="needs_review")
+    assert conn.in_transaction
+    conn.rollback()
+
+    assert _status(conn) == {"r": "running"}
+
+
+def test_finish_running_runs_can_spare_recently_active_runs(tmp_path: Path) -> None:
+    conn = _connect(tmp_path / "s.db")
+    stage = StageRuntime(conn)
+    artifact = _artifact(tmp_path)
+    for run_id in ("idle", "old-but-working", "new"):
+        stage.evaluate(_request(artifact, run_id))
+    long_ago = (datetime.now(UTC) - timedelta(days=2)).isoformat()
+    conn.execute("UPDATE zai_runs SET created_at = ? WHERE id != 'new'", (long_ago,))
+    conn.execute(
+        "UPDATE zai_stage_attempts SET started_at = ?, finished_at = ? "
+        "WHERE run_id = 'idle'",
+        (long_ago, long_ago),
+    )
+    conn.commit()
+
+    assert stage.finish_running_runs(module="m", idle_for=timedelta(days=1)) == (
+        "idle",
+    )
+    assert _status(conn) == {
+        "idle": "failed",
+        "old-but-working": "running",
+        "new": "running",
+    }

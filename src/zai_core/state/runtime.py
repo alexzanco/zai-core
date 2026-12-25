@@ -8,7 +8,7 @@ import sqlite3
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
@@ -482,20 +482,61 @@ class StageRuntime:
             for row in rows
         )
 
+    def finish_run(self, run_id: str, *, module: str, status: str) -> None:
+        """Close one of this module's runs and recover its running attempts.
+
+        Inside a caller's transaction the change joins it and the caller
+        commits; otherwise it is committed here.
+        """
+        owns = not self._conn.in_transaction
+        if owns:
+            ensure_state_schema(self._conn)
+            self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            row = self._conn.execute(
+                "SELECT module FROM zai_runs WHERE id = ?", (run_id,)
+            ).fetchone()
+            if row is not None and row["module"] != module:
+                raise ValidationError(
+                    "run-identity-mismatch",
+                    f"Run {run_id!r} belongs to a different module.",
+                )
+            finish_run(self._conn, run_id, status)
+            if owns:
+                self._conn.commit()
+        except Exception:
+            if owns and self._conn.in_transaction:
+                self._conn.rollback()
+            raise
+
     def finish_running_runs(
-        self, *, module: str, status: str = "failed"
+        self,
+        *,
+        module: str,
+        status: str = "failed",
+        idle_for: timedelta | None = None,
     ) -> tuple[str, ...]:
-        """Terminalize this module's running runs and recover their attempts."""
+        """Terminalize this module's running runs and recover their attempts.
+
+        ``idle_for`` spares every run that was created, or started or finished
+        an attempt, more recently than that. A check in progress writes nothing,
+        so choose more than the longest evaluation.
+        """
         self._require_idle_connection("finish_running_runs")
         ensure_state_schema(self._conn)
         try:
             self._conn.execute("BEGIN IMMEDIATE")
             rows = self._conn.execute(
-                "SELECT id FROM zai_runs WHERE module = ? AND status = 'running' "
+                "SELECT id, created_at FROM zai_runs "
+                "WHERE module = ? AND status = 'running' "
                 "ORDER BY created_at DESC, id DESC",
                 (module,),
             ).fetchall()
-            run_ids = tuple(str(row["id"]) for row in rows)
+            run_ids = tuple(
+                str(row["id"])
+                for row in rows
+                if idle_for is None or self._idle(row, idle_for)
+            )
             for run_id in run_ids:
                 finish_run(self._conn, run_id, status)
             self._conn.commit()
@@ -504,6 +545,22 @@ class StageRuntime:
             if self._conn.in_transaction:
                 self._conn.rollback()
             raise
+
+    def _idle(self, run: sqlite3.Row, idle_for: timedelta) -> bool:
+        stamps = [str(run["created_at"])]
+        for row in self._conn.execute(
+            "SELECT started_at, finished_at FROM zai_stage_attempts WHERE run_id = ?",
+            (run["id"],),
+        ):
+            stamps.extend(str(value) for value in row if value is not None)
+        cutoff = datetime.now(UTC) - idle_for
+        try:
+            instants = [datetime.fromisoformat(stamp) for stamp in stamps]
+        except ValueError:
+            return False  # an unreadable age never closes a run
+        return all(
+            (at if at.tzinfo else at.replace(tzinfo=UTC)) <= cutoff for at in instants
+        )
 
     def run_is_open(self, run_id: str, *, module: str) -> bool:
         """Return whether one module-owned workflow run remains active."""
