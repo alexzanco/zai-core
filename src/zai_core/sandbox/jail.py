@@ -651,6 +651,8 @@ class JailRunner:
             "--dev",
             "/dev",
             "--tmpfs",
+            "/dev/shm",
+            "--tmpfs",
             "/tmp",
             "--dir",
             "/workspace",
@@ -720,6 +722,9 @@ class JailRunner:
             ):
                 if os.path.exists(system_file):
                     argv.extend(["--ro-bind", system_file, system_file])
+        # bwrap's own root and /dev are writable tmpfs mounts. Once everything
+        # is in place, close them; the mounts on top of them keep their modes.
+        argv.extend(["--remount-ro", "/dev", "--remount-ro", "/"])
         argv.extend(["--", *command])
         if policy.network_class in _PRIVATE_NETWORK_CLASSES:
             # pasta must own the namespace, so it wraps bwrap rather than the

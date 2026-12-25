@@ -819,3 +819,75 @@ def test_a_stop_leaves_nothing_the_wrapper_starts_meanwhile() -> None:
             assert left.returncode == 1
         finally:
             subprocess.run(["pkill", "-f", f"^sleep {marker}$"], check=False)
+
+
+_needs_bwrap = pytest.mark.skipif(not shutil.which("bwrap"), reason="needs bwrap")
+_EVERY_CLASS = ("none", "host", "egress", "allowlist")
+
+
+def _class_policy_args(network_class: str) -> dict:
+    """The extra policy fields a network class needs; skips without its tools."""
+    if network_class in ("egress", "allowlist"):
+        if not shutil.which("pasta") or not shutil.which("nft", path="/usr/sbin:/sbin"):
+            pytest.skip("needs pasta and nft")
+    if network_class == "host":
+        return {"allow_host_network": True}
+    if network_class == "allowlist":
+        return {
+            "allowed_hosts": ("api.example.com",),
+            "proxy_port": 45681,
+            "runtime_env": (("HTTPS_PROXY", "http://127.0.0.1:45681"),),
+        }
+    return {}
+
+
+# Tries to create a file and a folder in every directory the author can see.
+# /usr is one read-only bind of the host's; /proc and /sys are the kernel's.
+_WRITABLE_PROBE = r"""
+import os
+for top, folders, _files in os.walk("/"):
+    folders[:] = [f for f in folders
+                  if os.path.join(top, f) not in ("/usr", "/proc", "/sys")]
+    made = os.path.join(top, ".probe")
+    try:
+        os.close(os.open(made, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+    except OSError:
+        continue
+    os.unlink(made)
+    print(top)
+"""
+
+
+@_needs_bwrap
+@pytest.mark.parametrize("network_class", _EVERY_CLASS)
+def test_only_the_output_and_scratch_folders_are_writable(
+    tmp_path: Path, network_class: str
+) -> None:
+    extra = _class_policy_args(network_class)
+    packet = tmp_path / "packet.json"
+    packet.write_text("{}")
+    home = tmp_path / "home"
+    home.mkdir()
+    extra["runtime_env"] = (*extra.get("runtime_env", ()), ("HOME", str(home)))
+    policy = replace(
+        _policy(packet, tmp_path / "output"),
+        network_class=network_class,
+        runtime_rw_binds=(home,),
+        **extra,
+    )
+
+    result = JailRunner().run(
+        ["/usr/bin/python3", "-c", _WRITABLE_PROBE],
+        input_paths=(packet,),
+        policy=policy,
+    )
+
+    assert result.returncode == 0, result.stderr
+    writable = set(result.stdout.split())
+    scratch = {"/tmp", "/dev/shm", "/workspace/output", str(home)}
+    assert scratch <= writable
+    assert {
+        folder
+        for folder in writable - scratch
+        if not folder.startswith(("/tmp/", "/dev/shm/"))
+    } == set()

@@ -120,6 +120,13 @@ reaper process, so it also ends when pasta dies alone, only the supervisor is
 killed, or the group gets a SIGTERM. The runner keeps the last 32 MiB of
 each of stdout and stderr and marks a cut stream on its first line.
 
+## What the author can write
+
+The output folder, the `runtime_rw_binds` (the capture root with the private
+HOME), and two private scratch places that end with the run: `/tmp` and
+`/dev/shm`. Devices such as `/dev/null` work. The rest of the jail is read-only,
+`/`, `/etc`, `/dev` and `/workspace` included.
+
 ## Strict posture: `network_class: none`
 
 The jail stages immutable input copies under `/workspace/inputs`, binds only

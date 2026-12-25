@@ -4,6 +4,13 @@ What changed in `zai-core` (named `zanco` before 0.8.0) and when it was proven. 
 incompatible changes; [PUBLIC-API.md](PUBLIC-API.md) has the full interface
 text.
 
+## Unreleased
+
+- The jail's `/`, `/etc`, `/dev`, `/workspace` and other folders that bwrap
+  makes are read-only. A step could create files in them, though never on the
+  host. Scratch files go in HOME, `/tmp` or `/dev/shm`. A caller of
+  `JailRunner` that sets no HOME can no longer write below `/`.
+
 ## 1.0.0rc1 — 2026-12-25
 
 The interface is cut for 1.0. [PUBLIC-API.md](PUBLIC-API.md) lists every
