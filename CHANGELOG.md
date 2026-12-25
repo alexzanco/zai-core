@@ -4,7 +4,7 @@ What changed in `zai-core` (named `zanco` before 0.8.0) and when it was proven. 
 incompatible changes; [PUBLIC-API.md](PUBLIC-API.md) has the full interface
 text.
 
-## 0.11.0 — unreleased
+## 0.11.0 — 2026-12-25
 
 Fetching keeps a page's content or names what went wrong.
 
