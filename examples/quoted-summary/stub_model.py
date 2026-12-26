@@ -9,4 +9,4 @@ import sys
 retry = "QUOTE_NOT_IN_SOURCE" in sys.stdin.read()
 quote = "we fix it before the autumn rain" if retry else "the roof is brand new"
 print(f'Robin said "{quote}". The seed swap moved to Saturday')
-print("(https://example.org/allotment).")
+print("(https://example.com/).")

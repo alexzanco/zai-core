@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import http.server
+import json
 import socket
 import threading
 from pathlib import Path
@@ -190,6 +191,42 @@ def test_a_missing_input_is_refused_before_anything_is_paid(tmp_path: Path) -> N
             checks=[checks.numbers_in("page")],
             store=tmp_path / "gate.db",
         )
+
+
+@pytest.mark.parametrize(
+    "draft, source",
+    [("500 mg", "0.500 mg"), ("125", "0,125"), ("0.750", "750")],
+)
+def test_a_leading_zero_is_not_a_group_of_thousands(draft: str, source: str) -> None:
+    codes = _codes(checks.numbers_in("page"), draft, page=source)
+    assert codes == ["NUMBER_NOT_IN_SOURCE"]
+
+
+@pytest.mark.parametrize(
+    "quote, source, found",
+    [
+        ("we can", "We cannot.", False),
+        ("we can", "We can\u2019t.", False),
+        ("profitable", "The unit is unprofitable.", False),
+        ("we can", "We cannot, or we can?", True),
+        ("the roof", "The roof\u2019s edge", True),
+        ("\u6771\u4eac", "\u7279\u6771\u4eac\u7bc7", True),
+    ],
+)
+def test_a_quote_is_whole_words(quote: str, source: str, found: bool) -> None:
+    codes = _codes(checks.quotes_in("x"), f'"{quote}"', x=source)
+    assert codes == ([] if found else ["QUOTE_NOT_IN_SOURCE"])
+
+
+def test_field_names_are_read_for_quotes_and_links(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen = _answers(monkeypatch, {})
+    draft = json.dumps({"https://a.example/x": 1, 'He said "never"': 2})
+
+    assert _codes(checks.links_reachable(), draft) == []
+    assert [url for _, url in seen] == ["https://a.example/x"]
+    assert _codes(checks.quotes_in("x"), draft, x="nothing") == ["QUOTE_NOT_IN_SOURCE"]
 
 
 # -- links --------------------------------------------------------------------

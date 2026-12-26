@@ -385,6 +385,46 @@ def test_a_human_approves_only_a_draft_that_is_there(
         zc.approve(tmp_path / "no.db", key, waiting.hash)
 
 
+def test_a_person_answers_a_judge_that_left_it_open(tmp_path: Path) -> None:
+    judge = Judge(None)
+    waiting = _run(tmp_path, Producer("good"), judge=judge)
+    assert waiting.status == "waiting"
+    zc.approve(tmp_path / "gate.db", "job", waiting.hash)
+
+    assert _run(tmp_path, never, judge=judge).status == "passed"
+    assert judge.calls == 1
+
+
+def test_an_approval_does_not_overrule_a_judge(tmp_path: Path) -> None:
+    judge = Judge(zc.Verdict(False))
+    rejected = _run(tmp_path, Producer("good"), judge=judge, max_rounds=1)
+    zc.approve(tmp_path / "gate.db", "job", rejected.hash)
+
+    assert _run(tmp_path, never, judge=judge, max_rounds=1).status == "rejected"
+
+
+def test_a_decision_belongs_to_the_job_the_person_saw(tmp_path: Path) -> None:
+    store = tmp_path / "gate.db"
+    old = _human(tmp_path, Producer("good"), inputs={"page": "old"})
+    new = _human(tmp_path, Producer("good"), inputs={"page": "new"})
+    assert old.hash == new.hash
+
+    with pytest.raises(ValidationError, match="job="):
+        zc.approve(store, "job", old.hash)
+    zc.approve(store, "job", old.hash, job=old.job)
+
+    assert _human(tmp_path, never, inputs={"page": "new"}).status == "waiting"
+    assert _human(tmp_path, never, inputs={"page": "old"}).status == "passed"
+
+
+def test_a_reason_that_cannot_be_printed_is_escaped(tmp_path: Path) -> None:
+    result = _run(
+        tmp_path, Producer("good"), checks=[lambda _d: ["bad \ud800"]], max_rounds=1
+    )
+
+    assert (result.status, result.reasons[0].message) == ("rejected", "bad \\ud800")
+
+
 # -- crashes and two processes ------------------------------------------------
 
 

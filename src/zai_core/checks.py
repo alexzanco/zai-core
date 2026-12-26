@@ -52,8 +52,11 @@ class _Number(str):
     """A JSON number, as it was written."""
 
 
-def _pieces(text: str) -> Iterator[str]:
-    """The texts to search: the whole draft, or each value of a JSON draft."""
+def _pieces(text: str, names: bool = True) -> Iterator[str]:
+    """The texts to search: the whole draft, or each text of a JSON draft.
+
+    `names=False` leaves out field names that contain a letter.
+    """
     try:
         document = json.loads(
             text,
@@ -74,8 +77,7 @@ def _pieces(text: str) -> Iterator[str]:
         value = pending.pop()
         if isinstance(value, _Pair):
             key, item = value
-            # A field name is not a claim; a key without a letter is data.
-            if not re.search("[A-Za-z]", key):
+            if names or not re.search("[A-Za-z]", key):
                 pending.append(key)
             pending.append(item)
         elif isinstance(value, list):
@@ -154,12 +156,44 @@ def _quoted(text: str) -> tuple[list[str], bool]:
     return spans, unpaired
 
 
+# Written without spaces between words, so a word's edge cannot be seen.
+_UNSPACED = re.compile(
+    "[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff"
+    "\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff]"
+)
+
+
+def _splits_word(before: str, after: str) -> bool:
+    return (
+        before[-1:].isalnum()
+        and after[:1].isalnum()
+        and not _UNSPACED.match(before[-1])
+        and not _UNSPACED.match(after[0])
+    )
+
+
+def _occurs(wanted: str, source: str) -> bool:
+    """`wanted` is in `source` as whole words: "we can" is not in "we cannot"."""
+    at = source.find(wanted)
+    while at >= 0:
+        end = at + len(wanted)
+        if not (
+            _splits_word(source[max(at - 1, 0) : at], wanted)
+            or _splits_word(wanted, source[end : end + 1])
+            # "can" is not in "can't" either.
+            or re.match(r"'t\b", source[end : end + 3])
+        ):
+            return True
+        at = source.find(wanted, at + 1)
+    return False
+
+
 def quotes_in(name: str) -> CheckFn:
     """Every span in double quotes occurs in the input `name`.
 
-    It ignores case and spacing. It does not say who said it, and it does not
-    look at single quotes or Markdown block quotes. A quote mark without a
-    partner fails, so that nothing goes unchecked.
+    It ignores case and spacing and matches whole words. It does not say who
+    said it, and it does not look at single quotes or Markdown block quotes. A
+    quote mark without a partner fails, so that nothing goes unchecked.
     """
 
     def check(draft: Draft) -> list[Reason]:
@@ -175,7 +209,7 @@ def quotes_in(name: str) -> CheckFn:
                 reasons.append(Reason("QUOTE_UNPAIRED", "a quote mark has no partner"))
             for span in spans:
                 wanted = _comparable(span).strip(_EDGES)
-                if wanted and wanted not in source:
+                if wanted and not _occurs(wanted, source):
                     shown = " ".join(span.split())[:200]
                     reasons.append(
                         Reason(
@@ -191,10 +225,11 @@ def quotes_in(name: str) -> CheckFn:
 # -- numbers --------------------------------------------------------------------
 
 _NUMBER = re.compile(r"(?:(?<![\w.,])\.)?\d+(?:[.,'’\u00a0\u202f]\d+)*")
-_SPACED = re.compile(r"(?<!\d)\d{1,3}(?: \d{3})+(?:[.,]\d+)?(?!\d)")
-_POINT = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d*(?:\.\d+)|\d+")
-_COMMA = re.compile(r"\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:,\d+)?")
-_GROUPED = re.compile(r"\d{1,3}(['’\u00a0\u202f ])\d{3}(?:\1\d{3})*(?:[.,]\d+)?")
+_SPACED = re.compile(r"(?<!\d)[1-9]\d{0,2}(?: \d{3})+(?:[.,]\d+)?(?!\d)")
+# A group of thousands never starts with 0: `0.500` is a half, not 500.
+_POINT = re.compile(r"[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?|\d*(?:\.\d+)|\d+")
+_COMMA = re.compile(r"[1-9]\d{0,2}(?:\.\d{3})+(?:,\d+)?|\d+(?:,\d+)?")
+_GROUPED = re.compile(r"[1-9]\d{0,2}(['’\u00a0\u202f ])\d{3}(?:\1\d{3})*(?:[.,]\d+)?")
 _EXPONENT = re.compile(r"-?(\d+(?:\.\d+)?[eE][+-]?\d+)")
 
 
@@ -312,6 +347,7 @@ def numbers_in(name: str, *, words: Mapping[str, int] | None = None) -> CheckFn:
     count too ("sechs" for 6); number words in the draft are not checked.
     `words` adds words of other languages: `{"trois": 3, "vingt": 20, "mille": 1000}`.
     A word above 99 only marks a larger number, so "trois mille" does not give 3.
+    Only a space or hyphen joins two words: "vingt et un" gives 20.
     In a JSON draft, field names that contain letters are not read.
     """
 
@@ -329,7 +365,8 @@ def numbers_in(name: str, *, words: Mapping[str, int] | None = None) -> CheckFn:
             # `1 299` is one number if the source has it, else two.
             return " " if _readings(found[0]) & known else found[0]
 
-        for piece in _pieces(text):
+        # A field name such as "price_2027" is not a claim.
+        for piece in _pieces(text, names=False):
             exponent = _EXPONENT.fullmatch(piece)
             if isinstance(piece, _Number) and exponent:
                 if Decimal(exponent[1]) not in known:

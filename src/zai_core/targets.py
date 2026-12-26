@@ -74,8 +74,16 @@ class Target:
         raise NotImplementedError
 
 
-def _name(function: Callable[..., object]) -> str:
-    return getattr(function, "__qualname__", None) or type(function).__name__
+def _name(function: Callable[..., object], identity: str | None) -> str:
+    """What tells one destination from another in the store."""
+    name = identity or getattr(function, "__qualname__", None)
+    if not isinstance(name, str) or (not identity and "<lambda>" in name):
+        raise ValidationError(
+            "invalid-target",
+            "Give identity=, a name for this destination: a lambda, a partial or "
+            "an object with __call__ has none, so two of them look the same.",
+        )
+    return name
 
 
 class FileTarget(Target):
@@ -149,7 +157,9 @@ class FileTarget(Target):
     ) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with _locked_folder(self.path.parent) as folder:
-            prefix = f".{self.path.name[:100]}.zai-tmp-"
+            # Not the name itself, which may already be as long as allowed.
+            name = hashlib.sha256(os.fsencode(self.path.name)).hexdigest()[:16]
+            prefix = f".{name}.zai-tmp-"
             self._remove_leftovers(prefix)
             problem = self.changed(before, parent, digest)
             if problem:
@@ -246,10 +256,12 @@ class SqliteTarget(Target):
         self,
         db: str | os.PathLike[str],
         write: Callable[[RestrictedWriter, bytes], object],
+        *,
+        identity: str | None = None,
     ) -> None:
         self.db = Path(db)
         self._write = write
-        self.identity = f"sqlite:{_name(write)}"
+        self.identity = f"sqlite:{_name(write, identity)}"
         self.shown = f"into {db}"
 
     def prepare(self, store: Path) -> tuple[str, str]:
@@ -278,10 +290,16 @@ class CallbackTarget(Target):
     The store is locked for writing while the callback runs.
     """
 
-    def __init__(self, write: Callable[[bytes, str], object]) -> None:
+    def __init__(
+        self,
+        write: Callable[[bytes, str], object],
+        *,
+        identity: str | None = None,
+    ) -> None:
         self._write = write
-        self.identity = f"callback:{_name(write)}"
-        self.shown = f"through {_name(write)}"
+        name = _name(write, identity)
+        self.identity = f"callback:{name}"
+        self.shown = f"through {name}"
 
     def write(
         self,

@@ -123,6 +123,7 @@ class Result:
     round: int = 0
     max_rounds: int | None = None
     saved: str | None = None
+    job: str | None = None
 
     @property
     def text(self) -> str | None:
@@ -183,6 +184,10 @@ def _as_bytes(value: object, what: str) -> bytes:
     raise TypeError(f"{what} must be str or bytes, not {type(value).__name__}")
 
 
+def _printable[T: (str, str | None)](text: T) -> T:
+    return text and text.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
 def _reasons(value: object) -> tuple[Reason, ...]:
     """What a check returned, refusing anything that is not a list of reasons."""
     if not isinstance(value, (list, tuple)):
@@ -202,7 +207,10 @@ def _reasons(value: object) -> tuple[Reason, ...]:
             and (item.path is None or isinstance(item.path, str))
         ):
             raise TypeError(f"not a reason: {item!r}")
-        reasons.append(item)
+        # A lone surrogate from a draft cannot be stored or printed.
+        reasons.append(
+            Reason(item.code, _printable(item.message), _printable(item.path))
+        )
     return tuple(reasons)
 
 
@@ -463,6 +471,7 @@ class _Job:
             draft.round if draft else 0,
             self.max_rounds,
             saved,
+            self.run_id,
         )
 
     def draft_view(self, data: bytes) -> Draft:
@@ -502,6 +511,10 @@ class _Job:
                 named.append(_replay("judge", reasons=veto, revision=identity))
             elif self.judge is not None:
                 reasons = self.decision(draft, identity)
+                if reasons is None:
+                    # A person's "yes" answers a judge that left it open. It does
+                    # not overrule a judge that said no.
+                    reasons = veto
                 if reasons is None:
                     blocked = self.conflict(draft)
                     if blocked:
@@ -778,13 +791,20 @@ def check(
     return _in_store(job, store, work)
 
 
-def approve(store: str | os.PathLike[str], key: str, hash: str) -> None:  # noqa: A002
+def approve(
+    store: str | os.PathLike[str],
+    key: str,
+    hash: str,  # noqa: A002
+    *,
+    job: str | None = None,
+) -> None:
     """Pass the waiting draft with this hash. The next `run` saves it.
 
-    The hash is what the person saw (`result.hash`). The library does not check
-    who calls this.
+    The hash is what the person saw (`result.hash`). The same draft can wait
+    under one key for two different inputs: then give `job` (`result.job`). The
+    library does not check who calls this.
     """
-    _decide(store, key, hash, ())
+    _decide(store, key, hash, (), job)
 
 
 def reject(
@@ -792,6 +812,8 @@ def reject(
     key: str,
     hash: str,  # noqa: A002
     reasons: Sequence[str | Reason] = (),
+    *,
+    job: str | None = None,
 ) -> None:
     """Reject the draft with this hash. The next `run` asks for another one."""
     try:
@@ -799,7 +821,7 @@ def reject(
     except TypeError as exc:
         raise ValidationError("invalid-reasons", str(exc)) from exc
     default = (Reason("REJECTED_BY_PERSON", "a person rejected the draft"),)
-    _decide(store, key, hash, given or default)
+    _decide(store, key, hash, given or default, job)
 
 
 def _decide(
@@ -807,31 +829,41 @@ def _decide(
     key: str,
     digest: str,
     reasons: Sequence[Reason],
+    job: str | None,
 ) -> None:
     path = _store_path(store)
     if not path.is_file():
         raise ValidationError("unknown-store", f"There is no store at {path}.")
     try:
         with _key_lock(path, key), _connect(path) as conn:
-            # The newest job under this key whose latest draft this is.
-            row = conn.execute(
-                "SELECT run_id FROM zai_drafts AS d WHERE key = ? "
-                "AND content_hash = ? AND round = (SELECT MAX(round) "
-                "FROM zai_drafts WHERE run_id = d.run_id) ORDER BY id DESC LIMIT 1",
-                (key, digest),
-            ).fetchone()
-            if row is None:
+            # The jobs under this key whose latest draft this is.
+            jobs = {
+                row["run_id"]: bool(row["saved"])
+                for row in conn.execute(
+                    "SELECT run_id, EXISTS (SELECT 1 FROM zai_saves AS s WHERE "
+                    "s.run_id = d.run_id AND s.saved_hash IS NOT NULL) AS saved "
+                    "FROM zai_drafts AS d WHERE key = ? AND content_hash = ? "
+                    "AND round = (SELECT MAX(round) FROM zai_drafts "
+                    "WHERE run_id = d.run_id)",
+                    (key, digest),
+                )
+                if job in (None, row["run_id"])
+            }
+            if not jobs:
                 raise ValidationError(
                     "unknown-draft",
                     f"No job under key {key!r} has {digest} as its latest draft.",
                 )
-            saved = conn.execute(
-                "SELECT 1 FROM zai_saves WHERE run_id = ? AND saved_hash IS NOT NULL",
-                (row["run_id"],),
-            ).fetchone()
-            if saved:
+            unsaved = [run_id for run_id, saved in jobs.items() if not saved]
+            if not unsaved:
                 raise ValidationError("already-saved", "This job has already saved.")
-            _store_decision(conn, row["run_id"], digest, _HUMAN, reasons)
+            if len(unsaved) > 1:
+                raise ValidationError(
+                    "ambiguous-draft",
+                    f"{len(unsaved)} jobs under key {key!r}, with different inputs, "
+                    "have this draft. Give job=, the `job` of the result you mean.",
+                )
+            _store_decision(conn, unsaved[0], digest, _HUMAN, reasons)
     except _Busy:
         raise IoError("busy", f"Another process is working on key {key!r}.") from None
 

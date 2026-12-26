@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import functools
 import os
 import sqlite3
 from pathlib import Path
@@ -353,7 +354,29 @@ def test_a_callback_gets_the_bytes_and_their_hash(tmp_path: Path) -> None:
 
     result = _run(
         tmp_path,
-        save_to=zc.CallbackTarget(lambda data, digest: calls.append((data, digest))),
+        save_to=zc.CallbackTarget(
+            lambda data, digest: calls.append((data, digest)), identity="calls"
+        ),
     )
 
     assert calls == [(b"good", result.hash)]
+
+
+def test_a_destination_without_a_name_needs_an_identity(tmp_path: Path) -> None:
+    write = functools.partial(print, "staging")
+    for bare in (write, lambda _data, _digest: None):
+        with pytest.raises(ValidationError, match="identity="):
+            zc.CallbackTarget(bare)
+        with pytest.raises(ValidationError, match="identity="):
+            zc.SqliteTarget(tmp_path / "gate.db", bare)
+
+    assert _run(tmp_path, save_to=zc.CallbackTarget(write, identity="staging")).saved
+    other = _run(tmp_path, never, save_to=zc.CallbackTarget(write, identity="prod"))
+    assert (other.status, other.saved) != ("passed", "through prod")
+
+
+def test_a_name_as_long_as_the_file_system_allows_is_saved(tmp_path: Path) -> None:
+    out = tmp_path / ("\u65e5" * 85)
+
+    assert _run(tmp_path, save_to=out).status == "passed"
+    assert out.read_bytes() == b"good"

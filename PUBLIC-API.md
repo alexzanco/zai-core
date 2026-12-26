@@ -581,7 +581,7 @@ already have, for a caller that owns the loop. Examples:
 [quoted-summary](examples/quoted-summary/summary.py).
 
 **Result.** `status`, `reasons`, `hash`, `data`, `text`, `round`, `max_rounds`,
-`saved`, `store`. `print(result)` says it in words.
+`saved`, `store`, `job`. `print(result)` says it in words.
 
 | `status` | Meaning | Saved |
 |---|---|---|
@@ -598,7 +598,8 @@ already hold the passed bytes, or the callback may already have run. Run again.
 changed input is a new job. Every draft is stored before anything looks at it,
 and rounds are counted across processes. Running again checks the stored draft
 again, so the checks may run many times; the producer is not asked while a draft
-can still pass, and the judge is asked once per draft and `identity`. A job that
+can still pass, and a judge that gave a verdict is not asked again about that draft under the same
+`identity`; one that returned None is asked on every run until a person decides. A job that
 has saved is finished: its checks do not run again and it is not written again.
 One process works on a key at a time; another gets `error` with code `BUSY`.
 A producer or judge call that is interrupted before it returns is paid again.
@@ -610,8 +611,11 @@ and `inputs`. A check that keeps raising for one draft keeps the job in `error`.
 **Judge.** A function `(draft) -> Verdict | None` with a non-empty `identity`
 string. `Verdict(True)` passes; `Verdict(False, reasons)` rejects. It runs only
 when every check passed. `judge=zc.human` waits for `zc.approve(store, key,
-hash)` or `zc.reject(store, key, hash, reasons)`. A person's rejection holds for
-that draft even if the script changes its judge. The library does not check who
+hash)` or `zc.reject(store, key, hash, reasons)`; any judge that returns None waits
+for the same two calls. If the same draft waits under one key for different
+inputs, both also need `job=result.job`. A person's rejection holds for that draft
+even if the script changes its judge; an approval does not overrule a judge that
+said no. The library does not check who
 calls these.
 
 **Saving.** Only the stored bytes that were judged are written.
@@ -621,6 +625,9 @@ calls these.
 | a path or `FileTarget(path)` | atomic replace, finished by a rerun after a crash: effectively once |
 | `SqliteTarget(store, write)` | `write(writer, data)` and the receipt are one transaction: exactly once. The database is the store |
 | `CallbackTarget(write)` | `write(data, sha256)` is called at least once. It must be idempotent on the hash and do its own compare-and-swap |
+
+Both callback targets are told apart by the function's name. Give `identity=` for a
+lambda or a `partial`, and when one function or method serves several destinations.
 
 A file target records the destination before the producer runs and refuses
 symlinks and non-files. The lock binds writers that use this library: an editor
@@ -641,6 +648,7 @@ less than they may seem to: a number or a quote occurs in the input, not that it
 is the right one or who said it. `numbers_in` checks the draft's digits; in the
 input it also reads German and English words for 2 to 99, and those you add:
 `words={"trois": 3, "mille": 1000}`. `quotes_in` reads double quotes only.
+In a JSON draft they read field names too, except `numbers_in`.
 `links_reachable` lets whoever writes the draft make your machine request any
 public URL.
 
