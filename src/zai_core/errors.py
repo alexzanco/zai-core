@@ -64,7 +64,8 @@ class GateRefusedError(ZaiCoreError):
 
 
 class FetchQualityError(ZaiCoreError):
-    exit_code = 5
+    # Not 5, 6 or 8: zcap 1.0 uses those for approvals.
+    exit_code = 11
 
     def __init__(
         self,

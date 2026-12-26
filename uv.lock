@@ -1613,7 +1613,7 @@ wheels = [
 
 [[package]]
 name = "zai-core-python"
-version = "0.13.0"
+version = "0.14.0"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },
@@ -1661,7 +1661,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.9" },
     { name = "readability-lxml", marker = "extra == 'fetch'", specifier = ">=0.8.4.1,<0.9" },
     { name = "selectolax", marker = "extra == 'fetch'", specifier = ">=0.4,<1" },
-    { name = "zcap-python", marker = "extra == 'cli'", specifier = ">=0.7,<1" },
+    { name = "zcap-python", marker = "extra == 'cli'", specifier = ">=0.7,<2" },
 ]
 provides-extras = ["cli", "fetch", "sandbox"]
 
@@ -1679,13 +1679,13 @@ dev = [
 
 [[package]]
 name = "zcap-python"
-version = "0.7.0"
+version = "1.0.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pydantic" },
     { name = "pyyaml" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/df/f0/35071c41476d6b89853ca01129450088e518a814eb38c2345c9ba5907705/zcap_python-0.7.0.tar.gz", hash = "sha256:43eccd290163dc1b3e51913cbf44fa2ba9de1bc844397493cc3a49585570bb9c", size = 81279, upload-time = "2026-12-22T03:11:05.63Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/7a/e6/60d916112bf7be1f78a7250dcf1bb013ac098521017f29bfdf2fcad70fca/zcap_python-1.0.0.tar.gz", hash = "sha256:7b259959a88d51296277b4a8cf9662f12c16243e02a74d8bf0dc956780ba9928", size = 97506, upload-time = "2026-12-26T18:00:43.659Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ce/05/6c0d91a590bdeeab8b3530009404a16e32a31b4871d9291b99aff078be70/zcap_python-0.7.0-py3-none-any.whl", hash = "sha256:597710baf49b178497f1c092cf097e8c691f48abef5be91c5514826fa72458c2", size = 64396, upload-time = "2026-12-22T03:11:04.437Z" },
+    { url = "https://files.pythonhosted.org/packages/2d/c2/96c4902ab0e236c202f3d8d2e27235094154c0aa9002ae1baaa16dfed4ef/zcap_python-1.0.0-py3-none-any.whl", hash = "sha256:0f6b3efe532672bd7ee93b3536257358edf3a07595f37f95aed56a208429abc4", size = 122400, upload-time = "2026-12-26T18:00:42.504Z" },
 ]

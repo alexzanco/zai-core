@@ -1,6 +1,6 @@
 # Supported Python interface
 
-This document defines the supported interface of `zai-core` 0.13.
+This document defines the supported interface of `zai-core` 0.14.
 
 ## Stability
 
@@ -39,7 +39,7 @@ the framework's SQL. Private things may change in any release.
 
 | Extra | Needed by | Installs |
 |---|---|---|
-| `cli` | `zai_core.cli`, the `zfetch` script | `zcap-python` (`>=0.7,<1`) |
+| `cli` | `zai_core.cli`, the `zfetch` script | `zcap-python` (`>=0.7,<2`) |
 | `fetch` | `zai_core.fetch`, `zai_core.site`, `zai_core.zfetch`, the `zfetch` script | `playwright`, `playwright-stealth`, `markitdown`, `pdfminer.six`, `pdfplumber`, `readability-lxml`, `selectolax`, `py3langid` |
 | `sandbox` | `zai_core.sandbox` | nothing: the jail needs only the standard library plus the system tools `bwrap`, `passt` and `nft`. The extra is declared empty so `zai-core-python[fetch,sandbox]` is a stable spec. |
 
@@ -184,10 +184,11 @@ These may change in a minor release:
 | 2 | `invalid_input` | command-line usage error only | usage error, or no broker socket |
 | 3 | `not_found` | | the broker is unavailable |
 | 4 | `confirmation_required` | | |
-| 5 | `fetch_quality` (`zfetch`, and modules that declare it) | | |
+| 5, 6, 8 | an approval is pending, denied or unavailable (zcap 1.0, only with a rules file) | | |
 | 7 | `vendor_unavailable` | | |
 | 9 | `vendor_error` | | |
 | 10 | `internal_error` | | |
+| 11 | `fetch_quality` (`zfetch`, and modules that declare it) | | |
 | 120 | | `SANDBOX_FAIL_CLOSED` | |
 | 121 | | `BROKER_FAILED` | |
 | 122 | | `AUTHOR_EXIT_NONZERO` | |
@@ -466,9 +467,9 @@ you declined), 2 (it cannot run as asked) or 130 (cancelled).
   `VendorError` (`vendor_error`, process exit 9, as does an `error` verdict);
   any other undeclared code maps to `ConfigError` (`invalid_input`, exit 2).
   Domain outcomes such
-  as `FetchQualityError` (5) map to their matching outcome status but must be
+  as `FetchQualityError` (11) map to their matching outcome status but must be
   declared by the consumer with `exit_codes` (for example,
-  `{"fetch_quality": 5}`). The former `Registry`, `flag`, `positional`,
+  `{"fetch_quality": 11}`). The former `Registry`, `flag`, `positional`,
   `EXIT_CODES`, and standard JSON/no-spill/compact flag exports were removed
   after the `prov` migration; module CLIs declare operations through zcap.
 - `zai_core.sandbox`: broker, jail, policy, supervisor, and `run_supervised`
@@ -692,7 +693,7 @@ then this protects against mistakes, not against a hostile agent.
   503) and that fails to load keeps the HTTP answer: the page is classified as
   above, or the HTTP status raises `fetch-non-2xx`. `render=True` still raises.
 - `zfetch fetch` (experimental) answers a block page with status `fetch_quality`
-  (exit 5). The bytes are kept under `raw_path`; no source row is written.
+  (exit 11). The bytes are kept under `raw_path`; no source row is written.
 
 ## Compatibility and internal paths
 
@@ -704,7 +705,7 @@ as `zai_core.fetch.extract`, `zai_core.fetch.http`, `zai_core.fetch.rawstore`,
 Raw ledger functions are private. `StageRuntime` covers them: `evaluate`,
 `commit`, `report`, `finish_run` and `finish_running_runs`.
 
-zcap 0.7 and 0.8 (distribution `zcap-python`; the import package stays `zcap`) is the
+zcap 0.7 to 1.x (distribution `zcap-python`; the import package stays `zcap`) is the
 implementation of record for capability declarations, introspection, process
 envelopes, exit-code mapping, and bounded JSON output.
 zai-core module CLIs subclass its capability facade rather than maintaining a
