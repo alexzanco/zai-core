@@ -57,6 +57,18 @@ def test_the_old_config_folder_is_not_read_or_moved(old_config) -> None:
     assert old.is_dir() and not new.exists()
 
 
+def test_an_old_relay_selection_is_refused_when_the_new_folder_lacks_one(
+    old_config,
+) -> None:
+    new, old = old_config
+    new.mkdir()
+    assert claude_auth.relay_credential() is None
+    (old / "config.json").write_text('{"auth": "api-key"}')
+
+    with pytest.raises(PolicyError, match="has no config.json"):
+        claude_auth.relay_credential()
+
+
 def test_an_old_relay_selection_is_refused_with_the_move(
     old_config, monkeypatch
 ) -> None:

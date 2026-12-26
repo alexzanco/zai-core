@@ -39,7 +39,7 @@ the framework's SQL. Private things may change in any release.
 
 | Extra | Needed by | Installs |
 |---|---|---|
-| `cli` | `zai_core.cli`, the `zfetch` script | `zcap-python` (`>=0.7,<2`) |
+| `cli` | `zai_core.cli`, the `zfetch` script | `zcap-python` (`>=0.7,<1`) |
 | `fetch` | `zai_core.fetch`, `zai_core.site`, `zai_core.zfetch`, the `zfetch` script | `playwright`, `playwright-stealth`, `markitdown`, `pdfminer.six`, `pdfplumber`, `readability-lxml`, `selectolax`, `py3langid` |
 | `sandbox` | `zai_core.sandbox` | nothing: the jail needs only the standard library plus the system tools `bwrap`, `passt` and `nft`. The extra is declared empty so `zai-core-python[fetch,sandbox]` is a stable spec. |
 
@@ -704,7 +704,7 @@ as `zai_core.fetch.extract`, `zai_core.fetch.http`, `zai_core.fetch.rawstore`,
 Raw ledger functions are private. `StageRuntime` covers them: `evaluate`,
 `commit`, `report`, `finish_run` and `finish_running_runs`.
 
-zcap 0.6 and 0.7 (distribution `zcap-python`; the import package stays `zcap`) is the
+zcap 0.7 and 0.8 (distribution `zcap-python`; the import package stays `zcap`) is the
 implementation of record for capability declarations, introspection, process
 envelopes, exit-code mapping, and bounded JSON output.
 zai-core module CLIs subclass its capability facade rather than maintaining a
@@ -741,7 +741,7 @@ Changed names:
   zai-core says what to move: in `zai-core setup`, in the judge's "no
   credential" error and, for the profile, in a headed render
   (`headed-profile-moved`). A relay selection (`config.json`) that is only in the
-  old folder is refused, so the host token never stands in for it.
+  old folder is refused, also when the new folder exists, so the host token never stands in for it.
 - A rubric's `contractVersion` is `zai-rubric.v1`. `zanco-rubric.v1` is refused.
   Editing the line changes the rubric's hash, so open items of its gate are
   judged again once.

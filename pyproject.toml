@@ -48,7 +48,8 @@ dependencies = [
 # and raise an ImportError naming it when it is missing (see zai_core._extras).
 [project.optional-dependencies]
 # Module command lines (`zai_core.cli`) and, with `fetch`, the `zfetch` command.
-cli = ["zcap-python>=0.7,<2"]
+# zcap 1.0 reserves exit code 5, which fetch_quality uses here.
+cli = ["zcap-python>=0.7,<1"]
 fetch = [
     "idna>=3.7",
     "markitdown[docx]>=0.1.10",

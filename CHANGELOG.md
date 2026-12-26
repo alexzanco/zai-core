@@ -40,7 +40,8 @@ names from before 0.8 (`zanco`), which were announced to go at 1.0, go now.
 - New in `zai_core.sandbox`: `supervisor_exit_code`, `CAPABILITY_ARGUMENTS`,
   `CAPABILITY_COMMANDS`, `BROKER_CLIENT_TIMEOUT_S`.
 - New in `zai_core.rubric`: `EARNED_BY_PATTERN`.
-- zai-core allows zcap-python 1.x.
+- The `cli` extra needs zcap-python 0.7 or 0.8. zcap 1.0 reserves exit code 5,
+  which `fetch_quality` uses. The zcap tools are separate installs and may be 1.x.
 - zfetch, token accounting and gate governance are experimental: they may change
   in a minor release.
 
@@ -75,7 +76,7 @@ store version still migrates, and stored verdicts are read and reused.
 | Exit 2 for a command-line usage error; 0, 124 and 125 | No change. |
 | A supervisor executable with its own exit-code mapping | Return `zai_core.sandbox.supervisor_exit_code(result)`; report a `PolicyError` as `SANDBOX_FAIL_CLOSED`. |
 | `ZANCO_*` environment variables | `ZAI_CORE_*`. The old names are not read. |
-| `~/.config/zanco/` | `~/.config/zai-core/`. Move it yourself: `mv ~/.config/zanco ~/.config/zai-core`, then change paths under the old folder in your Archon config. |
+| `~/.config/zanco/` | `~/.config/zai-core/`. Move it yourself: `mv ~/.config/zanco ~/.config/zai-core`, or move its files if the new folder exists. Then change paths under the old folder in your Archon config. |
 | `$XDG_STATE_HOME/zanco/chrome-profile` (default `~/.local/state/...`) | `$XDG_STATE_HOME/zai-core/chrome-profile`. Move it yourself, or delete it to start empty. A headed render refuses until then. |
 | Rubric `contractVersion: zanco-rubric.v1` | `zai-rubric.v1`. The edit changes the rubric's hash, so open items are judged again once. |
 | Policy without `engine` for a command named `agy` | Add `"engine": "agy"`. The run is refused without it. |

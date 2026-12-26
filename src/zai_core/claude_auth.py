@@ -55,17 +55,25 @@ def config_dir() -> Path:
 
 
 def legacy_config_hint() -> str | None:
-    """What to move, when only the pre-0.8 config folder exists."""
+    """What to move, when the pre-0.8 config folder holds what the new one lacks."""
     if os.environ.get(CONFIG_DIR_ENV):
         return None
     new, old = DEFAULT_CONFIG_DIR.expanduser(), LEGACY_CONFIG_DIR.expanduser()
-    if new.exists() or not old.exists():
+    if not old.exists():
         return None
-    return (
-        f"zai-core no longer reads {old}. Move it with "
-        f"`mv {shlex.quote(str(old))} {shlex.quote(str(new))}` and change the paths "
-        f"under {old} in your Archon config."
-    )
+    change = f"change the paths under {old} in your Archon config."
+    if not new.exists():
+        return (
+            f"zai-core no longer reads {old}. Move it with "
+            f"`mv {shlex.quote(str(old))} {shlex.quote(str(new))}` and {change}"
+        )
+    if (old / CONFIG_FILE_NAME).exists() and not (new / CONFIG_FILE_NAME).exists():
+        return (
+            f"zai-core no longer reads {old}, and {new} has no {CONFIG_FILE_NAME}. "
+            f"Move the files of the old folder there and {change} If you no "
+            f"longer want them, delete {old / CONFIG_FILE_NAME}."
+        )
+    return None
 
 
 def relay_credential() -> CredentialSpec | None:
