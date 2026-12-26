@@ -4,6 +4,14 @@ What changed in `zai-core` (named `zanco` before 0.8.0) and when it was proven. 
 incompatible changes; [PUBLIC-API.md](PUBLIC-API.md) has the full interface
 text.
 
+## 0.14.0 — 2026-12-26
+
+- **Incompatible:** `fetch_quality` ends with exit code 11, not 5, in `zfetch`
+  and in `FetchQualityError.exit_code`. zcap 1.0 uses 5, 6 and 8 for approvals.
+  A module that declares it changes `exit_codes={"fetch_quality": 5}` to 11; a
+  script or handler that tests for 5 changes too.
+- The `cli` extra allows zcap-python 1.x.
+
 ## 0.13.0 — 2026-12-26
 
 The public interface is smaller and written down: [PUBLIC-API.md](PUBLIC-API.md)

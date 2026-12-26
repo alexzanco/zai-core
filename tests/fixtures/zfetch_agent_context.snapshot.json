@@ -31,7 +31,7 @@
     "vendor_unavailable": 7,
     "vendor_error": 9,
     "internal_error": 10,
-    "fetch_quality": 5
+    "fetch_quality": 11
   },
   "mutation_lifecycle": {
     "read": "no state change",
