@@ -1,4 +1,4 @@
-"""The 1.0 interface: what left it, what replaced it, and the exit codes."""
+"""The 0.13 interface: what left it, what replaced it, and the exit codes."""
 
 from __future__ import annotations
 

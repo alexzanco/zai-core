@@ -1,4 +1,4 @@
-"""The pre-0.8 (zanco) spellings: what 1.0 refuses, and what still reads.
+"""The pre-0.8 (zanco) spellings: what 0.13 refuses, and what still reads.
 
 Inputs a person writes (variables, folders, rubrics) need the new names, and an
 old one is named in the message. Data already stored keeps working.

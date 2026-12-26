@@ -1613,7 +1613,7 @@ wheels = [
 
 [[package]]
 name = "zai-core-python"
-version = "1.0.0rc1"
+version = "0.13.0"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },

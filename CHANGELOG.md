@@ -4,7 +4,13 @@ What changed in `zai-core` (named `zanco` before 0.8.0) and when it was proven. 
 incompatible changes; [PUBLIC-API.md](PUBLIC-API.md) has the full interface
 text.
 
-## Unreleased
+## 0.13.0 — 2026-12-26
+
+The public interface is smaller and written down: [PUBLIC-API.md](PUBLIC-API.md)
+lists every supported name, what is stable and one table of exit codes. The
+names from before 0.8 (`zanco`), which were announced to go at 1.0, go now.
+
+### New and changed
 
 - New, experimental: `zc.run` and `zc.check` run a producer, check its drafts and
   save only the exact bytes that passed. With them: `zc.checks`, `zc.command`,
@@ -28,10 +34,7 @@ text.
   [the contract](contracts/agent-execution-policy.md#run-limits-and-teardown)
   for the cases where it stays.
 
-## 1.0.0rc1 — 2026-12-25
-
-The interface is cut for 1.0. [PUBLIC-API.md](PUBLIC-API.md) lists every
-supported name, the stability promise for 1.x and one table of exit codes.
+### Interface
 
 - New in `zai_core.judge`: `merge_samples`, `quoted_phrases`, `artifact_headings`.
 - New in `zai_core.sandbox`: `supervisor_exit_code`, `CAPABILITY_ARGUMENTS`,
@@ -41,9 +44,9 @@ supported name, the stability promise for 1.x and one table of exit codes.
 - zfetch, token accounting and gate governance are experimental: they may change
   in a minor release.
 
-### Upgrading to 1.0
+### Upgrading to 0.13.0
 
-Every break is in this table. State stores and stored verdicts keep working: every
+Besides the changes marked **Incompatible** above, every break is in this table. State stores and stored verdicts keep working: every
 store version still migrates, and stored verdicts are read and reused.
 
 | Old | New |

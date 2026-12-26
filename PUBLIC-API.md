@@ -1,21 +1,23 @@
 # Supported Python interface
 
-This document defines the supported interface of `zai-core` 1.x.
+This document defines the supported interface of `zai-core` 0.13.
 
 ## Stability
 
-**Stable.** These change incompatibly only in a new major version:
+**Stable.** Before 1.0 these change incompatibly only in a new minor version
+(0.x), and the changelog lists each change with its replacement. From 1.0 on they
+change incompatibly only in a new major version:
 
 - the names listed under [Names](#names), except in experimental modules, and
   the behaviour this document describes for them;
 - the `zai-core`, `zai-core-sandbox` and `stage` commands and the
   [exit codes](#exit-codes);
 - the sandbox policy file and the other formats in [contracts/](contracts/);
-- the state store: a newer 1.x library upgrades an older store in place.
+- the state store: a newer library upgrades an older store in place.
 
 A minor release may add names, optional parameters, fields and error codes. A
-stable name is deprecated with a `DeprecationWarning` before a later major
-version removes it.
+stable name is deprecated with a `DeprecationWarning` before a later version
+removes it, from 1.0 on only a major one.
 
 Two changes may come in a minor release, and the changelog says so: a security
 fix may refuse something that was accepted before, and a change to how the judge
@@ -28,7 +30,7 @@ reaches a verdict makes each open item be judged again once.
 that is not listed under Names, a name that is not listed under its module, and
 the framework's SQL. Private things may change in any release.
 
-## Install and extras (0.9.0)
+## Install and extras
 
 `pip install zai-core-python` installs only the light core: `httpx` and
 `pydantic`. `import zai_core`, `zai_core.sandbox`, `zai_core.state`,
