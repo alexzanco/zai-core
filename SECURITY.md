@@ -28,6 +28,8 @@ What the design guarantees:
 
 - The author runs in a bubblewrap jail. It sees the system files under `/usr`,
   the staged input files, one writable output directory and the broker socket.
+  Its only other writable places are its private HOME and a private `/tmp` and
+  `/dev/shm`.
   With a network class other than `none` it also gets its capture root, which
   holds its private HOME, and the TLS and name resolution files it needs. It does
   not see your project, your state store or your home directory. It cannot
@@ -50,7 +52,7 @@ What the design guarantees:
   list of variables, by name.
 - Files seeded into the author's HOME are there only while a run is in progress,
   but the author can make its own copy of anything it can read. A run that is
-  killed with SIGKILL removes nothing.
+  killed with SIGKILL removes none of them.
 - Network classes are explicit:
   - `none`: no network.
   - `egress`: a private network namespace. nftables rules refuse private,

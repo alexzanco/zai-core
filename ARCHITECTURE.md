@@ -132,6 +132,7 @@ paths can change in any release. A test
 | `zai_core.sandbox.host_proxy` | internal | The only way out of an `allowlist` jail: a tunnel to the listed hosts. |
 | `zai_core.sandbox.turn_probe` | internal | Sees in agy's transcript that the turn is over, so a stalled process can be ended. |
 | `zai_core.sandbox._capture` | private | Bounded capture of the author's stdout and stderr. |
+| `zai_core.sandbox._janitor` | private | Removes the staged copies of a run whose supervisor was killed. |
 | `zai_core.sandbox._reaper` | private | A small process above a pasta-wrapped jail, so that no jail process outlives the run. |
 | `zai_core.sandbox._seeds` | private | Copies seeded logins into the author's HOME for one run and removes them. |
 

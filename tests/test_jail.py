@@ -1,6 +1,8 @@
 import os
 import shutil
+import signal
 import subprocess
+import sys
 import threading
 import time
 from dataclasses import replace
@@ -819,3 +821,186 @@ def test_a_stop_leaves_nothing_the_wrapper_starts_meanwhile() -> None:
             assert left.returncode == 1
         finally:
             subprocess.run(["pkill", "-f", f"^sleep {marker}$"], check=False)
+
+
+_needs_bwrap = pytest.mark.skipif(not shutil.which("bwrap"), reason="needs bwrap")
+_EVERY_CLASS = ("none", "host", "egress", "allowlist")
+
+
+def _class_policy_args(network_class: str) -> dict:
+    """The extra policy fields a network class needs; skips without its tools."""
+    if network_class in ("egress", "allowlist"):
+        if not shutil.which("pasta") or not shutil.which("nft", path="/usr/sbin:/sbin"):
+            pytest.skip("needs pasta and nft")
+    if network_class == "host":
+        return {"allow_host_network": True}
+    if network_class == "allowlist":
+        return {
+            "allowed_hosts": ("api.example.com",),
+            "proxy_port": 45681,
+            "runtime_env": (("HTTPS_PROXY", "http://127.0.0.1:45681"),),
+        }
+    return {}
+
+
+# Tries to create a file and a folder in every directory the author can see.
+# /usr is one read-only bind of the host's; /proc and /sys are the kernel's.
+_WRITABLE_PROBE = r"""
+import os
+for top, folders, _files in os.walk("/"):
+    folders[:] = [f for f in folders
+                  if os.path.join(top, f) not in ("/usr", "/proc", "/sys")]
+    made = os.path.join(top, ".probe")
+    try:
+        os.close(os.open(made, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+    except OSError:
+        continue
+    os.unlink(made)
+    print(top)
+"""
+
+
+@_needs_bwrap
+@pytest.mark.parametrize("network_class", _EVERY_CLASS)
+def test_only_the_output_and_scratch_folders_are_writable(
+    tmp_path: Path, network_class: str
+) -> None:
+    extra = _class_policy_args(network_class)
+    packet = tmp_path / "packet.json"
+    packet.write_text("{}")
+    home = tmp_path / "home"
+    home.mkdir()
+    extra["runtime_env"] = (*extra.get("runtime_env", ()), ("HOME", str(home)))
+    policy = replace(
+        _policy(packet, tmp_path / "output"),
+        network_class=network_class,
+        runtime_rw_binds=(home,),
+        **extra,
+    )
+
+    result = JailRunner().run(
+        ["/usr/bin/python3", "-c", _WRITABLE_PROBE],
+        input_paths=(packet,),
+        policy=policy,
+    )
+
+    assert result.returncode == 0, result.stderr
+    writable = set(result.stdout.split())
+    scratch = {"/tmp", "/dev/shm", "/workspace/output", str(home)}
+    assert scratch <= writable
+    assert {
+        folder
+        for folder in writable - scratch
+        if not folder.startswith(("/tmp/", "/dev/shm/"))
+    } == set()
+
+
+_SUPERVISOR = """
+from pathlib import Path
+from zai_core.sandbox.jail import AgentExecutionPolicy, JailRunner
+packet = Path({packet!r})
+extra = {extra!r}
+policy = AgentExecutionPolicy(
+    (packet,), Path({output!r}), {network_class!r}, frozenset(), 1, 1, 1, 60, **extra
+)
+JailRunner().run(
+    ["/bin/sh", "-c", ": > /workspace/output/started; exec sleep 30"],
+    input_paths=(packet,),
+    policy=policy,
+)
+"""
+
+
+@_needs_bwrap
+@pytest.mark.parametrize("victim", ["supervisor", "process-group"])
+@pytest.mark.parametrize("network_class", _EVERY_CLASS)
+def test_a_killed_supervisor_leaves_no_staged_copy(
+    tmp_path: Path, network_class: str, victim: str
+) -> None:
+    extra = _class_policy_args(network_class)
+    packet = tmp_path / "packet.json"
+    packet.write_text("private")
+    output = tmp_path / "output"
+    temporary = tmp_path / "tmpdir"
+    temporary.mkdir()
+    # Another run's folder: not this supervisor's to remove.
+    other = temporary / "zai-core-jail-other"
+    other.mkdir()
+    code = _SUPERVISOR.format(
+        packet=str(packet),
+        output=str(output),
+        network_class=network_class,
+        extra=extra,
+    )
+    process = subprocess.Popen(
+        [sys.executable, "-c", code],
+        env={**os.environ, "TMPDIR": str(temporary)},
+        start_new_session=True,
+    )
+    try:
+        deadline = time.monotonic() + 30
+        while not (output / "started").exists():
+            assert process.poll() is None, "supervisor exited early"
+            assert time.monotonic() < deadline, "the author never started"
+            time.sleep(0.05)
+        (staged,) = set(temporary.glob("zai-core-jail-*")) - {other}
+        assert (staged / "inputs" / "packet.json").read_text() == "private"
+
+        if victim == "supervisor":
+            process.kill()
+        else:
+            os.killpg(process.pid, signal.SIGKILL)
+        process.wait(timeout=10)
+
+        deadline = time.monotonic() + 10
+        while staged.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not staged.exists()
+        assert other.is_dir()
+    finally:
+        if process.poll() is None:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+
+
+@pytest.mark.parametrize("swap", ["none", "symlink", "new-folder"])
+def test_the_janitor_removes_only_the_folder_it_was_given(
+    tmp_path: Path, swap: str
+) -> None:
+    staged = tmp_path / "zai-core-jail-x"
+    staged.mkdir()
+    (staged / "copy").write_text("private")
+    kept = tmp_path / "kept"
+    kept.mkdir()
+    (kept / "file").write_text("keep")
+    script = Path(jail.__file__).with_name("_janitor.py")
+    janitor = subprocess.Popen(
+        [sys.executable, "-I", "-S", str(script), str(staged)],
+        stdin=subprocess.PIPE,
+    )
+    try:
+        # It holds the folder open once it has identified it.
+        deadline = time.monotonic() + 10
+        held = Path(f"/proc/{janitor.pid}/fd")
+        while not any(os.path.realpath(fd) == str(staged) for fd in held.iterdir()):
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        if swap != "none":
+            staged.rename(tmp_path / "moved")
+            if swap == "symlink":
+                staged.symlink_to(kept)
+            else:
+                staged.mkdir()
+                (staged / "file").write_text("keep")
+
+        janitor.communicate(timeout=10)
+
+        assert (kept / "file").read_text() == "keep"
+        if swap == "none":
+            assert not staged.exists()
+        else:
+            assert (staged / "file").read_text() == "keep"
+            assert (tmp_path / "moved" / "copy").exists()
+    finally:
+        janitor.kill()
+        janitor.wait()
