@@ -116,17 +116,19 @@ def test_setup_says_what_to_move(old_config, tmp_path, capsys) -> None:
     assert old.is_dir()
 
 
-@pytest.mark.parametrize("state", ["new exists", "configured"])
+@pytest.mark.parametrize("state", ["new config", "configured"])
 def test_no_move_is_asked_for_once_the_new_folder_is_used(
     old_config, monkeypatch, state
 ) -> None:
     new, old = old_config
     (old / "config.json").write_text('{"auth": "api-key"}')
-    if state == "new exists":
+    if state == "new config":
         new.mkdir()
+        (new / "config.json").write_text('{"auth": "api-key"}')
     else:
         monkeypatch.setenv("ZAI_CORE_CONFIG_DIR", str(new))
-    assert claude_auth.relay_credential() is None
+        assert claude_auth.relay_credential() is None
+    assert claude_auth.legacy_config_hint() is None
 
 
 @pytest.fixture
