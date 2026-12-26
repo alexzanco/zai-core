@@ -1,12 +1,20 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import sqlite3
 from pathlib import Path
 
 import pytest
 
-from zai_core.state import _ledger, ensure_state_schema
+import schema_subset
+from zai_core.gate import NamedCheck
+from zai_core.state import (
+    StageEvaluationRequest,
+    StageRuntime,
+    _ledger,
+    ensure_state_schema,
+)
 from zai_core.state.fingerprint import gate_definition_fingerprint
 from zai_core.state.migrations import (
     MIGRATION_001,
@@ -114,7 +122,7 @@ def test_v1_migration_is_idempotent() -> None:
     ensure_state_schema(conn)
     ensure_state_schema(conn)
     assert (
-        conn.execute("SELECT MAX(version) FROM zai_schema_version").fetchone()[0] == 5
+        conn.execute("SELECT MAX(version) FROM zai_schema_version").fetchone()[0] == 6
     )
 
 
@@ -203,10 +211,10 @@ def test_v4_store_migrates_to_zai_tables_with_every_row_intact() -> None:
     versions = [
         r[0] for r in conn.execute("SELECT version FROM zai_schema_version ORDER BY 1")
     ]
-    assert versions == [1, 2, 3, 4, 5]
+    assert versions == [1, 2, 3, 4, 5, 6]
     assert [r[0] for r in conn.execute("SELECT version FROM zai_schema_version")] == [
         r[0] for r in before["zanco_schema_version"]
-    ] + [5]
+    ] + [5, 6]
     # Columns added by migrations 003 and 004 survived the rename.
     assert (
         conn.execute("SELECT provenance_json FROM zai_stage_attempts").fetchone()[0]
@@ -279,7 +287,7 @@ def test_v1_store_migrates_through_to_zai_tables() -> None:
     assert conn.execute("SELECT COUNT(*) FROM zai_runs").fetchone()[0] == 2
     assert conn.execute("SELECT COUNT(*) FROM zai_verdicts").fetchone()[0] == 1
     assert (
-        conn.execute("SELECT MAX(version) FROM zai_schema_version").fetchone()[0] == 5
+        conn.execute("SELECT MAX(version) FROM zai_schema_version").fetchone()[0] == 6
     )
 
 
@@ -288,7 +296,7 @@ def test_fresh_store_has_only_zai_objects() -> None:
     conn.row_factory = sqlite3.Row
     ensure_state_schema(conn)
     _assert_fully_renamed(conn)
-    assert max(MIGRATIONS) == 5
+    assert max(MIGRATIONS) == 6
 
 
 def test_rerun_after_005_is_a_no_op() -> None:
@@ -329,3 +337,66 @@ def test_a_failed_005_leaves_the_old_schema_untouched(
     ensure_state_schema(again)
     _assert_fully_renamed(again)
     assert again.execute("SELECT COUNT(*) FROM zai_verdicts").fetchone()[0] == 1
+
+
+# Computed by zai-core 0.12.0 for one deterministic check "present", module "m",
+# stage "emit" and no semantic inputs. Stored verdicts carry values like these.
+_STORED_GATE = "sha256:d6c5eef96ef2c2fae452b02b5a6570bbdeaa360d4f05f023f9d4f7796b36fba6"
+_STORED_INPUT = (
+    "sha256:b3b3b109b0367ad30fbac38ea33c306e893f4b11b694efab946bf791214e09ea"
+)
+
+
+def test_a_verdict_stored_by_an_old_library_is_read_and_reused(tmp_path: Path) -> None:
+    artifact = tmp_path / "a.txt"
+    artifact.write_bytes(_RAW)
+    report = {
+        "contractVersion": "zanco-verdict.v1",
+        "module": "m",
+        "stage": "emit",
+        "runId": "run-1",
+        "attempt": 1,
+        "artifactPath": str(artifact),
+        "artifactHash": _HASH,
+        "createdAt": "2026-01-01T00:00:00+00:00",
+        "verdict": "green",
+        "checks": [
+            {
+                "id": "present",
+                "kind": "deterministic",
+                "status": "pass",
+                "reasons": [],
+                "durationMs": 1,
+            }
+        ],
+    }
+    conn = _v4_store()
+    conn.execute(
+        "UPDATE zanco_verdicts SET report_json = ?,"
+        " gate_definition_fingerprint = ?, semantic_input_fingerprint = ?",
+        (json.dumps(report), _STORED_GATE, _STORED_INPUT),
+    )
+    conn.commit()
+    schema = json.loads(
+        (Path(__file__).parents[1] / "contracts/verdict.schema.json").read_text()
+    )
+
+    def never(*_: object) -> list:
+        raise AssertionError("a stored green must be reused")
+
+    result = StageRuntime(conn).evaluate(
+        StageEvaluationRequest(
+            module="m",
+            workflow="w",
+            run_id="run-1",
+            stage="emit",
+            item_key="__singleton__",
+            artifact_path=artifact,
+            checks=[NamedCheck("present", "deterministic", never)],
+            semantic_inputs={},
+        )
+    )
+
+    assert result.verdict == "green" and result.reused
+    assert result.report["contractVersion"] == "zanco-verdict.v1"
+    schema_subset.check(dict(result.report), schema)

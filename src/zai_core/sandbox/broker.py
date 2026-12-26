@@ -116,10 +116,8 @@ def _deny_non_public_host(hostname: str | None) -> None:
     """Refuse loopback, link-local, and private targets for a brokered fetch.
 
     The broker runs host-side and trusted, so a URL argument is a request for the
-    host to make a connection on the author's behalf. Without this the author can
-    reach anything the host can — a 2026-08-06 rehearsal author enumerated the
-    listening ports and then asked the broker to fetch `http://127.0.0.1:8000/`.
-    Only the invalid `--kind` in its command stopped that from succeeding.
+    host to make a connection on the author's behalf. Without this check the
+    author can reach anything the host can, loopback services included.
 
     The name is resolved and every address must be public (`zai_core.netguard`).
     This refuses early; the connection itself is pinned by the fetcher, which
@@ -194,7 +192,7 @@ class CapabilityBroker:
 
     def _charge_call(self, capability: str) -> None:
         """Authorize a capability request and consume one tool-call budget unit."""
-        if self._calls >= self.policy.max_tool_calls:
+        if self._calls >= self.policy.max_broker_calls:
             raise BrokerDenied("tool-call budget exhausted")
         # Denied requests consume budget too, so capability probing is not free.
         self._calls += 1
@@ -240,7 +238,7 @@ class CapabilityBroker:
     def budget_remaining(self) -> dict[str, int]:
         """Return the author-visible balance after every charged request."""
         return {
-            "calls": max(0, self.policy.max_tool_calls - self._calls),
+            "calls": max(0, self.policy.max_broker_calls - self._calls),
             "bytes": max(0, self.policy.max_cumulative_result_bytes - self._bytes),
         }
 

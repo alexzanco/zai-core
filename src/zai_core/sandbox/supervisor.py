@@ -80,7 +80,7 @@ POLICY_KEYS = frozenset(
         "allow_host_network",
         "engine",
         "fail_closed",
-        "max_tool_calls",
+        "max_broker_calls",
         "max_result_bytes",
         "max_cumulative_result_bytes",
         "max_wall_time_s",
@@ -114,7 +114,8 @@ class SupervisorPolicy:
     credential: CredentialSpec | None = None
     # The folder rw_output must lie under; the packet's folder when None.
     output_root: Path | None = None
-    # One of ENGINES. None falls back to the command's file name (removed at 1.0).
+    # One of ENGINES. "agy" turns on turn-stall detection; a command named agy
+    # is refused without it.
     engine: str | None = None
 
     @property
@@ -135,6 +136,11 @@ class SupervisorPolicy:
             raise SupervisorError(f"invalid sandbox policy: {path}") from exc
         if not isinstance(raw, Mapping):
             raise SupervisorError("sandbox policy must be a JSON object")
+        if "max_tool_calls" in raw:
+            raise SupervisorError(
+                "sandbox policy key max_tool_calls was renamed to max_broker_calls; "
+                "it counts broker calls only"
+            )
         unknown = sorted(set(raw) - POLICY_KEYS)
         if unknown:
             # A misspelt budget (max_wall_time for max_wall_time_s) would
@@ -196,7 +202,7 @@ class SupervisorPolicy:
                     network_class=_network_class(values.get("net")),
                     allowed_hosts=_allowed_hosts(values.get("net")),
                     tool_names=frozenset(_required_strings(values, "capabilities")),
-                    max_tool_calls=_positive_int(values, "max_tool_calls", 12),
+                    max_broker_calls=_positive_int(values, "max_broker_calls", 12),
                     max_result_bytes=_positive_int(values, "max_result_bytes", 8192),
                     max_cumulative_result_bytes=_positive_int(
                         values, "max_cumulative_result_bytes", 32768
@@ -242,6 +248,27 @@ class SupervisorResult:
     refused_hosts: list[str] = field(default_factory=list)
 
 
+# The process exit code of each status. 2 is left to command-line usage errors
+# (argparse), and nothing here collides with zcap's codes.
+_EXIT_CODES = {
+    "ok": 0,
+    "SANDBOX_FAIL_CLOSED": 120,
+    "BROKER_FAILED": 121,
+    "AUTHOR_EXIT_NONZERO": 122,
+    "BUDGET_ABORT": 124,
+    "AUTHOR_TURN_EXIT_STALLED": 125,
+}
+_OTHER_FAILURE_EXIT_CODE = 123
+
+
+def supervisor_exit_code(result: SupervisorResult) -> int:
+    """The exit code a supervisor executable should end with for `result`.
+
+    The JSON envelope with the typed `status` stays the primary signal.
+    """
+    return _EXIT_CODES.get(result.status, _OTHER_FAILURE_EXIT_CODE)
+
+
 BrokerFactory = Callable[[SupervisorPolicy, AgentExecutionPolicy], CapabilityBroker]
 Snapshot = Callable[[Path], None]
 
@@ -266,6 +293,12 @@ def run_supervised(
     if not command:
         raise SupervisorError("sandbox supervisor requires an agent command")
     _check_instance(policy)
+    if policy.engine is None and Path(command[0]).name == "agy":
+        # Running it anyway would leave turn-stall detection off unnoticed.
+        raise SupervisorError(
+            "the command is agy but the sandbox policy has no engine; "
+            'set "engine": "agy" (engine: agy)'
+        )
     credential = _resolve_credential(policy, credential, pass_env)
     _verify_packet(policy)
     runtime_parent = _runtime_parent()
@@ -401,10 +434,7 @@ def _supervise(
         )
         watchdog.start()
         run_options: dict[str, object] = {}
-        engine = policy.engine
-        if engine is None and Path(command[0]).name == "agy":
-            engine = "agy"
-        if capture is not None and "--print" in command and engine == "agy":
+        if capture is not None and "--print" in command and policy.engine == "agy":
             conversation_id = None
             if "--conversation" in command:
                 index = command.index("--conversation")
@@ -445,12 +475,10 @@ def _supervise(
             )
         else:
             # Confinement held and the jailed process ran to completion; a
-            # nonzero code is the *author's* failure, not the sandbox's. Reusing
-            # SANDBOX_FAIL_CLOSED here made the two indistinguishable: on
-            # 2026-08-06 a discovery author that could not reach its model API
-            # exited 1 and was read as a containment refusal, sending the
-            # investigation at the jail for hours. SANDBOX_FAIL_CLOSED now means
-            # only that confinement itself could not be established or kept.
+            # nonzero code is the *author's* failure, not the sandbox's. An
+            # author that cannot reach its model API must not read as a
+            # containment refusal: SANDBOX_FAIL_CLOSED means only that
+            # confinement itself could not be established or kept.
             result = SupervisorResult(
                 "ok" if completed.returncode == 0 else "AUTHOR_EXIT_NONZERO",
                 completed.returncode,
@@ -825,11 +853,10 @@ def _resolve_templates(raw: Mapping[str, object]) -> dict[str, object]:
 def _network_class(net: object) -> str:
     """Resolve a policy's `net` field to a jail network class.
 
-    `net: true` grants outbound connectivity only. It used to mean the host's own
-    network namespace, which also handed the author every service on host
-    loopback; a policy asking for "network" is asking to reach the internet, not
-    to reach the host. Sharing the host namespace is still available, but a
-    policy must now name it outright.
+    `net: true` grants outbound connectivity only. A policy asking for "network"
+    is asking to reach the internet, not the host: the host's network namespace
+    would also hand the author every service on host loopback. Sharing it is
+    still available, but a policy must name it outright.
 
     `net: {"allow": ["api.example.com", "*.example.com"]}` grants those hosts only.
     """
@@ -949,17 +976,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         signal.signal(signal.SIGTERM, previous_term)
         signal.signal(signal.SIGINT, previous_int)
     print(json.dumps(result.__dict__, separators=(",", ":")))
-    return (
-        0
-        if result.status == "ok"
-        else 124
-        if result.status == "BUDGET_ABORT"
-        else 3
-        if result.status == "BROKER_FAILED"
-        else 125
-        if result.status == "AUTHOR_TURN_EXIT_STALLED"
-        else 2
-    )
+    return supervisor_exit_code(result)
 
 
 if __name__ == "__main__":

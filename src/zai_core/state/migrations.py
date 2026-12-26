@@ -278,6 +278,46 @@ INSERT INTO zai_schema_version (version, applied_at)
 COMMIT;
 """
 
+# Migration 006 adds the tables of the light `run`/`check` front door: every
+# draft's exact bytes, the cached judge and human decisions, and the state of
+# each save destination. It only adds tables.
+MIGRATION_006 = """
+BEGIN;
+CREATE TABLE zai_drafts (
+    id           INTEGER PRIMARY KEY,
+    run_id       TEXT    NOT NULL,
+    key          TEXT    NOT NULL,
+    round        INTEGER NOT NULL CHECK (round >= 1),
+    content_hash TEXT    NOT NULL,
+    data         BLOB    NOT NULL,
+    created_at   TEXT    NOT NULL,
+    UNIQUE (run_id, round)
+);
+CREATE INDEX zai_drafts_key ON zai_drafts (key, content_hash);
+CREATE TABLE zai_decisions (
+    id           INTEGER PRIMARY KEY,
+    run_id       TEXT    NOT NULL,
+    content_hash TEXT    NOT NULL,
+    judge        TEXT    NOT NULL,
+    status       TEXT    NOT NULL CHECK (status IN ('pass','fail')),
+    reasons_json TEXT    NOT NULL,
+    created_at   TEXT    NOT NULL
+);
+CREATE INDEX zai_decisions_lookup ON zai_decisions (run_id, content_hash);
+CREATE TABLE zai_saves (
+    run_id       TEXT NOT NULL,
+    target       TEXT NOT NULL,
+    before_state TEXT NOT NULL,
+    parent       TEXT NOT NULL,
+    saved_hash   TEXT,
+    saved_at     TEXT,
+    PRIMARY KEY (run_id, target)
+);
+INSERT INTO zai_schema_version (version, applied_at)
+    VALUES (6, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'));
+COMMIT;
+"""
+
 # Another process may be migrating a large store when this one arrives.
 _MIGRATION_WAIT_MS = 30_000
 
@@ -287,6 +327,7 @@ MIGRATIONS = {
     3: MIGRATION_003,
     4: MIGRATION_004,
     5: MIGRATION_005,
+    6: MIGRATION_006,
 }
 
 

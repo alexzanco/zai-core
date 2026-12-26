@@ -37,7 +37,7 @@ def _policy(tmp_path: Path) -> AgentExecutionPolicy:
         output_path=tmp_path / "output",
         network_class="none",
         tool_names=frozenset({"source.search"}),
-        max_tool_calls=3,
+        max_broker_calls=3,
         max_result_bytes=256,
         max_cumulative_result_bytes=512,
         max_wall_time_s=10,

@@ -37,7 +37,7 @@ def _broker(
         output_path=tmp_path / "output",
         network_class="none",
         tool_names=frozenset(capabilities),
-        max_tool_calls=10,
+        max_broker_calls=10,
         max_result_bytes=4096,
         max_cumulative_result_bytes=8192,
         max_wall_time_s=10,

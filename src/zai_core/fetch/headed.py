@@ -1,4 +1,4 @@
-"""Headed-Chrome fallback for bot walls (issue #6). Off unless a caller opts in.
+"""Headed-Chrome fallback for bot walls. Off unless a caller opts in.
 
 DataDome answers headless Chromium with 403 whatever its User-Agent says. Real
 Chrome, headed, can get the same 403 on its first response, after which the
@@ -33,6 +33,7 @@ import contextlib
 import fcntl
 import os
 import select
+import shlex
 import shutil
 import subprocess
 import sys
@@ -43,7 +44,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from zai_core._env import getenv
 from zai_core.errors import IoError, ValidationError
 from zai_core.fetch.browser_proxy import BrowserProxy
 from zai_core.fetch.deadline import guarded_browser
@@ -106,17 +106,30 @@ def is_walled(status_code: int, html: str) -> bool:
 
 
 def default_profile_dir() -> Path:
-    configured = getenv(_PROFILE_ENV)
+    configured = os.environ.get(_PROFILE_ENV)
     if configured:
         return Path(configured).expanduser()
-    state = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
-    profile = Path(state) / "zai-core" / "chrome-profile"
-    legacy = Path(state) / "zanco" / "chrome-profile"
-    # Deprecated (removed at 1.0): keep a pre-0.8 profile, which holds the
-    # operator's solved-captcha cookies, when no new one exists yet.
-    if not profile.exists() and legacy.exists():
-        return legacy
-    return profile
+    return _state_dir() / "zai-core" / "chrome-profile"
+
+
+def _state_dir() -> Path:
+    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
+
+
+def _refuse_to_drop_old_profile() -> None:
+    """The pre-0.8 profile holds solved-captcha cookies: ask for it to be moved."""
+    if os.environ.get(_PROFILE_ENV):
+        return
+    new, old = default_profile_dir(), _state_dir() / "zanco" / "chrome-profile"
+    if new.exists() or not old.exists():
+        return
+    raise IoError(
+        "headed-profile-moved",
+        f"zai-core no longer reads the browser profile {old}. Move it with "
+        f"`mkdir -p {shlex.quote(str(new.parent))} && "
+        f"mv {shlex.quote(str(old))} {shlex.quote(str(new))}`, "
+        "or delete it to start with an empty one.",
+    )
 
 
 def _normalise_host(host: str) -> str:
@@ -401,6 +414,8 @@ def render_headed(
         raise _unavailable_error(str(exc)) from exc
 
     human_seconds = policy.human_captcha_seconds
+    if policy.profile_dir is None:
+        _refuse_to_drop_old_profile()
     profile = policy.profile_dir or default_profile_dir()
     if max_bytes is None:
         max_bytes = FETCH_MAX_BYTES

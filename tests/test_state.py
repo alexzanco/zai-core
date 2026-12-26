@@ -7,11 +7,9 @@ import sqlite3
 import pytest
 
 from zai_core.errors import GateRefusedError, ValidationError
-from zai_core.state import (
-    StageRuntime,
-    VerdictRecord,
+from zai_core.state import StageRuntime, VerdictRecord, ensure_state_schema
+from zai_core.state._ledger import (
     commit_guard,
-    ensure_state_schema,
     finish_attempt,
     finish_run,
     latest_verdict,
@@ -39,7 +37,7 @@ def test_schema_is_idempotent_and_independent_of_user_version() -> None:
     conn.execute("PRAGMA user_version = 17")
     ensure_state_schema(conn)
     version = conn.execute("SELECT MAX(version) FROM zai_schema_version").fetchone()[0]
-    assert version == 5
+    assert version == 6
     assert conn.execute("PRAGMA user_version").fetchone()[0] == 17
 
 
@@ -423,7 +421,7 @@ def test_commit_guard_refuses_a_superseded_green(tmp_path) -> None:
 
 
 def test_stage_instance_requires_an_existing_run() -> None:
-    from zai_core.state import stage_instance_id
+    from zai_core.state._ledger import stage_instance_id
 
     with pytest.raises(ValidationError) as exc:
         stage_instance_id(_conn(), run_id="missing", stage="curate")
@@ -436,28 +434,6 @@ def test_open_run_refuses_a_foreign_module_reusing_a_run_id() -> None:
     with pytest.raises(ValidationError) as exc:
         open_run(conn, run_id="run-1", module="second", workflow="workflow")
     assert exc.value.code == "run-identity-mismatch"
-
-
-def test_raw_helper_emits_a_deprecation_warning() -> None:
-    conn = _conn()
-    open_run(conn, run_id="run-1", module="test", workflow="test")
-    with pytest.warns(DeprecationWarning):
-        start_attempt(conn, run_id="run-1", stage="curate", attempt=1)
-
-
-def test_deprecation_shims_delegate_to_the_ledger() -> None:
-    import zai_core.state
-    from zai_core.state import _ledger
-
-    assert zai_core.state.start_attempt.__wrapped__ is _ledger.start_attempt
-    assert zai_core.state.finish_attempt.__wrapped__ is _ledger.finish_attempt
-    assert (
-        zai_core.state.recover_interrupted_attempts.__wrapped__
-        is _ledger.recover_interrupted_attempts
-    )
-    assert zai_core.state.record_artifact.__wrapped__ is _ledger.record_artifact
-    assert zai_core.state.latest_verdict.__wrapped__ is _ledger.latest_verdict
-    assert zai_core.state.record_verdict.__wrapped__ is _ledger.record_verdict
 
 
 def _record(conn, verdict: str, created_at: str, **kwargs) -> None:

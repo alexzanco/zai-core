@@ -1,4 +1,7 @@
-"""Declared zcap capability for standalone source fetching."""
+"""Declared zcap capability for standalone source fetching.
+
+Experimental: may change in a minor release.
+"""
 
 from __future__ import annotations
 
@@ -7,15 +10,27 @@ from dataclasses import asdict
 from pathlib import Path
 
 from pydantic import BaseModel, Field
-from zcap import Capability, OperationOutcome
-from zcap.errors import ConfigError, VendorError, ZcapError
-from zcap.runtime import CapabilityConfiguration
 
+from zai_core._extras import require_extra
 from zai_core.errors import FetchQualityError, IoError, ValidationError
+
+# Each import fails with the name of the extra that is missing.
 from zai_core.fetch import HeadedFetch, fetch_url
-from zai_core.site import discover_site, inspect_site
-from zai_core.zfetch.config import ZfetchConfig
-from zai_core.zfetch.store import get_by_url, get_source, list_sources, store_result
+
+require_extra("cli", ("zcap",))
+
+from zcap import Capability, OperationOutcome  # noqa: E402
+from zcap.errors import ConfigError, VendorError, ZcapError  # noqa: E402
+from zcap.runtime import CapabilityConfiguration  # noqa: E402
+
+from zai_core.site import discover_site, inspect_site  # noqa: E402
+from zai_core.zfetch.config import ZfetchConfig  # noqa: E402
+from zai_core.zfetch.store import (  # noqa: E402
+    get_by_url,
+    get_source,
+    list_sources,
+    store_result,
+)
 
 zfetch = Capability(
     "zfetch",

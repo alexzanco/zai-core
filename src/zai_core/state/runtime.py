@@ -43,7 +43,7 @@ EvaluationMode = Literal["authoritative", "feedback"]
 def _declared_inputs(
     semantic_inputs: Mapping[str, str] | None, stage: str
 ) -> Mapping[str, str]:
-    """Refuse a silent empty evaluation identity (REV-P1-016).
+    """Refuse a silent empty evaluation identity.
 
     A verdict is reused for unchanged bytes and identical inputs. When the
     inputs a check reads are left undeclared, a changed upstream fact reuses the
@@ -103,13 +103,16 @@ class StageEvaluationRequest:
     force: bool = False
     mode: EvaluationMode = "authoritative"
     input_projection_revision: str = "v1"
-    # Optional experiment provenance stored with the attempt (0.7.0): string
+    # Optional experiment provenance stored with the attempt: string
     # keys and values such as orchestratorRunId, authorModel, authorPromptSha256,
     # codeSha, codeDirty, operatorMinutes. Build it with zai_core.provenance.collect.
     provenance: Mapping[str, str] | None = None
     # Optional limit on authoritative attempts for this item and stage, counted
     # across all of the module's runs since the item's last commit.
     max_item_attempts: int | None = None
+    # The artifact's bytes, when the caller already holds them. They are used
+    # as they are and `artifact_path` only labels them: nothing is read.
+    artifact_bytes: bytes | None = None
 
 
 @dataclass(frozen=True)
@@ -127,6 +130,8 @@ class StageCommitRequest:
     # (ctx facts, upstream rows, judge docs). Pass {} to declare there are none.
     semantic_inputs: Mapping[str, str] | None = None
     input_projection_revision: str = "v1"
+    # As in `StageEvaluationRequest`: these bytes instead of the file.
+    artifact_bytes: bytes | None = None
 
 
 @dataclass(frozen=True)
@@ -209,9 +214,9 @@ class StageRuntime:
         kinds = None if request.mode == "authoritative" else {"deterministic"}
         try:
             # Import lazily because runtime -> gate -> state is a real cycle.
-            from zai_core.gate import run_gate
+            from zai_core.gate import _run_gate
 
-            verdict, report = run_gate(
+            verdict, report = _run_gate(
                 self._conn,
                 module=request.module,
                 stage=request.stage,
@@ -226,6 +231,7 @@ class StageRuntime:
                 semantic_inputs=inputs,
                 input_projection_revision=request.input_projection_revision,
                 _before_record=self._begin_recording,
+                artifact_bytes=request.artifact_bytes,
             )
             self._begin_recording()
             finish_attempt(
@@ -266,6 +272,7 @@ class StageRuntime:
             gate_definition_fingerprint=definition,
             semantic_input_fingerprint=semantic_input_fingerprint(inputs),
             domain_write=request.domain_write,
+            artifact_bytes=request.artifact_bytes,
         )
 
     def report(
@@ -680,12 +687,14 @@ class StageRuntime:
     def _has_reusable_verdict(self, request: StageEvaluationRequest) -> bool:
         if request.force:
             return False
-        try:
-            raw = read_artifact_bytes(request.artifact_path)
-        except FileNotFoundError:
-            raw = b""
-        except OSError:
-            return False
+        raw = request.artifact_bytes
+        if raw is None:
+            try:
+                raw = read_artifact_bytes(request.artifact_path)
+            except FileNotFoundError:
+                raw = b""
+            except OSError:
+                return False
         existing = latest_verdict(
             self._conn,
             request.stage,

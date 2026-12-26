@@ -95,11 +95,11 @@ def html_read_in_full(html: str, word_count: int) -> bool:
 
     The word floors exist to catch a page the extractor could not read: a
     client-rendered shell, or a 500 KB site builder page whose text is in
-    images. A 2 KB hand-written contact page with fifteen words -- a parish
+    images. But a 2 KB hand-written contact page with fifteen words -- a parish
     site's `kontakt.html` naming the priest, the address and a phone number --
-    was read completely, and rejecting it as thin threw away the best evidence
-    the site had. A small document with no script element has nowhere left
-    for text to be; a shell is small too, but it always carries the script
+    is read completely, and rejecting it as thin would throw away the best
+    evidence the site has. A small document with no script element has nowhere
+    left for text to be; a shell is small too, but it always carries the script
     that would have filled it.
     """
     return (
@@ -123,11 +123,11 @@ _CONTACT_FACT = re.compile(
 def text_carries_contact(text: str | None) -> bool:
     """True when a short extraction is a contact block, read in full.
 
-    one small business site serves its Impressum on a Jimdo page of 300 visible
-    words, nearly all navigation. The extractor kept exactly the 19 that
-    matter -- name, street, "10367 Berlin", email, phone -- and the thin floor
-    threw them away, so every curation found no address (2026-12-13). Size
-    and scripts cannot tell that page from a shell; the text itself can.
+    A site builder's Impressum page can be a few hundred visible words, nearly
+    all navigation, from which the extractor keeps only the few that matter:
+    name, street, postcode and town, email, phone. A thin floor would throw
+    them away. Size and scripts cannot tell that page from a shell; the text
+    itself can.
     """
     return bool(text) and _CONTACT_FACT.search(text) is not None
 

@@ -12,17 +12,7 @@ import sys
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-
-def getenv(name: str) -> str | None:
-    """New ZAI_CORE_* name, then the deprecated ZANCO_* one (removed at 1.0).
-
-    This file runs standalone inside the jail with no zai_core on the path, so it
-    carries its own copy of zai_core._env.getenv.
-    """
-    return os.environ.get(name) or os.environ.get("ZANCO_" + name[len("ZAI_CORE_") :])
-
-
-# Image generation plus read-back can take minutes (observed in a live run).
+# Image generation plus read-back can take minutes.
 BROKER_CLIENT_TIMEOUT_S = 300
 
 
@@ -39,7 +29,9 @@ def _read_exact(connection: socket.socket, size: int) -> bytes:
 
 def _call(socket_path: str, request: Mapping[str, object]) -> dict[str, Any]:
     payload = json.dumps(request, separators=(",", ":")).encode("utf-8")
-    timeout_s = float(getenv("ZAI_CORE_BROKER_TIMEOUT_S") or BROKER_CLIENT_TIMEOUT_S)
+    timeout_s = float(
+        os.environ.get("ZAI_CORE_BROKER_TIMEOUT_S") or BROKER_CLIENT_TIMEOUT_S
+    )
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
             connection.settimeout(timeout_s)
@@ -99,7 +91,7 @@ def _parser(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    socket_path = getenv("ZAI_CORE_BROKER_SOCKET")
+    socket_path = os.environ.get("ZAI_CORE_BROKER_SOCKET")
     if not socket_path:
         print("ZAI_CORE_BROKER_SOCKET is required", file=sys.stderr)
         return 2

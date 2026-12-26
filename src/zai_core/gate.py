@@ -15,7 +15,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from zai_core.adapters import ADAPTERS
 from zai_core.errors import IoError, ValidationError
 from zai_core.state._ledger import (
     latest_verdict,
@@ -106,6 +105,7 @@ def judge_check(
     hash, provider, model, effort and samples, which `NamedCheck` takes over, so
     a stored verdict is not reused after any of them changes.
     """
+    from zai_core.adapters import ADAPTERS
     from zai_core.rubric import Rubric, load_rubric
 
     if not isinstance(rubric, Rubric):
@@ -125,7 +125,7 @@ def _judge_check(rubric: Rubric, upstream_docs_fn: UpstreamDocsFn | None) -> Che
         _WORKDIR_PREFIX,
         _judge_base,
         _remove_old_workdirs,
-        run_judge,
+        _run_judge,
     )
 
     def prepare(ctx: dict[str, object]) -> Callable[[], object]:
@@ -159,7 +159,7 @@ def _judge_check(rubric: Rubric, upstream_docs_fn: UpstreamDocsFn | None) -> Che
                 )
                 / rubric.id
             )
-            return run_judge(
+            return _run_judge(
                 rubric,
                 artifact_path,
                 upstream,
@@ -193,6 +193,7 @@ def judge_named_check(
     check_id: str | None = None,
 ) -> NamedCheck:
     """Build a fully fingerprinted LLM check from one earned rubric."""
+    from zai_core.adapters import ADAPTERS
     from zai_core.rubric import load_rubric
 
     rubric = load_rubric(rubric_path)
@@ -253,7 +254,7 @@ def _validate_reasons(reasons: object) -> list[Reason]:
     return result
 
 
-def run_gate(
+def _run_gate(
     conn: sqlite3.Connection,
     *,
     module: str,
@@ -269,6 +270,7 @@ def run_gate(
     semantic_inputs: Mapping[str, str] | None = None,
     input_projection_revision: str = "v1",
     _before_record: Callable[[], None] = lambda: None,
+    artifact_bytes: bytes | None = None,
 ) -> tuple[str, dict[str, object]]:
     """Run the checks on one artifact and persist a zai-verdict.v1 report.
 
@@ -289,7 +291,9 @@ def run_gate(
     full_scope = kinds is None
     path = Path(artifact_path)
     try:
-        raw = read_artifact_bytes(path)
+        raw = artifact_bytes
+        if raw is None:
+            raw = read_artifact_bytes(path)
         artifact_exists = True
     except FileNotFoundError:
         # Module stage registries include an artifact-presence check. Treat the
@@ -520,5 +524,4 @@ __all__ = [
     "NamedCheck",
     "judge_check",
     "judge_named_check",
-    "run_gate",
 ]

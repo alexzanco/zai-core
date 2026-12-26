@@ -72,10 +72,10 @@ allowed set (a misspelt budget would otherwise fall back to its default):
 | `packet_sha256` | no | `sha256:<hex>` the packet must match. |
 | `net` | no | `false`/absent = `none`, `true` = `egress`, `{"allow": ["host", "*.domain"]}` = [`allowlist`](#named-hosts-only-posture-network_class-allowlist), or a class name (`none`, `egress`, `host`). |
 | `allow_host_network` | no | Default `false`; `net: "host"` is refused without a literal `true`. |
-| `engine` | no | `agy`, `claude` or `other`. `agy` turns on turn-stall detection for `--print` runs. Without it the command's file name decides (deprecated). |
+| `engine` | no | `agy`, `claude` or `other`. `agy` turns on turn-stall detection for `--print` runs. A command named `agy` is refused without this key. |
 | `fail_closed` | no | Default `true`; only a literal `false` relaxes it. |
 | `credential` | no | `{"kind": "anthropic-api-key" \| "claude-setup-token", "path": "<host file>"}`: relay this host credential instead of passing it into the jail; see [Credential relay](#credential-relay). Needs `net: true` or an allowlist. `zai-core-sandbox run --credential KIND:PATH` supplies the same value. |
-| `max_tool_calls` | no | Default 12. |
+| `max_broker_calls` | no | Default 12. |
 | `max_result_bytes` | no | Default 8192. |
 | `max_cumulative_result_bytes` | no | Default 32768. |
 | `max_wall_time_s` | no | Default 300. |
@@ -94,13 +94,17 @@ An author's output path is never `/`, a system folder (`/boot`, `/dev`, `/etc`,
 folder in the home (`.ssh`, `.gnupg`, `.config`, `.aws`, `.claude`, `.gemini`,
 the keyring), or the root of a git work tree.
 
+`max_broker_calls` counts the author's calls to the broker, not the tool calls of
+the author's own CLI. The old key `max_tool_calls` is refused.
+
 A policy or capture root that is refused makes `zai-core-sandbox` print a
-`SANDBOX_FAIL_CLOSED` status and exit 2.
+`SANDBOX_FAIL_CLOSED` status and exit 120. All exit codes are in
+[PUBLIC-API.md](../PUBLIC-API.md#exit-codes).
 
 Files seeded with `--seed-file` (and the copies agy makes of its login) are in
 the capture root only while a run is in progress. The host remembers their
 sources in the runtime folder, outside every jail, and copies them in again when
-the root is reused. A run that is itself killed with SIGKILL removes nothing.
+the root is reused. A run that is itself killed with SIGKILL removes none of them.
 
 `rw_output` itself must not be a symlink. The supervisor keeps broker sockets in
 `zai-core` under the user runtime directory, or in `/tmp/zai-core-<uid>` without
@@ -115,6 +119,22 @@ group, so killing that group ends it too. An `egress` jail runs below a small
 reaper process, so it also ends when pasta dies alone, only the supervisor is
 killed, or the group gets a SIGTERM. The runner keeps the last 32 MiB of
 each of stdout and stderr and marks a cut stream on its first line.
+
+The jail's copies of the inputs and of the stdin file are in a
+`zai-core-jail-*` folder in the host's temporary folder. A small janitor
+process, in a session of its own, removes it when the supervisor is killed,
+SIGKILL to the whole process group included. The folder stays when the janitor
+is killed too (for example when a whole cgroup or container is killed, or by the
+out-of-memory killer), or when the machine loses power. If the supervisor dies
+in the instant before the janitor starts, an empty folder stays. A process that
+the caller forked without `exec` during a run delays the removal until it exits.
+
+## What the author can write
+
+The output folder, the `runtime_rw_binds` (the capture root with the private
+HOME), and two private scratch places that end with the run: `/tmp` and
+`/dev/shm`. Devices such as `/dev/null` work. The rest of the jail is read-only,
+`/`, `/etc`, `/dev` and `/workspace` included.
 
 ## Strict posture: `network_class: none`
 
@@ -146,11 +166,11 @@ cannot change the table. Missing pasta or nft is a `PolicyError` before launch,
 never a fallback to the host namespace.
 
 Judges use this posture too: `zai_core.judge` runs every judge jail, `claude`
-and `antigravity` alike, with `network_class: egress` (REV-P1-009; it was
-`host` before). A judge needs DNS and HTTPS to its vendor's API and nothing
-on the host: `claude` talks to `api.anthropic.com`, and agy authenticates from
-the token file seeded into its private HOME and talks to Google's public
-endpoints, with no loopback auth helper and no session bus.
+and `antigravity` alike, with `network_class: egress`. A judge needs DNS and
+HTTPS to its vendor's API and nothing on the host: `claude` talks to
+`api.anthropic.com`, and agy authenticates from the token file seeded into its
+private HOME and talks to Google's public endpoints, with no loopback auth
+helper and no session bus.
 
 Residual risk, by design: the author reaches **any public internet host**. An
 author that holds its model credential directly (passed by env or seeded into

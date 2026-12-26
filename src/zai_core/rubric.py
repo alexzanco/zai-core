@@ -9,12 +9,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from zai_core.errors import IoError, ValidationError
-from zai_core.gate_governance import EARNED_BY_PATTERN
 
-# `zanco-rubric.v1` is the pre-0.8 spelling; accepted on read, deprecated, and
-# removed at 1.0. New rubrics should write `zai-rubric.v1`.
-RUBRIC_CONTRACT_VERSIONS = frozenset({"zai-rubric.v1", "zanco-rubric.v1"})
+RUBRIC_CONTRACT_VERSION = "zai-rubric.v1"
 
+# The shape of a rubric's `earnedBy` and of a check's `earned_by`.
+EARNED_BY_PATTERN = re.compile(
+    r"^(?:[^#\s]+/)?DECISIONS\.md#\d{4}-\d{2}-\d{2}(?:-[a-z0-9-]+)?$"
+)
 _REQUIRED = {
     "contractVersion",
     "id",
@@ -59,7 +60,7 @@ class Rubric:
     advisory_codes: tuple[str, ...] = ()
     samples: int = 1
     # How sampled findings merge: "all" keeps findings every sample shares
-    # (issue 081: a lone reader cannot block); "any" keeps every sample's
+    # (a lone reader cannot block); "any" keeps every sample's
     # findings, so one reader's blocking finding blocks.
     sample_rule: str = "all"
     # Opt-in to a judge engine that cannot be run without tools and network
@@ -139,11 +140,12 @@ def load_rubric(path: str | Path) -> Rubric:
         if extra:
             detail.append(f"unknown {', '.join(sorted(extra))}")
         raise ValidationError("invalid-rubric", "; ".join(detail))
-    if values["contractVersion"] not in RUBRIC_CONTRACT_VERSIONS:
+    if values["contractVersion"] != RUBRIC_CONTRACT_VERSION:
         raise ValidationError(
             "invalid-rubric-version",
-            "contractVersion must be zai-rubric.v1.",
-            valid_values=["zai-rubric.v1"],
+            f"contractVersion must be {RUBRIC_CONTRACT_VERSION}, "
+            f"not {values['contractVersion']!r}.",
+            valid_values=[RUBRIC_CONTRACT_VERSION],
         )
     rubric_id = values["id"]
     if not isinstance(rubric_id, str) or not _ID_RE.fullmatch(rubric_id):
@@ -258,4 +260,4 @@ def load_rubric(path: str | Path) -> Rubric:
     )
 
 
-__all__ = ["Rubric", "load_rubric"]
+__all__ = ["EARNED_BY_PATTERN", "Rubric", "load_rubric"]

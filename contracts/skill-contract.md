@@ -75,7 +75,7 @@ deferred, rule 9). Utility skills (not tied to a stage) omit them.
    voids the verdict; the agent can invoke a gate but can never launder
    one. Completion is judged by the gate, not claimed by the agent: a
    session that ends early or does nothing simply yields a red, and the
-   next fresh iteration finds the verdicts via `gate report` and enters
+   next iteration finds the verdicts via `gate report` and enters
    revise mode automatically. The skill **never commits** — commit verbs
    belong to the workflow's deterministic nodes, and the CLI refuses
    without a green verdict anyway.
@@ -87,7 +87,7 @@ deferred, rule 9). Utility skills (not tied to a stage) omit them.
    (the full history is provided exactly so A stays fixed while B gets
    fixed). Reason codes, not prose, are the work list.
 
-## Style (extracted from `blog-brief`, the house's best skill)
+## Style
 
 - **Tagged sections** structure the body: `<what-to-do>` first, then named
   discipline sections (`<scope-discipline>`, `<splitting-rules>`, …).
@@ -106,6 +106,7 @@ deferred, rule 9). Utility skills (not tied to a stage) omit them.
 A skill starts life interactive, where the domain shape gets discovered.
 When it stabilizes — same sequence every time, gate defined, "would run at
 3am on 50 inputs" — the workflow stage points at the *same file* and adds
-the loop node (`until_bash` = the gate command, `fresh_context: true`,
-bounded iterations). Nothing is rewritten; the mode-by-inspection rule (2)
+the loop node (`until_bash` = the gate command, a chosen `context` for the
+author node, bounded iterations; see the
+[playbook](../PLAYBOOK.md#fresh-session-or-context-same)). Nothing is rewritten; the mode-by-inspection rule (2)
 is what makes this promotion a wiring change instead of a port.

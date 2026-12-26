@@ -21,10 +21,11 @@ from zai_core import judge
 from zai_core import rubric as rubric_module
 from zai_core.adapters import ADAPTERS
 from zai_core.errors import ValidationError
-from zai_core.gate import NamedCheck, run_gate
+from zai_core.gate import NamedCheck, _run_gate
 from zai_core.gate_governance import EARNED_BY_PATTERN
-from zai_core.judge import JudgeOutcome, run_judge
-from zai_core.state import ensure_state_schema, open_run
+from zai_core.judge import JudgeOutcome, _run_judge
+from zai_core.state import ensure_state_schema
+from zai_core.state._ledger import open_run
 
 ROOT = Path(__file__).parents[1]
 CONTRACTS = ROOT / "contracts"
@@ -48,7 +49,7 @@ def _gate_report(tmp_path: Path, outcome: JudgeOutcome) -> dict[str, object]:
     tmp_path.mkdir(parents=True, exist_ok=True)
     artifact = tmp_path / "gated-artifact.md"
     artifact.write_text("draft")
-    _verdict, report = run_gate(
+    _verdict, report = _run_gate(
         _conn(),
         module="test-module",
         stage="draft",
@@ -88,7 +89,7 @@ def _scenarios(tmp_path: Path, monkeypatch) -> dict[str, JudgeOutcome]:
     def run(name, rubric, results, adapter_cls=FakeAdapter, adapter_id="fake"):
         adapter = adapter_cls(results)
         adapter.id = adapter_id
-        return run_judge(
+        return _run_judge(
             rubric, artifact, [], tmp_path / name, {rubric.provider: adapter}
         )
 
@@ -115,7 +116,7 @@ def _scenarios(tmp_path: Path, monkeypatch) -> dict[str, JudgeOutcome]:
             _UnsafeAdapter,
         ),
         "unsafe-refused": run("unsafe-refused", base, [PASS], _UnsafeAdapter),
-        "missing-adapter": run_judge(
+        "missing-adapter": _run_judge(
             replace(base, provider="absent"), artifact, [], tmp_path / "m", {}
         ),
         "engine-error": run("engine-error", base, [("error", None), ("error", None)]),

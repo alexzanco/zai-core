@@ -1,28 +1,211 @@
 # Supported Python interface
 
-This document defines the supported pre-v1 import surface of `zai-core` 0.9.x. The
-surface is versioned with the package: compatible additions may land in 0.9.x;
-removals or incompatible changes require a deprecation period and a minor
-version change before v1. After v1, incompatible changes require a major version.
+This document defines the supported interface of `zai-core` 0.13.
 
-## Install and extras (0.9.0)
+## Stability
 
-`pip install zai-core-python` installs only the light core: `httpx`, `pydantic` and
-`zcap-python` (`>=0.7,<1`). `import zai_core`, `zai_core.sandbox`,
-`zai_core.state`, `zai_core.gate`, `zai_core.judge` and `zai_core.netguard`
-import none of the heavy packages below.
+**Stable.** Before 1.0 these change incompatibly only in a new minor version
+(0.x), and the changelog lists each change with its replacement. From 1.0 on they
+change incompatibly only in a new major version:
+
+- the names listed under [Names](#names), except in experimental modules, and
+  the behaviour this document describes for them;
+- the `zai-core`, `zai-core-sandbox` and `stage` commands and the
+  [exit codes](#exit-codes);
+- the sandbox policy file and the other formats in [contracts/](contracts/);
+- the state store: a newer library upgrades an older store in place.
+
+A minor release may add names, optional parameters, fields and error codes. A
+stable name is deprecated with a `DeprecationWarning` before a later version
+removes it, from 1.0 on only a major one.
+
+Two changes may come in a minor release, and the changelog says so: a security
+fix may refuse something that was accepted before, and a change to how the judge
+reaches a verdict makes each open item be judged again once.
+
+**Experimental.** May change in a minor release: see
+[Experimental](#experimental).
+
+**Private.** Everything else: a name or module that starts with `_`, a module
+that is not listed under Names, a name that is not listed under its module, and
+the framework's SQL. Private things may change in any release.
+
+## Install and extras
+
+`pip install zai-core-python` installs only the light core: `httpx` and
+`pydantic`. `import zai_core`, `zai_core.sandbox`, `zai_core.state`,
+`zai_core.gate`, `zai_core.judge` and `zai_core.netguard` need nothing else.
+`import zai_core` itself loads neither zcap, the jail nor a model adapter.
 
 | Extra | Needed by | Installs |
 |---|---|---|
+| `cli` | `zai_core.cli`, the `zfetch` script | `zcap-python` (`>=0.7,<1`) |
 | `fetch` | `zai_core.fetch`, `zai_core.site`, `zai_core.zfetch`, the `zfetch` script | `playwright`, `playwright-stealth`, `markitdown`, `pdfminer.six`, `pdfplumber`, `readability-lxml`, `selectolax`, `py3langid` |
 | `sandbox` | `zai_core.sandbox` | nothing: the jail needs only the standard library plus the system tools `bwrap`, `passt` and `nft`. The extra is declared empty so `zai-core-python[fetch,sandbox]` is a stable spec. |
 
-Importing `zai_core.fetch` or `zai_core.site` without the `fetch` extra raises
-`ImportError` that names `pip install 'zai-core-python[fetch]'`. A consumer that used
-fetch before 0.9.0 changes its dependency to `zai-core-python[fetch]` (add `sandbox`
-if it uses the jail).
+Importing `zai_core.fetch` or `zai_core.site` without the `fetch` extra, or
+`zai_core.cli` without the `cli` extra, raises `ImportError` that names the
+`pip install` command.
 
-## Stable modules
+## Names
+
+Import these from the module in the heading. A module gives exactly its listed
+names.
+
+### `zai_core`
+
+`ADAPTERS`, `Attempt`, `CallbackTarget`, `Draft`, `FetchQualityError`,
+`FileTarget`, `IoError`, `Reason`, `Result`, `SqliteTarget`, `ValidationError`,
+`Verdict`, `ZaiCoreError`, `approve`, `check`, `command`, `human`,
+`judge_check`, `judge_named_check`, `load_rubric`, `reject`, `run`
+
+### `zai_core.adapters`
+
+`ADAPTERS`, `AdapterPrereqs`, `AntigravityAdapter`, `ClaudeCliAdapter`,
+`EngineAdapter`, `EngineRequest`, `EngineResult`
+
+### `zai_core.atomic`
+
+`write_bytes_atomic`, `write_text_atomic`
+
+### `zai_core.checks` (experimental)
+
+`links_reachable`, `numbers_in`, `quotes_in`, `schema`
+
+### `zai_core.cli`
+
+`ModuleCapability`, `StageAdapter`, `StageBinding`
+
+### `zai_core.errors`
+
+`FetchQualityError`, `GateRefusedError`, `IoError`, `ResourceLimitError`,
+`ValidationError`, `ZaiCoreError`
+
+### `zai_core.fetch`
+
+`BINARY_SUFFIXES`, `ExtractionResult`, `FetchResult`, `FetchedResponse`,
+`HeadedFetch`, `PDF_MAX_BYTES`, `PageMetadata`, `ProbeAnswer`,
+`ProbeUnanswered`, `UA`, `binary_error_kind`, `binary_kind`,
+`decode_html_bytes`, `extract_html`, `extract_page_metadata`,
+`extract_via_markitdown`, `fetch_url`, `html_blocked`, `html_error_kind`,
+`html_read_in_full`, `http_get`, `medium_from_content_type`, `probe_url`,
+`raw_file`, `relative_raw_path`, `render_url`, `text_hash`
+
+### `zai_core.fetch.pdf`
+
+`PdfSection`, `extract_pdf_sections`
+
+### `zai_core.gate`
+
+`CheckOutcome`, `NamedCheck`, `judge_check`, `judge_named_check`
+
+### `zai_core.gate_governance` (experimental)
+
+`EARNED_BY_PATTERN`, `GovernanceFinding`, `inventory_findings`,
+`validate_inventory`
+
+### `zai_core.judge`
+
+`JudgeOutcome`, `JudgeSourceDoc`, `artifact_headings`, `merge_samples`,
+`quoted_phrases`
+
+### `zai_core.light` (experimental)
+
+`Attempt`, `Draft`, `Reason`, `Result`, `Verdict`, `approve`, `check`, `human`,
+`reject`, `run`
+
+### `zai_core.netguard`
+
+`NonPublicHostError`, `is_public_address`, `public_addresses`
+
+### `zai_core.producers` (experimental)
+
+`command`
+
+### `zai_core.provenance`
+
+`DEFAULT_RUN_ID_ENV`, `collect`, `file_sha256`, `git_state`
+
+### `zai_core.rubric`
+
+`EARNED_BY_PATTERN`, `Rubric`, `load_rubric`
+
+### `zai_core.sandbox`
+
+`BROKER_CLIENT_TIMEOUT_S`, `CAPABILITY_ARGUMENTS`, `CAPABILITY_COMMANDS`,
+`AgentExecutionPolicy`, `Arg`, `BrokerContext`, `BrokerDenied`,
+`BrokerResult`, `BrokerServer`, `CapabilityBroker`, `CapabilitySpec`,
+`CredentialSpec`, `FailingCheck`, `GateFeedback`, `GateReason`,
+`GateReportFeedback`, `JailRunner`, `LineageEntry`, `PolicyError`,
+`SourceFetchResult`, `SourceSlice`, `SupervisorError`, `SupervisorPolicy`,
+`SupervisorResult`, `gate_feedback`, `report_feedback`, `run_supervised`,
+`supervisor_exit_code`
+
+### `zai_core.site`
+
+`ClusterSummary`, `DiscoveredUrl`, `HotPath`, `LinkCandidate`, `RobotsResult`,
+`SITE_USER_AGENT`, `SiteDiscovery`, `SiteInspection`, `SitemapHealth`,
+`canonical_site_key`, `cluster_balanced_urls`, `discover_site`,
+`extract_link_candidates`, `inspect_site`
+
+### `zai_core.state`
+
+`RestrictedWriter`, `SINGLETON_ITEM_KEY`, `StageCommitRequest`,
+`StageEvaluationRequest`, `StageEvaluationResult`, `StageReport`,
+`StageRuntime`, `VerdictRecord`, `ensure_state_schema`
+
+### `zai_core.targets` (experimental)
+
+`CallbackTarget`, `FileTarget`, `SqliteTarget`
+
+### `zai_core.token_accounting` (experimental)
+
+`collect`, `workflow_metrics`
+
+## Experimental
+
+These may change in a minor release:
+
+- Run, check and save: `zai_core.light`, `zai_core.checks`,
+  `zai_core.producers`, `zai_core.targets`, and the names `zai_core` re-exports
+  from them.
+- `zai_core.zfetch` and the `zfetch` command. It has no Python names: the
+  command is the interface.
+- Token accounting: `zai_core.token_accounting`.
+- Gate governance: `zai_core.gate_governance` and the `zai-core-gate-inventory`
+  command.
+
+## Exit codes
+
+| Code | Module CLIs and `zfetch` (zcap envelope) | `zai-core-sandbox` and supervisor executables | `stage` client inside the jail |
+|---|---|---|---|
+| 0 | `ok` | `ok` | the broker served the request |
+| 1 | `red`: a gate refused | the supervisor itself crashed (traceback) | the broker refused the request |
+| 2 | `invalid_input` | command-line usage error only | usage error, or no broker socket |
+| 3 | `not_found` | | the broker is unavailable |
+| 4 | `confirmation_required` | | |
+| 5 | `fetch_quality` (`zfetch`, and modules that declare it) | | |
+| 7 | `vendor_unavailable` | | |
+| 9 | `vendor_error` | | |
+| 10 | `internal_error` | | |
+| 120 | | `SANDBOX_FAIL_CLOSED` | |
+| 121 | | `BROKER_FAILED` | |
+| 122 | | `AUTHOR_EXIT_NONZERO` | |
+| 123 | | any other failure status | |
+| 124 | | `BUDGET_ABORT` | |
+| 125 | | `AUTHOR_TURN_EXIT_STALLED` | |
+
+The supervisor also prints one JSON object with the typed `status`,
+`returncode`, `stdout`, `stderr` and `refused_hosts`. Read `status` first; the
+exit code is a summary of it. A supervisor executable of your own gets the same
+codes from `zai_core.sandbox.supervisor_exit_code(result)`.
+
+The `exit_code` attribute of `ZaiCoreError` classes is not a process exit code.
+`ModuleCapability` maps it to an outcome, as described under
+[`zai_core.cli`](#module-notes). `zai-core setup` exits 0, 1 (a check failed or
+you declined), 2 (it cannot run as asked) or 130 (cancelled).
+
+## Module notes
 
 - `zai_core.fetch` (needs the `fetch` extra): `FetchResult`, `FetchedResponse`, extraction and page-metadata
   value types/functions, fetch quality vocabulary, HTTP fetch, and
@@ -108,6 +291,8 @@ if it uses the jail).
   (the response media type without parameters, or `None`). `FetchedResponse`
   has `final_url`. The `IoError` that `fetch_url` raises for a non-2xx status
   (`fetch-non-2xx`) now carries `payload={"status_code": ..., "url": ...}`.
+- `zai_core.light`, `checks`, `producers` and `targets` (experimental): see
+  [Run, check and save](#run-check-and-save-experimental).
 - `zai_core.netguard`: `public_addresses(host, port=None)` resolves a host and
   returns its addresses only if every one is globally reachable, raising
   `NonPublicHostError` otherwise (`OSError` if it does not resolve);
@@ -212,8 +397,7 @@ if it uses the jail).
   argument, else the environment variable `run_id_env`; Archon substitutes
   `$WORKFLOW_ID` in bash nodes but a workflow must export it or pass it as
   an argument). `git_state` and `file_sha256` are its parts.
-- `zai_core.gate`: `NamedCheck`, `CheckOutcome`, `judge_check`, `judge_named_check`,
-  and `run_gate`.
+- `zai_core.gate`: the checks a stage runs.
   `judge_check(rubric, upstream_docs_fn=None)` takes a rubric path or a loaded
   `Rubric` (0.12.0), for example one with `model` replaced. The function it
   returns carries the rubric's hash, provider, model, effort and samples, and
@@ -237,12 +421,19 @@ if it uses the jail).
   writes and is closed: a module that annotates a judge result (or returns
   its own `JudgeOutcome` from an llm check) puts its keys under
   `judge.extensions`, never beside the framework's.
-  `run_gate` is a compatibility seam for non-runtime callers; new stage code
-  uses `StageRuntime`.
-- `zai_core.gate_governance`: `GovernanceFinding`, `inventory_findings`, and
-  `validate_inventory`.
-- `zai_core.judge`: `JudgeOutcome`, `JudgeSourceDoc`, `judge_output_schema`, and
-  `run_judge`. Judge meta (0.7.0) records `reportedModels` (what the engine says it
+  `StageRuntime` runs the checks and stores the verdict.
+- `zai_core.judge`: the judge's result types and the helpers that read them. A
+  judge runs through `zai_core.gate.judge_check`. `artifact_headings(text)`
+  returns a Markdown text's headings, lower-cased with single spaces.
+  `quoted_phrases(reason, headings=frozenset())` returns the phrases one
+  finding's message quotes, lower-cased, without those `headings` and without
+  phrases under 3 characters. `merge_samples(outcomes, rubric, artifact_text="")`
+  merges samples by the rubric's `sampleRule`, as the judge does. It raises
+  `ValueError` without an outcome, or when one is not `pass` or `fail`: an
+  `error` sample is not a verdict.
+  It returns a new `JudgeOutcome` whose `judge_meta` has only `sampleRule`,
+  `sampleReasonCounts` and, when every sample failed without a shared blocking
+  finding, `sampleDisagreement`. Judge meta (0.7.0) records `reportedModels` (what the engine says it
   ran; `claude` names it, `antigravity` exposes none) next to the requested
   `model`, and `tokenUsage` summed over every engine call of the check, retries
   and every sample included, with `engineCalls`, `usageReportedCalls` and, for
@@ -258,14 +449,13 @@ if it uses the jail).
   address, LAN host or host abstract unix socket. Judging therefore needs pasta
   and nft like any egress jail; without them the outcome is an error with code
   `JUDGE_EXECUTION_ERROR` naming the `PolicyError`, never a run on the host
-  network. `judgeMeta.networkClass` records the class (incompatible,
-  unreleased: hosts without passt/nftables can no longer judge).
+  network. `judgeMeta.networkClass` records the class.
 - `zai_core.rubric`: `Rubric` and `load_rubric`. `allowUnsafeJudge: true` in
   rubric frontmatter (`Rubric.allow_unsafe_judge`) is the opt-in for a judge
   engine whose adapter declares `safe_for_untrusted_input = False`; without it
-  `run_judge` returns an error outcome with code `JUDGE_ENGINE_UNSAFE` before
+  the judge returns an error outcome with code `JUDGE_ENGINE_UNSAFE` before
   the engine runs. A rubric with an empty body is refused (0.12.0,
-  `invalid-rubric`) (incompatible, unreleased: `antigravity` rubrics must opt in).
+  `invalid-rubric`). `EARNED_BY_PATTERN` is the shape of `earnedBy`.
 - `zai_core.cli`: `ModuleCapability`, `StageAdapter`, and `StageBinding` are the
   complete module-CLI surface. `ModuleCapability` declares the framework
   `red` (1) exit code; `not_found` (3) is reserved by zcap and is not
@@ -282,7 +472,16 @@ if it uses the jail).
   `EXIT_CODES`, and standard JSON/no-spill/compact flag exports were removed
   after the `prov` migration; module CLIs declare operations through zcap.
 - `zai_core.sandbox`: broker, jail, policy, supervisor, and `run_supervised`
-  primitives exported by that package. `Arg` and `CapabilitySpec` let consumers
+  primitives.
+  `CAPABILITY_ARGUMENTS` (each built-in capability's arguments) and
+  `CAPABILITY_COMMANDS` (its verb in the `stage` client, where it differs) are
+  for reading, for example in a consumer's tests. `BROKER_CLIENT_TIMEOUT_S` is
+  how long that client waits for one answer, in seconds.
+  The broker budget is `max_broker_calls`, in the policy file and on
+  `AgentExecutionPolicy`. It counts the author's calls to the broker only. The
+  `budget: max_tool_calls` of an Archon workflow node is a different setting: the
+  provider plugin reads it and counts the tool calls of the author's own CLI. A
+  run usually sets both. `Arg` and `CapabilitySpec` let consumers
   provide typed capability contracts through `CapabilityBroker(declarations=...)`;
   this was a compatible 0.1.x addition. The built-in broker capabilities are
   `source.fetch`, `source.get-slice`, `gate.run-deterministic`, `gate.run`, and
@@ -307,11 +506,10 @@ if it uses the jail).
   `turn_exit_grace_s` (default 20 seconds) for normal exit. A stalled process is
   reaped and returns `SupervisorResult.status == "AUTHOR_TURN_EXIT_STALLED"` with
   a short reason. Probe failures return `SANDBOX_FAIL_CLOSED`. Broker failure and
-  external abort retain precedence. `zai-core-sandbox` exits 125 for a turn exit
-  stall; consumers should map the typed status to a distinct nonzero exit code.
+  external abort retain precedence.
   `JailRunner.argv` no longer carries the jail environment (no `--clearenv` or
   `--setenv`); run it with `env=JailRunner.env(policy)`, as `JailRunner.run`
-  does (incompatible, unreleased). `network_class="egress"` requires pasta and
+  does. `network_class="egress"` requires pasta and
   nft and rejects private and host-owned destinations
   (`contracts/agent-execution-policy.md`). `network_class="allowlist"` (0.12.0, a
   policy file's `"net": {"allow": [...]}`) limits the author to
@@ -333,8 +531,8 @@ if it uses the jail).
   returns `None` there and keeps the prompt on argv. A subclass that replaces
   `argv` inherits this.
 
-The console commands `zfetch`, `stage`, `zai-core`, `zai-core-sandbox`, and
-`zai-core-gate-inventory` are supported package entry points. `zai-core setup` is the
+The console commands are `zfetch`, `stage`, `zai-core`, `zai-core-sandbox` and
+`zai-core-gate-inventory`. `zai-core setup` is the
 guided setup (host checks, credential, Archon plugin config; `--non-interactive`
 for scripts). The supervisor policy file has an optional `credential` key and
 `zai-core-sandbox run` an optional `--credential KIND:PATH` flag: the host-side
@@ -361,17 +559,108 @@ Since 0.12.0 (**incompatible** where marked):
   `rw_output` that is not below `output_root` (default: the packet's folder).
 - **Incompatible:** `AgentExecutionPolicy.validate` refuses a broad
   `output_path`, and `network_class="host"` without `allow_host_network=True`.
-- `SupervisorPolicy` has optional `output_root` and `engine` fields. Without
-  `engine` the command's file name still decides agy stall detection; that
-  fallback is deprecated and goes at 1.0.
+- `SupervisorPolicy` has optional `output_root` and `engine` fields. `engine:
+  agy` turns on turn-stall detection for `--print` runs. A command named `agy`
+  is refused (`SupervisorError`) when the policy has no `engine`.
 - `SupervisorPolicy.from_file` and `run_supervised` raise `SupervisorError` for a
   refused policy or capture root. `zai-core-sandbox` reports it as
-  `SANDBOX_FAIL_CLOSED`, exit 2; your own executable should do the same.
+  `SANDBOX_FAIL_CLOSED`, exit 120; your own executable should do the same.
 - Seeded files are removed after each run. A run with `reuse_capture_root` copies
   them in again from the same host files.
 - **Incompatible:** `claude_auth.relay_credential` returns `None` only when there
   is no `config.json`; `token_accounting.collect` raises `ValueError` for a
   database whose usage rows it cannot read.
+
+## Run, check and save (experimental)
+
+`zc.run(producer, key=, store=, inputs=, checks=, judge=, save_to=,
+max_rounds=3)` asks the producer for a draft, checks it, and repeats with the
+reasons until a draft passes. `zc.check(data, ...)` is one round on bytes you
+already have, for a caller that owns the loop. Examples:
+[extract-price](examples/extract-price/extract.py) and
+[quoted-summary](examples/quoted-summary/summary.py).
+
+**Result.** `status`, `reasons`, `hash`, `data`, `text`, `round`, `max_rounds`,
+`saved`, `store`, `job`. `print(result)` says it in words.
+
+| `status` | Meaning | Saved |
+|---|---|---|
+| `passed` | the stored bytes passed every check and the judge | yes, if there is a `save_to` |
+| `rejected` | a check, the judge or a person said no | no |
+| `error` | something could not run or be read. The draft is kept | no, except as below |
+| `waiting` | the judge returned None: someone decides later | no |
+| `conflict` | the destination is not what the job first saw | no |
+
+An `error` with code `SAVE_FAILED` means the save was not recorded. The file may
+already hold the passed bytes, or the callback may already have run. Run again.
+
+**Job and resume.** A job is named by `key` and the content of `inputs`. A
+changed input is a new job. Every draft is stored before anything looks at it,
+and rounds are counted across processes. Running again checks the stored draft
+again, so the checks may run many times; the producer is not asked while a draft
+can still pass, and a judge that gave a verdict is not asked again about that draft under the same
+`identity`; one that returned None is asked on every run until a person decides. A job that
+has saved is finished: its checks do not run again and it is not written again.
+One process works on a key at a time; another gets `error` with code `BUSY`.
+A producer or judge call that is interrupted before it returns is paid again.
+
+**Checks** are functions `(draft) -> list[str | Reason]`. An empty list passes;
+an exception, or any other return value, is `error`. `draft` has `data`, `text`
+and `inputs`. A check that keeps raising for one draft keeps the job in `error`.
+
+**Judge.** A function `(draft) -> Verdict | None` with a non-empty `identity`
+string. `Verdict(True)` passes; `Verdict(False, reasons)` rejects. It runs only
+when every check passed. `judge=zc.human` waits for `zc.approve(store, key,
+hash)` or `zc.reject(store, key, hash, reasons)`; any judge that returns None waits
+for the same two calls. If the same draft waits under one key for different
+inputs, both also need `job=result.job`. A person's rejection holds for that draft
+even if the script changes its judge; an approval does not overrule a judge that
+said no. The library does not check who
+calls these.
+
+**Saving.** Only the stored bytes that were judged are written.
+
+| `save_to` | Guarantee |
+|---|---|
+| a path or `FileTarget(path)` | atomic replace, finished by a rerun after a crash: effectively once |
+| `SqliteTarget(store, write)` | `write(writer, data)` and the receipt are one transaction: exactly once. The database is the store |
+| `CallbackTarget(write)` | `write(data, sha256)` is called at least once. It must be idempotent on the hash and do its own compare-and-swap |
+
+Both callback targets are told apart by the function's name. Give `identity=` for a
+lambda or a `partial`, and when one function or method serves several destinations.
+
+A file target records the destination before the producer runs and refuses
+symlinks and non-files. The lock binds writers that use this library: an editor
+that writes between the comparison and the rename can still be overwritten. On a
+file system without hard links a new file is created by rename, with the same
+limit. A replaced file keeps its permission bits, not its owner, ACL or hard
+links. The store is locked for writing while a save runs, so keep callbacks
+short.
+
+**Command producer.** `zc.command(argv, output=None, cwd=None, timeout=600,
+max_bytes=10 MiB)` returns `ask(prompt) -> bytes`. No shell. The prompt goes to
+stdin, or replaces `{prompt}` in an argument. A failed run is `error` and uses
+no round.
+
+**Ready-made checks**, in `zc.checks`: `schema(Model)`, `quotes_in(name)`,
+`links_reachable(max_links=20, timeout=10)` and `numbers_in(name, words=None)`. They show
+less than they may seem to: a number or a quote occurs in the input, not that it
+is the right one or who said it. `numbers_in` checks the draft's digits; in the
+input it also reads German and English words for 2 to 99, and those you add:
+`words={"trois": 3, "mille": 1000}`. `quotes_in` reads double quotes only.
+In a JSON draft they read field names too, except `numbers_in`.
+`links_reachable` lets whoever writes the draft make your machine request any
+public URL.
+
+**The store** is a SQLite file, with a folder `<store>.locks` next to it. It
+holds every draft, so it may hold personal data. Nothing expires: delete it when
+you no longer need to resume. A new store is readable by its owner only. Use a
+local disk, on Linux or macOS. Older zai-core versions refuse a store this one
+has used (state schema 6).
+
+**No jail.** A producer with a shell can edit the store, the checks or the
+destination. Keep `store` and `save_to` outside the folder it can write. Even
+then this protects against mistakes, not against a hostile agent.
 
 ## Fetch outcomes
 
@@ -412,16 +701,10 @@ as `zai_core.fetch.extract`, `zai_core.fetch.http`, `zai_core.fetch.rawstore`,
 `zai_core.site.models`, `zai_core.site.url`, or `zai_core.sandbox.supervisor`.
 `zai_core.state.migrations`, `zai_core.state._ledger`, and framework SQL are internal.
 
-The raw lifecycle functions currently re-exported by `zai_core.state`
-(`open_run`, `finish_run`, attempt/artifact/verdict helpers, and
-`commit_guard`) are deprecated compatibility exports for tests and consumers
-that predate `StageRuntime`. They remain through the consumer adoption wave and
-emit `DeprecationWarning` only when called directly. Framework-internal use is
-warning-free, and the supported `run_gate` compatibility seam remains silent.
-They will be removed after the consumer adoption wave without a further
-compatibility extension.
+Raw ledger functions are private. `StageRuntime` covers them: `evaluate`,
+`commit`, `report`, `finish_run` and `finish_running_runs`.
 
-zcap 0.6 and 0.7 (distribution `zcap-python`; the import package stays `zcap`) is the
+zcap 0.7 and 0.8 (distribution `zcap-python`; the import package stays `zcap`) is the
 implementation of record for capability declarations, introspection, process
 envelopes, exit-code mapping, and bounded JSON output.
 zai-core module CLIs subclass its capability facade rather than maintaining a
@@ -429,11 +712,10 @@ parallel registry.
 
 ## Migrating from zanco 0.7
 
-zai-core 0.8.0 is the library formerly named `zanco`. The rename is a clean
-break for imports and commands; stored data and configuration keep working
-through the deprecated shims below, which are removed at 1.0.
+zai-core 0.8.0 is the library formerly named `zanco`. Data already stored keeps
+working. Everything a person or a program writes uses the new names.
 
-Breaking, no shim:
+Changed names:
 
 - Distribution `zanco` is now `zai-core`; import package `zanco` is now
   `zai_core` (`from zai_core.state import StageRuntime`). There is no `zanco`
@@ -452,25 +734,22 @@ Breaking, no shim:
   names.
 - The jail's runtime paths are `/run/zai-core` and `<runtime dir>/zai-core`.
 
-Compatibility shims (deprecated, removed at 1.0):
+- Environment variables are `ZAI_CORE_*`. A `ZANCO_*` variable is not read.
+- The config folder is `~/.config/zai-core/` and the headed-Chrome profile is
+  `$XDG_STATE_HOME/zai-core/chrome-profile`. The old `zanco` folders are not
+  read, moved or copied. While the new one does not exist and the old one does,
+  zai-core says what to move: in `zai-core setup`, in the judge's "no
+  credential" error and, for the profile, in a headed render
+  (`headed-profile-moved`). A relay selection (`config.json`) that is only in the
+  old folder is refused, also when the new folder exists, so the host token never stands in for it.
+- A rubric's `contractVersion` is `zai-rubric.v1`. `zanco-rubric.v1` is refused.
+  Editing the line changes the rubric's hash, so open items of its gate are
+  judged again once.
 
-- Environment variables `ZANCO_*` are now `ZAI_CORE_*` (`BROKER_SOCKET`,
-  `BROKER_TIMEOUT_S`, `CONFIG_DIR`, `CONSUMER_REPOS`, `FETCH_CHROME_PROFILE`,
-  `HOST_SENTINEL`, `LIVE_ENGINE`, `NFT_BIN`, `PASTA_BIN`). Every reader takes the
-  new name first and falls back to the old one (`zai_core._env.getenv`, and a
-  stdlib copy in the jailed `stage` client). The supervisor sets only the new
-  `ZAI_CORE_BROKER_SOCKET` for the jail.
-- Config directory: `~/.config/zai-core/` is the default. While it does not
-  exist and `~/.config/zanco/` does, zai-core keeps using the old directory;
-  credential files are never moved or copied. `zai-core setup` on a fresh
-  install writes the new directory. The same rule applies to the headed-Chrome
-  profile (`$XDG_STATE_HOME/zai-core/chrome-profile`, else the old `zanco`
-  one).
-- Contract ids `zanco-<name>.vN` are now `zai-<name>.vN`. New reports, judge
-  inputs and docs write the new id. `load_rubric` accepts a rubric whose
-  `contractVersion` is `zai-rubric.v1` or `zanco-rubric.v1`, and
-  `rubric.schema.json` and `verdict.schema.json` accept both ids, so stored
-  verdict JSON still validates.
+Stored data:
+
+- `verdict.schema.json` accepts `zai-verdict.v1` and `zanco-verdict.v1`, so
+  stored verdict JSON still validates.
 - Gate-definition fingerprints are unchanged: the internal revision tags
   `zanco-verdict.v1` and `zanco-gate.v2` are still hashed, so verdicts already
   stored are still reused instead of being re-judged.

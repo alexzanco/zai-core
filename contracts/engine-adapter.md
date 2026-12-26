@@ -96,7 +96,7 @@ adapter. The `claude-code` and `codex` templates were removed under playbook
 ## Erratum — 2026-07-29 judge-06-engine-seam-collapse
 
 The former `supports_tool_disable = false` sentence is superseded. Judge-02's
-jail, with `tool_names=frozenset()` and `max_tool_calls=0`, is the enforcement
+jail, with `tool_names=frozenset()` and `max_broker_calls=0`, is the enforcement
 of record for tool freedom. Host prerequisites and vendor authentication-failure
 classification are adapter-owned through `prerequisites()` and
 `is_auth_failure()`.
@@ -116,7 +116,7 @@ The Antigravity judge no longer receives the D-Bus session bus.
 `prerequisites()` checks the host AGY token file (channel `token-file`), and the
 judge runtime seeds a copy into the jail's private HOME.
 
-## Erratum — 2026-12-21 unsafe judge engines (REV-P1-017)
+## Erratum — 2026-12-21 unsafe judge engines
 
 "The adapter ... must invoke the engine with tools disabled" is not true of
 `antigravity`: agy has no switch that turns tools off, runs headless only with
@@ -133,9 +133,9 @@ model reads the prompt). The judge refuses an unsafe engine with
 its judge metadata. Use `provider: claude` for artifacts an untrusted author
 wrote.
 
-## Erratum — 2026-12-21 judge network class (REV-P1-009)
+## Erratum — 2026-12-21 judge network class
 
-Judge jails no longer share the host network namespace. `run_judge` builds
+Judge jails no longer share the host network namespace. `judge_check` builds
 every judge policy with `network_class: egress` (`judge.JUDGE_NETWORK_CLASS`):
 pasta gives the jail its own namespace with outbound NAT, and an nftables
 table rejects loopback, private, link-local and host-owned destinations (see

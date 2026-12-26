@@ -18,8 +18,9 @@ import pytest
 from test_judge import FakeAdapter, _rubric
 from zai_core.adapters import ADAPTERS
 from zai_core.errors import IoError, ValidationError
-from zai_core.gate import NamedCheck, _judge_check, run_gate
-from zai_core.state import commit_guard, ensure_state_schema, open_run
+from zai_core.gate import NamedCheck, _judge_check, _run_gate
+from zai_core.state import ensure_state_schema
+from zai_core.state._ledger import commit_guard, open_run
 from zai_core.state.fingerprint import (
     gate_definition_fingerprint,
     semantic_input_fingerprint,
@@ -63,7 +64,7 @@ def test_judge_sees_the_hashed_bytes_even_if_the_file_changes(
         return []
 
     judge, adapter = _judge(tmp_path, monkeypatch)
-    verdict, report = run_gate(
+    verdict, report = _run_gate(
         _conn(),
         module="m",
         stage="s",
@@ -83,7 +84,7 @@ def test_judge_workdir_is_not_next_to_the_artifact(tmp_path, monkeypatch) -> Non
     artifact.parent.mkdir()
     artifact.write_bytes(GOOD)
     judge, adapter = _judge(tmp_path, monkeypatch)
-    _verdict, report = run_gate(
+    _verdict, report = _run_gate(
         _conn(),
         module="m",
         stage="s",
@@ -107,7 +108,7 @@ def test_gate_refuses_a_symlinked_artifact(tmp_path) -> None:
     artifact.parent.mkdir()
     os.symlink(secret, artifact)
     with pytest.raises(IoError):
-        run_gate(
+        _run_gate(
             _conn(),
             module="m",
             stage="s",
@@ -142,7 +143,7 @@ def test_gate_refuses_a_fifo_artifact(tmp_path) -> None:
     artifact = tmp_path / "draft.md"
     os.mkfifo(artifact)
     with pytest.raises(IoError):
-        run_gate(
+        _run_gate(
             _conn(),
             module="m",
             stage="s",
@@ -165,7 +166,7 @@ def test_wrapper_overriding_the_artifact_path_is_refused(tmp_path, monkeypatch) 
         view.write_bytes(b"view")
         return inner({**ctx, "artifact_path": str(view)})()
 
-    _verdict, report = run_gate(
+    _verdict, report = _run_gate(
         _conn(),
         module="m",
         stage="s",

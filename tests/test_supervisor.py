@@ -38,7 +38,7 @@ def _execution_policy(
         network_class=network_class,
         allow_host_network=network_class == "host",
         tool_names=frozenset({"source.get-slice"}),
-        max_tool_calls=1,
+        max_broker_calls=1,
         max_result_bytes=256,
         max_cumulative_result_bytes=256,
         max_wall_time_s=10,
@@ -288,7 +288,7 @@ def test_supervisor_sigterm_cleans_socket_and_reaps_child(tmp_path: Path) -> Non
                 "packet": str(policy.packet),
                 "rw_output": str(policy.rw_output),
                 "capabilities": ["source.get-slice"],
-                "max_tool_calls": 1,
+                "max_broker_calls": 1,
                 "max_result_bytes": 256,
                 "max_cumulative_result_bytes": 256,
                 "max_wall_time_s": 10,
@@ -388,13 +388,16 @@ def _agy_capture(tmp_path: Path) -> tuple[Path, Path]:
 
 def _agy_policy(tmp_path: Path) -> SupervisorPolicy:
     policy = _policy(tmp_path)
-    return SupervisorPolicy(
-        **{
-            **policy.__dict__,
-            "execution_policy": _execution_policy(
-                policy.packet, policy.rw_output, network_class="host"
-            ),
-        }
+    return replace(
+        SupervisorPolicy(
+            **{
+                **policy.__dict__,
+                "execution_policy": _execution_policy(
+                    policy.packet, policy.rw_output, network_class="host"
+                ),
+            }
+        ),
+        engine="agy",
     )
 
 
@@ -1200,7 +1203,7 @@ def test_policy_refuses_unknown_keys_naming_them(tmp_path: Path, typo: str) -> N
 @pytest.mark.parametrize(
     "budget",
     [
-        "max_tool_calls",
+        "max_broker_calls",
         "max_result_bytes",
         "max_cumulative_result_bytes",
         "max_wall_time_s",
@@ -1223,7 +1226,7 @@ def test_policy_accepts_every_documented_key(tmp_path: Path) -> None:
         "allow_host_network": False,
         "engine": "agy",
         "fail_closed": True,
-        "max_tool_calls": 60,
+        "max_broker_calls": 60,
         "max_result_bytes": 32768,
         "max_cumulative_result_bytes": 262144,
         "max_wall_time_s": 900,
@@ -1233,7 +1236,7 @@ def test_policy_accepts_every_documented_key(tmp_path: Path) -> None:
     policy_file.write_text(json.dumps(full))
     policy = SupervisorPolicy.from_file(policy_file).execution_policy
     assert policy.max_wall_time_s == 900
-    assert policy.max_tool_calls == 60
+    assert policy.max_broker_calls == 60
     assert SupervisorPolicy.from_file(policy_file).credential is not None
 
 

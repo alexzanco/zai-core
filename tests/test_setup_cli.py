@@ -238,3 +238,49 @@ def test_unknown_auth_in_config_fails_closed(home) -> None:
 
     with pytest.raises(PolicyError, match="unknown auth"):
         claude_auth.relay_credential()
+
+
+def _supervisor(folder: Path, mode: int = 0o755) -> Path:
+    path = folder / "my supervisor"
+    path.write_text("#!/bin/sh\n")
+    path.chmod(mode)
+    return path
+
+
+def test_supervisor_flag_writes_supervisor_bin_as_an_absolute_path(
+    home, monkeypatch, capsys
+) -> None:
+    supervisor = _supervisor(home)
+    archon = home / "archon.yaml"
+    monkeypatch.chdir(home)
+    code = _run(
+        ["--auth", "api-key", "--api-key-file", str(_secret_file(home, KEY)),
+         "--archon-config", str(archon), "--yes", "--supervisor", supervisor.name]
+    )  # fmt: skip
+    assert code == 0, capsys.readouterr().err
+    assert f'    supervisorBin: "{supervisor}"\n' in archon.read_text()
+    assert "Set supervisorBin yourself" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("mode", [None, 0o644])
+def test_a_supervisor_that_cannot_run_is_refused_before_anything_is_stored(
+    home, capsys, mode
+) -> None:
+    supervisor = home / "absent" if mode is None else _supervisor(home, mode)
+    code = _run(
+        ["--auth", "api-key", "--api-key-file", str(_secret_file(home, KEY)),
+         "--supervisor", str(supervisor)]
+    )  # fmt: skip
+    assert code == 2
+    assert "--supervisor" in capsys.readouterr().err
+    assert not claude_auth.config_dir().exists()
+
+
+def test_without_a_supervisor_setup_says_how_one_becomes_trusted(home, capsys) -> None:
+    code = _run(
+        ["--auth", "api-key", "--api-key-file", str(_secret_file(home, KEY)),
+         "--archon-config", str(home / "archon.yaml"), "--yes"]
+    )  # fmt: skip
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "--supervisor" in out and "supervisorPaths" in out

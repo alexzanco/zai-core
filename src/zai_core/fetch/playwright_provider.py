@@ -299,14 +299,14 @@ def _content_after_navigation(page, error_type, *, timeout_ms: int) -> str:
 
     A page whose whole body is `<meta http-equiv="refresh" content="0;...">`
     fires that navigation the instant `domcontentloaded` returns, and
-    `page.content()` loses the race: one small business site failed every inspect
-    attempt with "Unable to retrieve content because the page is navigating".
+    `page.content()` loses the race and fails with "Unable to retrieve content
+    because the page is navigating".
 
     Waiting for the `load` state alone is not enough — Playwright reports the
     state of the document that was already loading, so the first readable DOM
-    is the destination mid-parse (22KB of the eventual 136KB, extracting to
-    zero words). `document.readyState` is the honest signal. Chained refreshes
-    are bounded, not followed forever.
+    is the destination mid-parse, which can extract to zero words.
+    `document.readyState` is the honest signal. Chained refreshes are bounded,
+    not followed forever.
     """
     for _ in range(_NAVIGATION_RETRIES):
         try:
@@ -327,7 +327,7 @@ def _visible_words(html: str) -> int:
     """Count the words outside tags, scripts and styles, in one pass.
 
     A page controls the input, so this must stay linear: a regular expression
-    that backtracks to the end of the page for every unclosed `<script` held a
+    that backtracks to the end of the page for every unclosed `<script` can hold a
     render for minutes.
     """
     text: list[str] = []
@@ -358,9 +358,9 @@ def _settle_thin_page(
 ) -> str:
     """Give a thin document a bounded chance to fill or replace itself.
 
-    `load` is the shell's event, not the page's. A government site once answered with an
-    F5 TSPD challenge: a 13-word document whose script posts its answer and
-    reloads the real page 2-3 seconds after `load` fired. Reading the DOM at
+    `load` is the shell's event, not the page's. An F5 TSPD challenge is a
+    document of a few words whose script posts its answer and reloads the real
+    page 2-3 seconds after `load` fires. Reading the DOM at
     `load` pins the shell; the meta-refresh guard above cannot help because the
     navigation has not started yet. The same shape covers a client-rendered
     page that hydrates after `load`.
@@ -386,9 +386,8 @@ def _scroll_to_bottom(page, *, steps: int, pause_ms: int) -> None:
     """Walk the viewport down the page so lazy-mounted sections attach.
 
     Sections gated behind an `IntersectionObserver` never mount for a renderer
-    that only waits for `load`: one studio site's pricing block ("PRICING", €120/€100
-    per month) stayed invisible at 550 captured words and appeared at 824 once
-    the viewport reached it. Capturing markup the visitor would see requires
+    that only waits for `load`, so a pricing block, say, stays missing from the
+    captured text. Capturing markup the visitor would see requires
     travelling the page, not just opening it.
     """
     for _ in range(steps):

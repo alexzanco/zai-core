@@ -6,7 +6,7 @@ import os
 
 import pytest
 
-from zai_core.judge import run_judge
+from zai_core.judge import _run_judge
 from zai_core.rubric import Rubric
 
 
@@ -34,7 +34,7 @@ def test_live_antigravity_judge_returns_a_jailed_verdict(tmp_path) -> None:
         allow_unsafe_judge=True,
     )
 
-    outcome = run_judge(rubric, artifact, [], tmp_path / "judge")
+    outcome = _run_judge(rubric, artifact, [], tmp_path / "judge")
 
     assert outcome.status in {"pass", "fail"}
     assert outcome.judge_meta["isolation"] == "jail"

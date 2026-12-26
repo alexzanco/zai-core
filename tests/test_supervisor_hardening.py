@@ -207,10 +207,12 @@ def test_a_failed_setup_leaves_no_runtime_folder(tmp_path: Path, monkeypatch) ->
 
 
 @pytest.mark.parametrize("text", ['{"run_id":1}', "not json", "[]", b"\xff"])
-def test_a_bad_policy_is_a_status_line_and_exit_2(tmp_path: Path, capsys, text) -> None:
+def test_a_bad_policy_is_a_status_line_and_exit_120(
+    tmp_path: Path, capsys, text
+) -> None:
     path = tmp_path / "policy.json"
     path.write_bytes(text if isinstance(text, bytes) else text.encode())
-    assert supervisor.main(["run", "--policy", str(path), "--", "true"]) == 2
+    assert supervisor.main(["run", "--policy", str(path), "--", "true"]) == 120
     captured = capsys.readouterr()
     assert json.loads(captured.out)["status"] == "SANDBOX_FAIL_CLOSED"
     assert "zai-core-sandbox:" in captured.err
@@ -221,7 +223,6 @@ def test_a_bad_policy_is_a_status_line_and_exit_2(tmp_path: Path, capsys, text) 
     [
         ("agy", "renamed-cli", True),
         ("claude", "agy", False),
-        (None, "agy", True),
         (None, "renamed-cli", False),
     ],
 )
@@ -246,6 +247,16 @@ def test_the_policy_engine_decides_stall_detection(
         capture_root=capture,
     )
     assert ("turn_complete" in options) is watched
+
+
+@pytest.mark.parametrize("command", [["agy", "--print", "x"], ["/opt/bin/agy"]])
+def test_agy_without_the_engine_key_is_refused(tmp_path: Path, command) -> None:
+    with pytest.raises(SupervisorError, match="engine: agy"):
+        run_supervised(
+            replace(_agy_policy(tmp_path), engine=None),
+            command,
+            broker_factory=_broker,
+        )
 
 
 def test_an_unknown_engine_is_refused(tmp_path: Path) -> None:

@@ -165,7 +165,7 @@ def _allowlist_policy(tmp_path: Path, **changes: object) -> AgentExecutionPolicy
         output_path=tmp_path / "output",
         network_class="allowlist",
         tool_names=frozenset(),
-        max_tool_calls=1,
+        max_broker_calls=1,
         max_result_bytes=1024,
         max_cumulative_result_bytes=1024,
         max_wall_time_s=20,

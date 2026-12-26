@@ -11,7 +11,7 @@ from test_judge import FakeAdapter, _rubric
 from zai_core import provenance
 from zai_core.errors import ValidationError
 from zai_core.gate import NamedCheck
-from zai_core.judge import run_judge
+from zai_core.judge import _run_judge
 from zai_core.state import (
     StageCommitRequest,
     StageEvaluationRequest,
@@ -55,7 +55,7 @@ def test_migration_004_then_005_add_nullable_column_and_keeps_old_attempts() -> 
     row = conn.execute("SELECT provenance_json FROM zai_stage_attempts").fetchone()
     assert row[0] is None
     assert (
-        conn.execute("SELECT MAX(version) FROM zai_schema_version").fetchone()[0] == 5
+        conn.execute("SELECT MAX(version) FROM zai_schema_version").fetchone()[0] == 6
     )
 
 
@@ -121,7 +121,7 @@ def _judge_check(adapter: FakeAdapter, tmp_path: Path, samples: int = 1) -> Name
     return NamedCheck(
         "honesty",
         "llm",
-        lambda raw, ctx: run_judge(
+        lambda raw, ctx: _run_judge(
             rubric,
             ctx["artifact_path"],
             [],
@@ -239,7 +239,7 @@ def test_judge_sums_usage_over_retries_and_keeps_per_sample(tmp_path) -> None:
         {"tokenUsage": {"input_tokens": 4}, "reportedModels": ["m1"]},
     )
     adapter = FakeAdapter([bad, good, ("ok", good[1], {})])
-    outcome = run_judge(rubric, artifact, [], tmp_path / "w", {"fake": adapter})
+    outcome = _run_judge(rubric, artifact, [], tmp_path / "w", {"fake": adapter})
     meta = outcome.judge_meta
     assert meta["tokenUsage"] == {"input_tokens": 7}
     assert meta["engineCalls"] == 3 and meta["usageReportedCalls"] == 2

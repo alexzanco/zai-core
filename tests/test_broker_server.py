@@ -17,7 +17,7 @@ def _server(tmp_path: Path, *, max_bytes: int = 128) -> BrokerServer:
         output_path=tmp_path / "output",
         network_class="none",
         tool_names=frozenset({"source.get-slice"}),
-        max_tool_calls=3,
+        max_broker_calls=3,
         max_result_bytes=max_bytes,
         max_cumulative_result_bytes=max_bytes * 2,
         max_wall_time_s=10,
@@ -129,7 +129,7 @@ def test_socket_broker_caps_oversized_response(tmp_path: Path) -> None:
 def test_broker_survives_handler_exception_without_leaking_detail(
     tmp_path: Path,
 ) -> None:
-    # A red deterministic gate raises inside run_gate; the broker must reply with a
+    # A red deterministic gate raises inside _run_gate; the broker must reply with a
     # generic error and keep serving, never crash the thread (which would hang the
     # jailed author) or leak internal paths to the confined process.
     packet = tmp_path / "packet.json"
@@ -139,7 +139,7 @@ def test_broker_survives_handler_exception_without_leaking_detail(
         output_path=tmp_path / "output",
         network_class="none",
         tool_names=frozenset({"gate.run-deterministic"}),
-        max_tool_calls=3,
+        max_broker_calls=3,
         max_result_bytes=256,
         max_cumulative_result_bytes=512,
         max_wall_time_s=10,

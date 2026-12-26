@@ -5,10 +5,11 @@ import json
 import sqlite3
 from pathlib import Path
 
-from zai_core.gate import NamedCheck, judge_named_check, run_gate
-from zai_core.judge import _prompt_text, judge_output_schema
+from zai_core.gate import NamedCheck, _run_gate, judge_named_check
+from zai_core.judge import _judge_output_schema, _prompt_text
 from zai_core.rubric import Rubric
-from zai_core.state import ensure_state_schema, open_run
+from zai_core.state import ensure_state_schema
+from zai_core.state._ledger import open_run
 from zai_core.state.fingerprint import (
     _JUDGE_RUNTIME_REVISION,
     gate_definition_fingerprint,
@@ -135,8 +136,8 @@ def test_full_gate_reuses_exact_identity_even_without_cacheable_flag(tmp_path) -
         artifact_path=artifact,
         checks=[NamedCheck("check", "deterministic", check)],
     )
-    run_gate(conn, **kwargs)
-    run_gate(conn, **kwargs)
+    _run_gate(conn, **kwargs)
+    _run_gate(conn, **kwargs)
     assert calls == 1
 
 
@@ -179,7 +180,7 @@ def test_judge_prompt_changes_need_a_runtime_revision_bump() -> None:
         path=Path("pinned.md"),
     )
     text = _prompt_text(rubric, b"{}") + json.dumps(
-        judge_output_schema(rubric.codes), sort_keys=True
+        _judge_output_schema(rubric.codes), sort_keys=True
     )
     assert (_JUDGE_RUNTIME_REVISION, hashlib.sha256(text.encode()).hexdigest()) == (
         "judge.v1",

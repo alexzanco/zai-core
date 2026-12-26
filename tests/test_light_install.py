@@ -16,6 +16,8 @@ from pathlib import Path
 
 import pytest
 
+from test_light_examples import check_examples
+
 REPO = Path(__file__).resolve().parent.parent
 
 # Every third-party package that belongs to the `fetch` extra.
@@ -29,6 +31,7 @@ FETCH_PACKAGES = (
     "readability",
     "selectolax",
 )
+CLI_PACKAGES = ("zcap",)
 
 PROBE = """
 import importlib.util
@@ -37,33 +40,38 @@ import sys
 
 import zai_core
 import zai_core.gate
-import zai_core.judge
 import zai_core.netguard
-import zai_core.sandbox
+import zai_core.state
 
 packages = {packages!r}
 report = {{
+    "light": sorted(
+        n for n in sys.modules
+        if n == "zcap" or n.startswith(("zai_core.sandbox", "zai_core.adapters",
+                                        "zai_core.judge"))
+    ),
+}}
+
+import zai_core.judge
+import zai_core.sandbox
+
+report |= {{
     "installed": [n for n in packages if importlib.util.find_spec(n) is not None],
     "loaded": [n for n in packages if n in sys.modules],
     "errors": {{}},
 }}
-for module in ("zai_core.fetch", "zai_core.site", "zai_core.zfetch.capability"):
+for module in (
+    "zai_core.cli",
+    "zai_core.fetch",
+    "zai_core.site",
+    "zai_core.zfetch.capability",
+):
     try:
         __import__(module)
     except ImportError as exc:
         report["errors"][module] = str(exc)
 print(json.dumps(report))
 """
-
-
-def _zcap_requirement() -> str:
-    """The sibling checkout the dev environment uses, else the released range."""
-    import zcap
-
-    source = Path(zcap.__file__).resolve().parents[2]
-    if (source / "pyproject.toml").is_file():
-        return str(source)
-    return "zcap-python>=0.6,<0.8"
 
 
 @pytest.fixture(scope="module")
@@ -91,7 +99,6 @@ def light_venv(tmp_path_factory: pytest.TempPathFactory) -> Path:
             "--python",
             str(python),
             str(wheel),
-            _zcap_requirement(),
         ],
         check=True,
         capture_output=True,
@@ -107,7 +114,7 @@ def _probe(venv: Path) -> dict[str, object]:
             str(venv / "bin" / "python"),
             "-I",
             "-c",
-            PROBE.format(packages=FETCH_PACKAGES),
+            PROBE.format(packages=FETCH_PACKAGES + CLI_PACKAGES),
         ],
         check=True,
         capture_output=True,
@@ -124,6 +131,19 @@ def test_core_imports_without_extras(light_venv: Path) -> None:
     assert report["loaded"] == []
 
 
+def test_import_loads_neither_zcap_nor_the_jail(light_venv: Path) -> None:
+    assert _probe(light_venv)["light"] == []
+
+
+def test_the_module_cli_names_the_cli_extra_when_it_is_missing(
+    light_venv: Path,
+) -> None:
+    errors = _probe(light_venv)["errors"]
+
+    assert isinstance(errors, dict)
+    assert "zai-core-python[cli]" in errors["zai_core.cli"]
+
+
 @pytest.mark.parametrize(
     "module", ["zai_core.fetch", "zai_core.site", "zai_core.zfetch.capability"]
 )
@@ -136,6 +156,15 @@ def test_fetch_packages_name_the_extra_when_it_is_missing(
     assert "zai-core-python[fetch]" in errors[module]
 
 
+def test_the_light_examples_run_from_the_wheel_alone(
+    light_venv: Path, tmp_path: Path
+) -> None:
+    """No zcap, jail tools, fetch packages or Archon: only the wheel."""
+    if not (REPO / "examples" / "extract-price").is_dir():
+        pytest.skip("needs a repository checkout")
+    check_examples(str(light_venv / "bin" / "python"), tmp_path)
+
+
 def test_the_zfetch_script_names_the_extra(light_venv: Path) -> None:
     completed = subprocess.run(
         [str(light_venv / "bin" / "zfetch"), "--help"],
@@ -145,12 +174,12 @@ def test_the_zfetch_script_names_the_extra(light_venv: Path) -> None:
     )
 
     assert completed.returncode != 0
-    assert "zai-core-python[fetch]" in completed.stderr
+    assert re.search(r"zai-core-python\[(cli|fetch)\]", completed.stderr)
 
 
 def test_the_extras_are_declared_in_the_metadata() -> None:
     meta = metadata("zai-core-python")
-    assert sorted(meta.get_all("Provides-Extra") or []) == ["fetch", "sandbox"]
+    assert sorted(meta.get_all("Provides-Extra") or []) == ["cli", "fetch", "sandbox"]
     core = [r for r in meta.get_all("Requires-Dist") or [] if "extra ==" not in r]
     names = sorted(re.match(r"[A-Za-z0-9_.-]+", r).group() for r in core)  # type: ignore[union-attr]
-    assert names == ["httpx", "pydantic", "zcap-python"]
+    assert names == ["httpx", "pydantic"]

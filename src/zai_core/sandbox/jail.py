@@ -15,12 +15,11 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
-from zai_core._env import getenv
 from zai_core.sandbox._capture import BoundedCapture
 
 
@@ -47,10 +46,10 @@ def _pasta_prefix(
     """Build the pasta wrapper that gives the jail outbound-only connectivity.
 
     Fails closed. Falling back to the host namespace when pasta is missing would
-    silently restore exactly the weakness `egress` exists to remove, and a silent
-    downgrade is the failure mode this sandbox has been bitten by repeatedly.
+    silently restore exactly the weakness `egress` exists to remove, and nobody
+    would see it: the run would still succeed.
     """
-    binary = getenv(_PASTA_ENV) or shutil.which("pasta")
+    binary = os.environ.get(_PASTA_ENV) or shutil.which("pasta")
     if not binary or not Path(binary).is_file():
         raise PolicyError(
             f"network class {network_class!r} requires pasta (Debian/Ubuntu: the "
@@ -64,11 +63,10 @@ def _pasta_prefix(
         # namespace; without this the author regains a route to host services.
         "--no-map-gw",
         # pasta forwards ports between the namespace and the init namespace in
-        # BOTH directions by default (`-t auto`, `-T auto`). `-T auto` is what
-        # made a host-only service on 127.0.0.1 answer inside the jail -- the
-        # first version of this prefix left it on and a jail probe read the
-        # service verbatim. `-t none` is the matching inbound refusal: nothing
-        # the author binds should be reachable from the host either.
+        # BOTH directions by default (`-t auto`, `-T auto`). With `-T auto` a
+        # host-only service on 127.0.0.1 answers inside the jail. `-t none` is
+        # the matching inbound refusal: nothing the author binds should be
+        # reachable from the host either.
         "-t",
         "none",
         # Outbound namespace-loopback -> host-loopback forwarding: none, except
@@ -262,7 +260,7 @@ def _network_filter_prefix(network_class: str) -> list[str]:
     Fails closed like `_pasta_prefix`: without nft the author would reach every
     host service bound to 0.0.0.0 through the host's other addresses.
     """
-    binary = getenv(_NFT_ENV) or shutil.which(
+    binary = os.environ.get(_NFT_ENV) or shutil.which(
         "nft", path=os.pathsep.join([os.environ.get("PATH", ""), "/usr/sbin", "/sbin"])
     )
     if not binary or not Path(binary).is_file():
@@ -301,12 +299,9 @@ def _network_filter_prefix(network_class: str) -> list[str]:
 #           Keep it for operator escape hatches, never for an author. It needs
 #           `allow_host_network=True` besides the class name.
 #
-# "egress" exists because "host" was the only way to grant an author network at
-# all, and granting it is mandatory -- the jailed process is agy, which must
-# reach its model API. On 2026-08-07 a discovery author used that opening to
-# fetch candidate sites with raw `urllib.request`, bypassing the broker's budget,
-# provenance, and its `_deny_non_public_host` SSRF guard entirely. A jail probe
-# confirmed the same posture reads host-only loopback services verbatim.
+# An author needs a network to reach its model API. "host" would also let it read
+# host-only loopback services and fetch around the broker's budget, provenance
+# and public-host guard, so "egress" is what a plain grant of network means.
 _NETWORK_CLASSES = frozenset({"none", "egress", "allowlist", "host"})
 # The classes that get their own namespace from pasta.
 _PRIVATE_NETWORK_CLASSES = frozenset({"egress", "allowlist"})
@@ -434,7 +429,7 @@ class AgentExecutionPolicy:
     output_path: Path
     network_class: str
     tool_names: frozenset[str]
-    max_tool_calls: int
+    max_broker_calls: int
     max_result_bytes: int
     max_cumulative_result_bytes: int
     max_wall_time_s: int
@@ -442,12 +437,12 @@ class AgentExecutionPolicy:
     broker_socket: Path | None = None
     client_path: Path | None = None
     client_name: str = "stage"
-    # Filesystem-only posture: host paths made available to the author's own runtime
-    # (e.g. the agy binary + its ~/.gemini state) so a full agent CLI can execute inside
-    # the jail. These are the deliberate holes in an otherwise deny-all filesystem — the
-    # project tree stays unbound, so source reads (bucket-C) remain impossible. Binding
-    # runtime state and allowing network (network_class="host") is the weaker, operator-
-    # chosen posture: it confines the filesystem but not the network.
+    # Host paths the engine's own runtime needs, bound at the same path: the
+    # capture root that holds the author's private HOME, or a judge's one-shot
+    # folders. Each must lie under /tmp or the user runtime directory, with no
+    # component named in _FORBIDDEN_BIND_NAMES, so the host's `~/.gemini` is
+    # refused. The project tree is not among them. Binds confine the filesystem
+    # only; `network_class` decides what the network reaches.
     runtime_ro_binds: tuple[Path, ...] = ()
     runtime_rw_binds: tuple[Path, ...] = ()
     runtime_env: tuple[tuple[str, str], ...] = ()
@@ -491,8 +486,8 @@ class AgentExecutionPolicy:
             raise PolicyError(
                 "unsupported capability names: " + ", ".join(sorted(unsupported))
             )
-        if self.max_tool_calls < 0:
-            raise PolicyError("max_tool_calls cannot be negative")
+        if self.max_broker_calls < 0:
+            raise PolicyError("max_broker_calls cannot be negative")
         for field in (
             "max_result_bytes",
             "max_cumulative_result_bytes",
@@ -656,6 +651,8 @@ class JailRunner:
             "--dev",
             "/dev",
             "--tmpfs",
+            "/dev/shm",
+            "--tmpfs",
             "/tmp",
             "--dir",
             "/workspace",
@@ -725,6 +722,9 @@ class JailRunner:
             ):
                 if os.path.exists(system_file):
                     argv.extend(["--ro-bind", system_file, system_file])
+        # bwrap's own root and /dev are writable tmpfs mounts. Once everything
+        # is in place, close them; the mounts on top of them keep their modes.
+        argv.extend(["--remount-ro", "/dev", "--remount-ro", "/"])
         argv.extend(["--", *command])
         if policy.network_class in _PRIVATE_NETWORK_CLASSES:
             # pasta must own the namespace, so it wraps bwrap rather than the
@@ -748,8 +748,7 @@ class JailRunner:
 
         Passed as the process environment, never as `--setenv` arguments: argv
         is world-readable in /proc/<pid>/cmdline and runtime_env carries
-        credentials. Nothing is inherited from the caller, which is what
-        `--clearenv` used to guarantee.
+        credentials. Nothing is inherited from the caller.
         """
         env = {"PATH": "/workspace/bin:/usr/bin:/bin"}
         if policy.broker_socket is not None and policy.client_path is not None:
@@ -795,14 +794,14 @@ class JailRunner:
         output_path.mkdir(parents=True, exist_ok=True)
         if output_path.is_symlink() or not output_path.is_dir():
             raise PolicyError("policy output path must be a non-symlink directory")
-        with tempfile.TemporaryDirectory(prefix="zai-core-jail-") as temporary:
-            staged_inputs = Path(temporary) / "inputs"
+        with _staging_folder() as temporary:
+            staged_inputs = temporary / "inputs"
             staged_inputs.mkdir()
             self._stage_inputs(input_paths, staged_inputs)
             with (
                 contextlib.nullcontext(subprocess.DEVNULL)
                 if stdin_path is None
-                else _open_stdin_copy(stdin_path, Path(temporary) / "stdin")
+                else _open_stdin_copy(stdin_path, temporary / "stdin")
             ) as stdin:
                 argv = self.argv(
                     command,
@@ -834,6 +833,35 @@ class JailRunner:
                 # leave the jail running.
                 if process.returncode is None:
                     _stop_jail(capture)
+
+
+@contextlib.contextmanager
+def _staging_folder() -> Iterator[Path]:
+    """A private folder for one run's copies, removed even if this process is killed.
+
+    `_janitor.py` is started while the folder is still empty and stopped after
+    the folder is gone.
+    """
+    janitor: subprocess.Popen[bytes] | None = None
+    try:
+        with tempfile.TemporaryDirectory(prefix="zai-core-jail-") as temporary:
+            script = str(Path(__file__).with_name("_janitor.py"))
+            janitor = subprocess.Popen(
+                [sys.executable, "-I", "-S", script, os.path.abspath(temporary)],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                cwd="/",
+                env={},
+                start_new_session=True,
+            )
+            yield Path(temporary)
+    finally:
+        if janitor is not None:
+            janitor.kill()
+            janitor.wait()
+            if janitor.stdin is not None:
+                janitor.stdin.close()
 
 
 def _reaper_prefix() -> list[str]:

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import ipaddress
-import os
 import socket
 
 import pytest
@@ -49,13 +48,7 @@ def fake_dns(monkeypatch) -> dict[str, list[str]]:
 
 @pytest.fixture(autouse=True)
 def _isolated_zai_core_config(monkeypatch, tmp_path_factory) -> None:
-    """Never read the developer's real ~/.config/zai-core (relayed credentials).
-
-    Also drops deprecated ZANCO_* variables from the developer's shell, which
-    the readers would otherwise fall back to.
-    """
-    for name in [n for n in os.environ if n.startswith("ZANCO_")]:
-        monkeypatch.delenv(name)
+    """Never read the developer's real ~/.config/zai-core (relayed credentials)."""
     monkeypatch.setenv(
         "ZAI_CORE_CONFIG_DIR", str(tmp_path_factory.mktemp("zai-core-config") / "none")
     )

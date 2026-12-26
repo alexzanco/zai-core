@@ -4,6 +4,109 @@ What changed in `zai-core` (named `zanco` before 0.8.0) and when it was proven. 
 incompatible changes; [PUBLIC-API.md](PUBLIC-API.md) has the full interface
 text.
 
+## 0.13.0 — 2026-12-26
+
+The public interface is smaller and written down: [PUBLIC-API.md](PUBLIC-API.md)
+lists every supported name, what is stable and one table of exit codes. The
+names from before 0.8 (`zanco`), which were announced to go at 1.0, go now.
+
+### New and changed
+
+- New, experimental: `zc.run` and `zc.check` run a producer, check its drafts and
+  save only the exact bytes that passed. With them: `zc.checks`, `zc.command`,
+  `zc.human` with `zc.approve` and `zc.reject`, and `FileTarget`, `SqliteTarget`
+  and `CallbackTarget`. See
+  [PUBLIC-API.md](PUBLIC-API.md#run-check-and-save-experimental).
+- **Incompatible:** `zcap-python` is no longer installed by default. Ask for
+  `zai-core-python[cli]` to use `zai_core.cli` or `zfetch`.
+- `import zai_core` no longer loads the jail, the judge or the engine adapters.
+  They load when first used.
+- **Incompatible:** state schema 6 adds three tables. A store is upgraded on
+  first use; older versions then refuse it. Back up a production store first.
+- `StageEvaluationRequest` and `StageCommitRequest` take optional
+  `artifact_bytes`: bytes to judge and commit instead of the file.
+- The jail's `/`, `/etc`, `/dev`, `/workspace` and other folders that bwrap
+  makes are read-only. A step could create files in them, though never on the
+  host. Scratch files go in HOME, `/tmp` or `/dev/shm`. A caller of
+  `JailRunner` that sets no HOME can no longer write below `/`.
+- A supervisor killed with SIGKILL no longer leaves the staged inputs in
+  `/tmp/zai-core-jail-*`. A janitor process removes the folder. See
+  [the contract](contracts/agent-execution-policy.md#run-limits-and-teardown)
+  for the cases where it stays.
+
+### Interface
+
+- New in `zai_core.judge`: `merge_samples`, `quoted_phrases`, `artifact_headings`.
+- New in `zai_core.sandbox`: `supervisor_exit_code`, `CAPABILITY_ARGUMENTS`,
+  `CAPABILITY_COMMANDS`, `BROKER_CLIENT_TIMEOUT_S`.
+- New in `zai_core.rubric`: `EARNED_BY_PATTERN`.
+- The `cli` extra needs zcap-python 0.7 or 0.8. zcap 1.0 reserves exit code 5,
+  which `fetch_quality` uses. The zcap tools are separate installs and may be 1.x.
+- zfetch, token accounting and gate governance are experimental: they may change
+  in a minor release.
+
+### Upgrading to 0.13.0
+
+Besides the changes marked **Incompatible** above, every break is in this table. State stores and stored verdicts keep working: every
+store version still migrates, and stored verdicts are read and reused.
+
+| Old | New |
+|---|---|
+| `zai_core.state.open_run` | `StageRuntime(conn).evaluate(StageEvaluationRequest(...))` opens the run. |
+| `zai_core.state.finish_run(conn, run_id, status)` | `StageRuntime(conn).finish_run(run_id, module=..., status=...)` |
+| `zai_core.state.commit_guard` | `StageRuntime(conn).commit(StageCommitRequest(...))` |
+| `zai_core.state.stage_instance_id` | No replacement. Name a stage instance by `run_id`, `stage` and `item_key`. |
+| `zai_core.state.start_attempt`, `finish_attempt`, `record_artifact`, `record_verdict` | `StageRuntime.evaluate` |
+| `zai_core.state.latest_verdict` | `StageRuntime.report` or `StageRuntime.verdict_history` |
+| `zai_core.state.recover_interrupted_attempts` | `StageRuntime.finish_running_runs`; `evaluate` also closes a stranded attempt. |
+| `zai_core.gate.run_gate` | `StageRuntime.evaluate` |
+| `zai_core.judge.run_judge`, `zai_core.run_judge` | `zai_core.gate.judge_check(rubric)`, used as the function of an `llm` `NamedCheck`. `rubric` is a path or a loaded `Rubric`. |
+| `zai_core.judge.judge_output_schema`, `zai_core.judge_output_schema` | No replacement. The judge builds the schema itself. |
+| `zai_core.gate._judge_check(rubric, fn)` (private) | `zai_core.gate.judge_check(rubric, fn)` |
+| `zai_core.judge._agreed_samples(outcomes, rubric, meta, text)` (private) | `zai_core.judge.merge_samples(outcomes, rubric, text)`. The merge's keys are on the result's `judge_meta`; no `meta` argument is changed. It raises `ValueError` without an outcome, or for a sample that is not `pass` or `fail`. |
+| `zai_core.judge._quoted_phrases(reason, headings)` (private) | `zai_core.judge.quoted_phrases(reason, headings)` |
+| `zai_core.judge._artifact_headings(text)` (private) | `zai_core.judge.artifact_headings(text)` |
+| Sandbox policy key `max_tool_calls` | `max_broker_calls`. The old key is refused. |
+| `AgentExecutionPolicy(max_tool_calls=...)` | `AgentExecutionPolicy(max_broker_calls=...)` |
+| `budget: max_tool_calls` in an Archon workflow node | No change. It counts the tool calls of the author's CLI, not broker calls. |
+| `zai-core-sandbox` exit 2 for `SANDBOX_FAIL_CLOSED` | 120 |
+| `zai-core-sandbox` exit 3 for `BROKER_FAILED` | 121 |
+| `zai-core-sandbox` exit 2 for `AUTHOR_EXIT_NONZERO` | 122 |
+| `zai-core-sandbox` exit 2 for any other failure | 123 |
+| Exit 2 for a command-line usage error; 0, 124 and 125 | No change. |
+| A supervisor executable with its own exit-code mapping | Return `zai_core.sandbox.supervisor_exit_code(result)`; report a `PolicyError` as `SANDBOX_FAIL_CLOSED`. |
+| `ZANCO_*` environment variables | `ZAI_CORE_*`. The old names are not read. |
+| `~/.config/zanco/` | `~/.config/zai-core/`. Move it yourself: `mv ~/.config/zanco ~/.config/zai-core`, or move its files if the new folder exists. Then change paths under the old folder in your Archon config. |
+| `$XDG_STATE_HOME/zanco/chrome-profile` (default `~/.local/state/...`) | `$XDG_STATE_HOME/zai-core/chrome-profile`. Move it yourself, or delete it to start empty. A headed render refuses until then. |
+| Rubric `contractVersion: zanco-rubric.v1` | `zai-rubric.v1`. The edit changes the rubric's hash, so open items are judged again once. |
+| Policy without `engine` for a command named `agy` | Add `"engine": "agy"`. The run is refused without it. |
+
+### Documentation
+
+- ARCHITECTURE.md maps every module and the direction of imports.
+- CONTEXT.md defines the terms the code uses.
+- PLAYBOOK.md marks each rule as enforced by the library or as a convention, and
+  describes `context: same` next to a fresh session, with the trade-off.
+- SECURITY.md matches the code. A commit checks a stored verdict against the
+  artifact's hash; it does not run the checks again.
+- Tests check the module map, the tests the playbook cites, and every relative
+  Markdown link and anchor.
+
+### First run and operations
+
+- `zai-core setup --supervisor PATH` writes your supervisor as `supervisorBin`.
+  The Archon plugin runs only a supervisor its config trusts, and setup's output
+  now says so.
+- The quickstart runs as written. It names the supervisor trust step, runs from
+  the example's folder, and CI runs its commands from the built wheel with a stub
+  model.
+- New [docs/jailed-node.md](docs/jailed-node.md) (packet, supervisor, workflow)
+  and [docs/operations.md](docs/operations.md) (logs, failed runs, resume,
+  backups, quota).
+- Every direct dependency has a lower bound, tested in CI with
+  `uv sync --resolution lowest-direct`.
+- `uv run pytest` works in a fresh clone without `uv build` first.
+
 ## 0.12.0 — 2026-12-25
 
 ### Gate, judge and broker
@@ -16,29 +119,26 @@ unchanged rubric, model and runtime reuse a verdict as before. Gates with only
 deterministic checks keep their verdicts.
 
 - A check built as `NamedCheck(..., judge_check(rubric))` did not carry the
-  rubric into the fingerprint, so an edited rubric reused the old green
-  (REV2-R7-003). `judge_check` also takes a loaded `Rubric` now.
+  rubric into the fingerprint, so an edited rubric reused the old green.
+  `judge_check` also takes a loaded `Rubric` now.
 - A verdict whose engine reports another model than the requested one gets
-  `judge.modelMismatch` (REV-P1-033). Its status does not change.
-- Exception text, host paths included, reached the author through gate feedback
-  (REV2-R7-006).
-- A rubric with an empty body loaded and was sent with no instructions
-  (REV2-R7-007).
-- Judge work folders were never removed (REV-L2-002). The gate removes those
-  older than 7 days.
+  `judge.modelMismatch`. Its status does not change.
+- Exception text, host paths included, reached the author through gate feedback.
+- A rubric with an empty body loaded and was sent with no instructions.
+- Judge work folders were never removed. The gate removes those older than 7
+  days.
 - Jailed judges failed on every call with `TMPDIR` outside `/tmp` and the
-  runtime dir (REV2-R1-009).
+  runtime dir.
 - A rate limit or quota that outlasted the waits ended as
-  `JUDGE_EXECUTION_ERROR` (REV-P1-004).
+  `JUDGE_EXECUTION_ERROR`.
 - The claude judge's prompt, artifact and sources included, was on its command
-  line, readable by every local user; it is on stdin now (REV-L4-015). `agy`
-  still takes it as an argument.
+  line, readable by every local user; it is on stdin now. `agy` still takes it
+  as an argument.
 - The broker counted and sent non-ASCII text as `\uXXXX` escapes and refused
-  results well under the budget (REV2-R7-004).
-- A refused verdict was always retried as "unknown code" (REV-L7-006); three
-  messages and docstrings were wrong (REV-L7-004).
-- Removed an unused tool-call watcher that could block forever on timeout
-  (REV-L5-006, REV-L7-010).
+  results well under the budget.
+- A refused verdict was always retried as "unknown code"; three messages and
+  docstrings were wrong.
+- Removed an unused tool-call watcher that could block forever on timeout.
 
 Breaking changes:
 
@@ -65,34 +165,33 @@ Run records and verdicts survive locks, crashes and parallel starts. No schema
 change.
 
 - Processes that opened a fresh or old store at the same time crashed with
-  errors such as `no such table`. They now take turns (REV2-R1-001).
+  errors such as `no such table`. They now take turns.
 - A store written by a newer zai-core was used as if it were current. It is now
-  refused with `state-schema-newer` (REV-L2-006).
+  refused with `state-schema-newer`.
 - A lock held while a verdict was recorded lost the judge's result and left the
   attempt `running`. `evaluate` now waits up to 120 seconds, and a stranded
-  attempt is closed by the next one (REV-L5-004).
+  attempt is closed by the next one.
 - `END`, or a `COMMIT` behind a comment, got through `RestrictedWriter`, so a
-  failing `domain_write` could leave its rows committed (REV-L5-021).
-- New: `StageRuntime.finish_run`, `finish_running_runs(idle_for=...)`
-  (REV-P1-002), `StageEvaluationRequest.max_item_attempts` (REV-L3-006) and
-  `CapabilityBroker(call_log=...)` (REV-P1-021).
+  failing `domain_write` could leave its rows committed.
+- New: `StageRuntime.finish_run`, `finish_running_runs(idle_for=...)`,
+  `StageEvaluationRequest.max_item_attempts` and
+  `CapabilityBroker(call_log=...)`.
 
 Breaking or changed behaviour:
 
-- `ensure_state_schema` and `StageRuntime` no longer leave
-  `PRAGMA foreign_keys` on. A module that relied on that must set it on its own
-  connections (REV-L2-007).
+- `ensure_state_schema` and `StageRuntime` no longer leave `PRAGMA foreign_keys`
+  on. A module that relied on that must set it on its own connections.
 - `domain_write` that ends the guard's transaction now raises
   `guard-transaction-ended` instead of returning.
 
 ### Network allowlist
 
 - A step can be limited to named hosts: `"net": {"allow": ["api.example.com",
-  "*.example.com"]}` in the policy file, `network_class="allowlist"` in Python. The
-  jail has no route and no DNS. Its only way out is a proxy in the supervisor that
-  tunnels to the listed hosts on port 443. With a credential relay the list may be
-  empty, and the step then reaches the model API and nothing else. `net: true` is
-  unchanged (REV-L4-004).
+  "*.example.com"]}` in the policy file, `network_class="allowlist"` in Python.
+  The jail has no route and no DNS. Its only way out is a proxy in the
+  supervisor that tunnels to the listed hosts on port 443. With a credential
+  relay the list may be empty, and the step then reaches the model API and
+  nothing else. `net: true` is unchanged.
 - `SupervisorResult.refused_hosts`, also in the JSON that `zai-core-sandbox` prints,
   names the destinations such a run was refused.
 
@@ -146,20 +245,19 @@ Fetching keeps a page's content or names what went wrong.
 
 - A page wrapped in one `<form>` (ASP.NET WebForms) lost almost all its text
   without an error. Forms are now unwrapped; fields, option lists, field labels
-  and buttons are still left out, and a form that is a cookie banner or dialog is
-  left out whole (REV2-R3-001).
+  and buttons are still left out, and a form that is a cookie banner or dialog
+  is left out whole.
 - On a page under 100 words, the main-content step could drop the email or postal
   address. The full-page text is now kept in that case.
-- A PDF over the converter's text limits was reported as `pdf_scanned`
-  (REV2-R3-004).
+- A PDF over the converter's text limits was reported as `pdf_scanned`.
 - A broken or cut-off docx, epub or zip came back as successful text made of its
-  raw bytes (REV2-R3-005).
-- An HTML block or consent page at a URL ending `.pdf`, `.zip`, `.docx` or `.epub`
-  skipped the block and thin checks (REV2-R3-006).
-- A charset naming a codec such as `base64` or `rot13` crashed extraction and site
-  discovery (REV2-R3-009).
-- A failed render fallback discarded the successful HTTP fetch (REV2-R2-012).
-- `zfetch fetch` stored a block page as a source and exited 0 (REV-P1-025).
+  raw bytes.
+- An HTML block or consent page at a URL ending `.pdf`, `.zip`, `.docx` or
+  `.epub` skipped the block and thin checks.
+- A charset naming a codec such as `base64` or `rot13` crashed extraction and
+  site discovery.
+- A failed render fallback discarded the successful HTTP fetch.
+- `zfetch fetch` stored a block page as a source and exited 0.
 
 Behaviour changes, for code that matches on these values (the full set is in
 [PUBLIC-API.md](PUBLIC-API.md), "Fetch outcomes"):
@@ -208,22 +306,22 @@ Limits and long prompts:
   stdin, for prompts too long for one argument. `run_supervised` and
   `JailRunner.run` take `stdin_path=None`.
 - Every request and render now has a total time limit; a server that sent a byte
-  now and then, or a page that never left its main thread, held a call for ever
-  (REV2-R2-007, REV2-R2-008). New `total_timeout` / `total_timeout_ms` keywords,
-  error code `fetch-deadline-exceeded`.
+  now and then, or a page that never left its main thread, held a call for ever.
+  New `total_timeout` / `total_timeout_ms` keywords, error code
+  `fetch-deadline-exceeded`.
 - Counting the words of a rendered page is linear; a page full of unclosed
-  `<script` strings stalled every render (REV2-R2-009).
-- `fetch_xml` had no byte limit and `render` applied its limit only after the whole
-  DOM was in Python (REV2-R2-010). Both now stop at the limit; `render` without
+  `<script` strings stalled every render.
+- `fetch_xml` had no byte limit and `render` applied its limit only after the
+  whole DOM was in Python. Both now stop at the limit; `render` without
   `max_bytes` is limited to 50 MiB, and one browser to 200 MB received.
-- PDF, docx, epub and zip conversion runs in a child process with memory and time
-  limits (REV2-R3-002, REV2-R3-003). `extract_pdf_sections` releases each page and
-  takes `max_pages` and `max_chars`. Behaviour change: a limit, markitdown's own
-  included, raises `ResourceLimitError`; before, `extract_via_markitdown` returned
-  empty text for a PDF over markitdown's character budget.
+- PDF, docx, epub and zip conversion runs in a child process with memory and
+  time limits. `extract_pdf_sections` releases each page and takes `max_pages`
+  and `max_chars`. Behaviour change: a limit, markitdown's own included, raises
+  `ResourceLimitError`; before, `extract_via_markitdown` returned empty text for
+  a PDF over markitdown's character budget.
 - A jail stopped while it was starting could, rarely, leave a process running and
   took five seconds longer to stop. The wrapper is now held before its children.
-- Deeply nested HTML no longer costs the square of its depth (REV2-R3-008).
+- Deeply nested HTML no longer costs the square of its depth.
 
 ## 0.10.2 — 2026-12-25
 
@@ -358,9 +456,9 @@ release. Migration steps and the compatibility shims are in
 
 ## 0.7.0 — 2026-12-21
 
-Compatible additions for the workflow-versus-single-prompt experiment
-(REV-L3-003, REV-L1-006, REV-P1-003). Migration 004 adds the nullable column
-`zanco_stage_attempts.provenance_json`; no data is rewritten.
+Compatible additions for the workflow-versus-single-prompt experiment. Migration
+004 adds the nullable column `zanco_stage_attempts.provenance_json`; no data is
+rewritten.
 
 - `StageEvaluationRequest.provenance` and `StageBinding.provenance`: optional
   string mapping stored per attempt (orchestrator run id, author model, author
@@ -379,10 +477,9 @@ Compatible additions for the workflow-versus-single-prompt experiment
   no longer needs to hold a model credential. The supervisor starts a host-side
   relay per run (`zanco.sandbox.relay`); the jail gets `ANTHROPIC_BASE_URL` and
   a per-run secret, pasta forwards that one TCP port, and the relay forwards
-  only the Anthropic API paths with the real credential injected (REV-L4-004).
-  New policy key `credential` and `zanco-sandbox run --credential KIND:PATH`;
-  `net: none|host` with a credential is refused, as is passing a real
-  credential next to it.
+  only the Anthropic API paths with the real credential injected. New policy key
+  `credential` and `zanco-sandbox run --credential KIND:PATH`; `net: none|host`
+  with a credential is refused, as is passing a real credential next to it.
 - `zanco setup`: guided host checks, credential storage (0600, under
   `~/.config/zanco/`) and Archon plugin config. API key is the default;
   `claude-setup-token` through the relay is opt-in and flagged (terms unsettled).
@@ -393,10 +490,10 @@ Compatible additions for the workflow-versus-single-prompt experiment
 Incompatible: judges need pasta and nftables; sandbox policy files with
 unknown keys are refused.
 
-- Judge jails run in the `egress` network class instead of `host`: public
-  hosts only, never the host or its networks (REV-P1-009). Missing pasta or
-  nft fails the judge with `JUDGE_EXECUTION_ERROR`, without a fallback.
-  Judge meta records `networkClass`.
+- Judge jails run in the `egress` network class instead of `host`: public hosts
+  only, never the host or its networks. Missing pasta or nft fails the judge
+  with `JUDGE_EXECUTION_ERROR`, without a fallback. Judge meta records
+  `networkClass`.
 - Contracts describe the code: `verdict.schema.json` lists every judge-meta
   key the judge writes and adds `judge.extensions` for module annotations
   (modules that put keys such as `advisory` or `lateRound` beside the
