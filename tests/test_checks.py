@@ -119,18 +119,16 @@ def test_other_numbers_fail(draft: str) -> None:
     "draft, source",
     [
         ("höchstens 6 Wochen", "höchstens sechs Wochen"),
-        ("не дольше 8 недель", "Höchstens Acht Wochen"),
+        ("at most 8 weeks", "Höchstens Acht Wochen"),
         ("30 Tage", "dreißig Tage"),
         ("30 Tage", "dreissig Tage"),
         ("21 Tage", "einundzwanzig Tage"),
         ("25 days", "twenty-five days"),
         ("25 days", "Twenty five days"),
-        ("3 months", "в течение трёх месяцев"),
-        ("24 часа", "двадцать четыре часа"),
         ("2 or 3", "two or three"),
         ("5 and 6", "five and six"),
         # The unit is not compared, as with "5 Milliarden" in digits.
-        ("5 млрд евро", "auf fünf Milliarden Euro"),
+        ("5 bn euro", "auf fünf Milliarden Euro"),
     ],
 )
 def test_a_number_word_in_the_source_counts(draft: str, source: str) -> None:
@@ -145,10 +143,8 @@ def test_a_number_word_in_the_source_counts(draft: str, source: str) -> None:
         ("20 days", "twenty-five days"),
         ("5 days", "twenty-five days"),
         ("5 Tage", "fünfzig Tage"),
-        ("20 часов", "двадцать четыре часа"),
         ("5 euro", "five hundred euro"),
         ("5 euro", "two hundred and five euro"),
-        ("5 евро", "пять тысяч евро"),
         ("2 Tage", "zweifellos"),
         # Articles look like the word for 1, so it is not read.
         ("1 page", "one of the pages"),
@@ -158,6 +154,24 @@ def test_a_number_word_is_read_whole(draft: str, source: str) -> None:
     assert _codes(checks.numbers_in("page"), draft, page=source) == [
         "NUMBER_NOT_IN_SOURCE"
     ]
+
+
+@pytest.mark.parametrize(
+    "draft, source, codes",
+    [
+        ("3 mois", "Trois mois", []),
+        ("24 heures", "vingt-quatre heures", []),
+        ("6 Wochen", "sechs Wochen", []),
+        ("3 euros", "trois mille euros", ["NUMBER_NOT_IN_SOURCE"]),
+        ("20 heures", "vingt-quatre heures", ["NUMBER_NOT_IN_SOURCE"]),
+    ],
+)
+def test_a_caller_can_add_number_words(draft: str, source: str, codes: list) -> None:
+    words = {"Trois": 3, "quatre": 4, "vingt": 20, "mille": 1000}
+
+    assert _codes(checks.numbers_in("page", words=words), draft, page=source) == codes
+    if not draft.endswith("Wochen"):
+        assert _codes(checks.numbers_in("page"), draft, page=source) != []
 
 
 @pytest.mark.parametrize("check", [checks.quotes_in("x"), checks.numbers_in("x")])

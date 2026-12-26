@@ -76,7 +76,7 @@ pip install 'zai-core-python[fetch,sandbox]'   # everything a consumer of 0.8 ha
 it is declared so the spec stays stable. Importing `zai_core.fetch` without the
 `fetch` extra raises an `ImportError` that names the fix. After installing
 `fetch`, run `playwright install chromium` for the render fallback.
-See [PUBLIC-API.md](PUBLIC-API.md#install-and-extras-090).
+See [PUBLIC-API.md](PUBLIC-API.md#install-and-extras).
 
 ### Browser sandbox
 

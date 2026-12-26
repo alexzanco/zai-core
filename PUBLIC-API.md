@@ -636,11 +636,11 @@ stdin, or replaces `{prompt}` in an argument. A failed run is `error` and uses
 no round.
 
 **Ready-made checks**, in `zc.checks`: `schema(Model)`, `quotes_in(name)`,
-`links_reachable(max_links=20, timeout=10)` and `numbers_in(name)`. They show
+`links_reachable(max_links=20, timeout=10)` and `numbers_in(name, words=None)`. They show
 less than they may seem to: a number or a quote occurs in the input, not that it
 is the right one or who said it. `numbers_in` checks the draft's digits; in the
-input it also reads German, English and Russian words for 2 to 99. `quotes_in`
-reads double quotes only.
+input it also reads German and English words for 2 to 99, and those you add:
+`words={"trois": 3, "mille": 1000}`. `quotes_in` reads double quotes only.
 `links_reachable` lets whoever writes the draft make your machine request any
 public URL.
 

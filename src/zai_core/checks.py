@@ -17,7 +17,7 @@ import json
 import re
 import socket
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from decimal import Decimal
 from urllib.parse import quote, urljoin, urlsplit
 
@@ -213,41 +213,38 @@ def _readings(token: str) -> set[Decimal | str]:
 
 
 def _number_words() -> dict[str, int]:
-    """German, English and Russian words for 1 to 99, in lower case."""
+    """German and English words for 1 to 99, in lower case."""
     table = {
         # The forms of 1 are here for "twenty-one" only.
-        1: "ein one один одна одно одного одной одному одну одним одном",
-        2: "zwei two два две двух двум двумя",
-        3: "drei three три трех трем тремя",
-        4: "vier four четыре четырех четырем четырьмя",
-        5: "fünf five пять пяти пятью",
-        6: "sechs six шесть шести шестью",
-        7: "sieben seven семь семи семью",
-        8: "acht eight восемь восьми восемью восьмью",
-        9: "neun nine девять девяти девятью",
-        10: "zehn ten десять десяти десятью",
-        11: "elf eleven одиннадцать",
-        12: "zwölf twelve двенадцать",
-        13: "dreizehn thirteen тринадцать",
-        14: "vierzehn fourteen четырнадцать",
-        15: "fünfzehn fifteen пятнадцать",
-        16: "sechzehn sixteen шестнадцать",
-        17: "siebzehn seventeen семнадцать",
-        18: "achtzehn eighteen восемнадцать",
-        19: "neunzehn nineteen девятнадцать",
-        20: "zwanzig twenty двадцать",
-        30: "dreissig thirty тридцать",
-        40: "vierzig forty сорок сорока",
-        50: "fünfzig fifty пятьдесят пятидесяти",
-        60: "sechzig sixty шестьдесят шестидесяти",
-        70: "siebzig seventy семьдесят семидесяти",
-        80: "achtzig eighty восемьдесят восьмидесяти",
-        90: "neunzig ninety девяносто девяноста",
+        1: "ein one",
+        2: "zwei two",
+        3: "drei three",
+        4: "vier four",
+        5: "fünf five",
+        6: "sechs six",
+        7: "sieben seven",
+        8: "acht eight",
+        9: "neun nine",
+        10: "zehn ten",
+        11: "elf eleven",
+        12: "zwölf twelve",
+        13: "dreizehn thirteen",
+        14: "vierzehn fourteen",
+        15: "fünfzehn fifteen",
+        16: "sechzehn sixteen",
+        17: "siebzehn seventeen",
+        18: "achtzehn eighteen",
+        19: "neunzehn nineteen",
+        20: "zwanzig twenty",
+        30: "dreissig thirty",
+        40: "vierzig forty",
+        50: "fünfzig fifty",
+        60: "sechzig sixty",
+        70: "siebzig seventy",
+        80: "achtzig eighty",
+        90: "neunzig ninety",
     }
     words = {word: value for value, row in table.items() for word in row.split()}
-    for word, value in list(words.items()):
-        if 11 <= value <= 30 and word.endswith("ь"):
-            words[word[:-1] + "и"] = value
     for tens in range(20, 100, 10):
         for unit in range(1, 10):
             german = f"{table[unit].split()[0]}und{table[tens].split()[0]}"
@@ -257,16 +254,14 @@ def _number_words() -> dict[str, int]:
 
 _NUMBER_WORDS = _number_words()
 # Not "million": like "5 Milliarden" in digits, "fünf Milliarden" gives 5.
-_SCALE = re.compile(
-    "hundert|hundred|tausend|thousand|ст[оа]$|сот|двести|триста|четыреста|тысяч"
-)
+_SCALE = re.compile("hundert|hundred|tausend|thousand")
 _WORD = re.compile(r"[^\W\d_]+")
 
 
-def _word_values(text: str) -> Iterator[Decimal]:
+def _word_values(text: str, table: Mapping[str, int]) -> Iterator[Decimal]:
     """Numbers up to 99 written in words. A part of a larger one is left out."""
     # casefold turns "dreißig" into "dreissig", the usual Swiss spelling.
-    text = text.casefold().replace("ё", "е")
+    text = text.casefold()
     run: list[int | None] = []
     end = -1
 
@@ -279,8 +274,10 @@ def _word_values(text: str) -> Iterator[Decimal]:
 
     for found in _WORD.finditer(text):
         word = found[0]
-        value = _NUMBER_WORDS.get(word)
+        value = table.get(word)
         scale = _SCALE.match(word) is not None
+        if value is not None and value > 99:
+            value, scale = None, True
         joins = end >= 0 and re.fullmatch(r"[\s-]+", text[end : found.start()])
         if not joins:
             yield from number()
@@ -297,8 +294,8 @@ def _word_values(text: str) -> Iterator[Decimal]:
     yield from number()
 
 
-def _source_values(text: str) -> set[Decimal | str]:
-    values: set[Decimal | str] = set(_word_values(text))
+def _source_values(text: str, table: Mapping[str, int]) -> set[Decimal | str]:
+    values: set[Decimal | str] = set(_word_values(text, table))
     for pattern in (_NUMBER, _SPACED):
         for found in pattern.findall(text):
             values |= _readings(found)
@@ -307,17 +304,21 @@ def _source_values(text: str) -> set[Decimal | str]:
     return values
 
 
-def numbers_in(name: str) -> CheckFn:
+def numbers_in(name: str, *, words: Mapping[str, int] | None = None) -> CheckFn:
     """Every number written in digits occurs in the input `name`.
 
     It shows that the number is there, not that it is the right one. Signs and
-    units are not compared. In the input, German, English and Russian words for
-    2 to 99 count too ("sechs" for 6); number words in the draft are not checked.
+    units are not compared. In the input, German and English words for 2 to 99
+    count too ("sechs" for 6); number words in the draft are not checked.
+    `words` adds words of other languages: `{"trois": 3, "vingt": 20, "mille": 1000}`.
+    A word above 99 only marks a larger number, so "trois mille" does not give 3.
     In a JSON draft, field names that contain letters are not read.
     """
 
+    table = _NUMBER_WORDS | {w.casefold(): n for w, n in (words or {}).items()}
+
     def check(draft: Draft) -> list[Reason]:
-        known = _source_values(_input_text(draft, name))
+        known = _source_values(_input_text(draft, name), table)
         try:
             text = draft.text
         except UnicodeDecodeError:
