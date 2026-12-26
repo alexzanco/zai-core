@@ -10,7 +10,9 @@ text.
   and in `FetchQualityError.exit_code`. zcap 1.0 uses 5, 6 and 8 for approvals.
   A module that declares it changes `exit_codes={"fetch_quality": 5}` to 11; a
   script or handler that tests for 5 changes too.
-- The `cli` extra allows zcap-python 1.x.
+- The `cli` extra allows zcap-python 1.x. zcap 1.0 reserves the argument names
+  `batch`, `config`, `confirmation_id`, `deliver`, `dry_run` and `json`: a module
+  command that uses one renames it before moving to zcap 1.x.
 
 ## 0.13.0 — 2026-12-26
 
