@@ -204,7 +204,7 @@ def test_gate_report_uses_same_adapter_binding(monkeypatch) -> None:
         (IoError("io", "io failed"), 9, None, "vendor_error"),
         (
             FetchQualityError("quality", "quality failed", {"reason": "quality"}),
-            5,
+            11,
             "fetch_quality",
             None,
         ),
@@ -222,7 +222,7 @@ def test_module_capability_maps_every_declared_exit_code(
         "fixture",
         config=Config,
         stages=("curate",),
-        exit_codes={"fetch_quality": 5},
+        exit_codes={"fetch_quality": 11},
     )
     capability.dependency(StageAdapter, lambda _binding: RaisingAdapter())
 
@@ -242,14 +242,14 @@ def test_module_capability_only_declares_framework_exit_codes() -> None:
         "fetcher",
         config=Config,
         stages=("curate",),
-        exit_codes={"fetch_quality": 5},
+        exit_codes={"fetch_quality": 11},
     )
 
     # zcap reserves not_found/3 itself (zcap a23f696).
     assert bare._outcome_exit_codes == {"red": 1}
     assert fetcher._outcome_exit_codes == {
         "red": 1,
-        "fetch_quality": 5,
+        "fetch_quality": 11,
     }
 
 
@@ -260,7 +260,7 @@ def test_undeclared_domain_status_is_never_emitted() -> None:
         def bind(self, **_kwargs) -> StageBinding:
             raise FetchQualityError("quality", "quality failed", {"reason": "quality"})
 
-    # This capability does NOT declare fetch_quality, so exit code 5 has no status
+    # This capability does NOT declare fetch_quality, so exit code 11 has no status
     # to map onto and must degrade to a plain error rather than an unmappable one.
     bare = ModuleCapability("bare", config=Config, stages=("curate",))
     bare.dependency(StageAdapter, lambda _binding: RaisingAdapter())

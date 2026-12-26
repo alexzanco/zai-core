@@ -36,7 +36,7 @@ zfetch = Capability(
     "zfetch",
     config=ZfetchConfig,
     description="Fetch and inspect bounded source inventories.",
-    exit_codes={"fetch_quality": 5},
+    exit_codes={"fetch_quality": 11},
 )
 
 

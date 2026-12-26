@@ -398,7 +398,7 @@ def test_zfetch_reports_a_block_page_as_fetch_quality(tmp_path, monkeypatch) -> 
 
     code, payload = invoke("fetch", "--url", "https://example.com/")
 
-    assert code == 5
+    assert code == 11
     assert payload["status"] == "fetch_quality"
     assert payload["result"]["error_kind"] == "blocked"
     assert (tmp_path / payload["result"]["raw_path"]).read_bytes() == page

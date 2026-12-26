@@ -21,7 +21,7 @@ only-include = [
 
 [project]
 name = "zai-core-python"
-version = "0.13.0"
+version = "0.14.0"
 description = "Gated agentic workflows: a jailed author writes, checks and an LLM judge decide, trusted code commits"
 readme = "README.md"
 authors = [{ name = "Alex Zanco" }]
@@ -48,8 +48,7 @@ dependencies = [
 # and raise an ImportError naming it when it is missing (see zai_core._extras).
 [project.optional-dependencies]
 # Module command lines (`zai_core.cli`) and, with `fetch`, the `zfetch` command.
-# zcap 1.0 reserves exit code 5, which fetch_quality uses here.
-cli = ["zcap-python>=0.7,<1"]
+cli = ["zcap-python>=0.7,<2"]
 fetch = [
     "idna>=3.7",
     "markitdown[docx]>=0.1.10",
