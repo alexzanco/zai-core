@@ -18,7 +18,7 @@ def _broker(tmp_path: Path, **extra: object) -> CapabilityBroker:
         allowed_inputs=(packet,),
         output_path=tmp_path / "output",
         network_class="none",
-        tool_names=frozenset({"gate.run-deterministic"}),
+        capability_names=frozenset({"gate.run-deterministic"}),
         max_broker_calls=4,
         max_result_bytes=128,
         max_cumulative_result_bytes=256,

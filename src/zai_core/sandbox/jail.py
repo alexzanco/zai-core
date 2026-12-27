@@ -428,12 +428,12 @@ class AgentExecutionPolicy:
     allowed_inputs: tuple[Path, ...]
     output_path: Path
     network_class: str
-    tool_names: frozenset[str]
+    capability_names: frozenset[str]
     max_broker_calls: int
     max_result_bytes: int
     max_cumulative_result_bytes: int
     max_wall_time_s: int
-    declared_tool_names: frozenset[str] = frozenset()
+    declared_capability_names: frozenset[str] = frozenset()
     broker_socket: Path | None = None
     client_path: Path | None = None
     client_name: str = "stage"
@@ -476,12 +476,14 @@ class AgentExecutionPolicy:
                 "allow_host_network to accept that"
             )
         refuse_broad_output(self.output_path)
-        shadowed = self.declared_tool_names & _CAPABILITIES
+        shadowed = self.declared_capability_names & _CAPABILITIES
         if shadowed:
             raise PolicyError(
                 "declared capability shadows a built-in: " + ", ".join(sorted(shadowed))
             )
-        unsupported = self.tool_names - (_CAPABILITIES | self.declared_tool_names)
+        unsupported = self.capability_names - (
+            _CAPABILITIES | self.declared_capability_names
+        )
         if unsupported:
             raise PolicyError(
                 "unsupported capability names: " + ", ".join(sorted(unsupported))

@@ -43,7 +43,7 @@ def _policy(
         allowed_inputs=(packet,),
         output_path=tmp_path / "output",
         network_class="none",
-        tool_names=names or frozenset({"source.get-slice"}),
+        capability_names=names or frozenset({"source.get-slice"}),
         max_broker_calls=4,
         max_result_bytes=128,
         max_cumulative_result_bytes=256,

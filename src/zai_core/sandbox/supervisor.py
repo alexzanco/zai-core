@@ -7,6 +7,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import signal
 import stat
 import subprocess
@@ -202,7 +203,9 @@ class SupervisorPolicy:
                     output_path=rw_output,
                     network_class=_network_class(values.get("net")),
                     allowed_hosts=_allowed_hosts(values.get("net")),
-                    tool_names=frozenset(_required_strings(values, "capabilities")),
+                    capability_names=frozenset(
+                        _required_strings(values, "capabilities")
+                    ),
                     max_broker_calls=_positive_int(values, "max_broker_calls", 12),
                     max_result_bytes=_positive_int(values, "max_result_bytes", 8192),
                     max_cumulative_result_bytes=_positive_int(
@@ -274,7 +277,12 @@ BrokerFactory = Callable[[SupervisorPolicy, AgentExecutionPolicy], CapabilityBro
 Snapshot = Callable[[Path], None]
 
 
-_PASTA_DNS_WARNING = "Couldn't get any nameserver address\n"
+# pasta's own lines come before the author's. On a host without IPv6 one more,
+# true, line can come first.
+_PASTA_DNS_WARNING = re.compile(
+    r"\A((?:No routable interface for IPv[46]\b[^\n]*\n)*)"
+    r"Couldn't get any nameserver address\n"
+)
 
 
 def _without_pasta_dns_warning(stderr: str, network_class: str) -> str:
@@ -287,7 +295,7 @@ def _without_pasta_dns_warning(stderr: str, network_class: str) -> str:
     if network_class == "allowlist" or (
         network_class == "egress" and any(one.is_loopback for one in _resolvers())
     ):
-        return stderr.removeprefix(_PASTA_DNS_WARNING)
+        return _PASTA_DNS_WARNING.sub(r"\1", stderr)
     return stderr
 
 

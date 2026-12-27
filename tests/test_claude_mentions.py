@@ -83,7 +83,7 @@ def test_in_a_jail_the_switches_are_set(tmp_path: Path, monkeypatch) -> None:
         allowed_inputs=(),
         output_path=tmp_path / "work",
         network_class="egress",
-        tool_names=frozenset(),
+        capability_names=frozenset(),
         max_broker_calls=0,
         max_result_bytes=1,
         max_cumulative_result_bytes=1,

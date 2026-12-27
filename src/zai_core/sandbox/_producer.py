@@ -148,7 +148,7 @@ class JailedCommand:
             allowed_inputs=inputs,
             output_path=folder,
             network_class="allowlist" if self.hosts or self.credential else "none",
-            tool_names=frozenset(),
+            capability_names=frozenset(),
             max_broker_calls=0,
             max_result_bytes=1,
             max_cumulative_result_bytes=1,

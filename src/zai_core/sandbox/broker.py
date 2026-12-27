@@ -181,7 +181,8 @@ class CapabilityBroker:
         if set(capabilities) - self._arguments.keys():
             raise ValueError("undeclared capability handler")
         policy = replace(
-            policy, declared_tool_names=policy.declared_tool_names | declared_names
+            policy,
+            declared_capability_names=policy.declared_capability_names | declared_names,
         )
         policy.validate()
         self.context = context
@@ -197,7 +198,7 @@ class CapabilityBroker:
             raise BrokerDenied("tool-call budget exhausted")
         # Denied requests consume budget too, so capability probing is not free.
         self._calls += 1
-        if capability not in self.policy.tool_names:
+        if capability not in self.policy.capability_names:
             raise BrokerDenied(f"capability not allowed by policy: {capability}")
 
     def _scope(self, external_id: str, run_id: str) -> None:
@@ -340,7 +341,7 @@ class CapabilityBroker:
         if not isinstance(name, str) or not isinstance(arguments, Mapping):
             raise BrokerDenied("invalid capability request")
         if name == "describe":
-            granted = sorted(set(self.policy.tool_names) & set(self._handlers))
+            granted = sorted(set(self.policy.capability_names) & set(self._handlers))
             return {
                 "capabilities": [
                     {

@@ -84,8 +84,21 @@ a new job. Every draft is kept in `gate.db`.
 
 A producer is any function from an `Attempt` to `str` or `bytes`.
 `zc.command(argv)` makes one from a command that reads the prompt on stdin and
-writes its answer to stdout, such as a model's command line. It runs without a
-jail. See [examples/extract-price](examples/extract-price/extract.py).
+writes its answer to stdout, such as a model's command line. See
+[examples/extract-price](examples/extract-price/extract.py).
+
+The command runs as your user, with your files. On Linux, give it a jail:
+
+```python
+ask = zc.command(
+    ["/usr/bin/python3", "/workspace/inputs/write.py"],
+    jail=zc.Jail(inputs=["write.py", "notice.txt"]),
+)
+```
+
+In the jail it reads `/usr` and the named files, writes to one temporary folder,
+and has no network unless you name hosts. It needs
+[bubblewrap](#requirements). If the jail cannot start, the command does not run.
 
 ### A judge
 
@@ -93,6 +106,20 @@ A judge is a function from a `Draft` to a `Verdict`, with an `identity` string.
 It runs only when every check passed. A new `identity` judges drafts again. With
 `judge=zc.human`, the job waits until a person calls `zc.approve` or
 `zc.reject`. See [examples/quoted-summary](examples/quoted-summary/summary.py).
+
+`zc.claude_judge` is a ready-made judge. It asks your installed `claude`, with
+the login it has, and each call uses your quota:
+
+```python
+judge = zc.claude_judge(
+    "Fail a text that states anything the notice does not.",
+    model="claude-haiku-5-5",
+    inputs=["notice"],
+)
+```
+
+It sees the draft and only the inputs you name, and `claude` gets no tools. If
+there is no clear verdict, the result is `error`, never `passed`.
 
 ### What the result says
 
@@ -122,11 +149,12 @@ each, and the ready-made checks.
 
 ### What it does not protect against
 
-- It protects against mistakes, not against a hostile agent. `zc.run` jails
-  nothing. A producer with a shell can edit the store, the checks or the saved
-  file. Keep `store` and `save_to` outside the folder it works in. To hold a
-  hostile agent, run it in a jail, as in [the jailed
-  workflow](#the-jailed-archon-workflow).
+- Without a jail it protects against mistakes, not against a hostile agent. A
+  producer with a shell can edit the store, the checks or the saved file. Keep
+  `store` and `save_to` outside the folder it works in. To hold a hostile agent,
+  give `zc.command` a `jail`, or use [the jailed
+  workflow](#the-jailed-archon-workflow). Your checks and the judge always run
+  outside the jail.
 - A check shows only what it checks. `numbers_in` shows that a number occurs in
   the input, not that it is the right one.
 - A call to the producer or the judge that is interrupted before it returns is

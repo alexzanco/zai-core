@@ -11,7 +11,7 @@ Which one you need depends on who owns the loop:
 Both examples use a stub instead of a model, so they cost nothing. The stub's
 first draft has a wrong price. It is rejected, and the second draft is saved.
 `zc.run` and `zc.check` are [experimental](../PUBLIC-API.md#run-check-and-save-experimental),
-and nothing here runs in a jail.
+and neither example runs in a jail.
 
 ## Archon: the engine owns the loop
 

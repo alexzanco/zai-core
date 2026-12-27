@@ -37,7 +37,7 @@ def _execution_policy(
         output_path=output,
         network_class=network_class,
         allow_host_network=network_class == "host",
-        tool_names=frozenset({"source.get-slice"}),
+        capability_names=frozenset({"source.get-slice"}),
         max_broker_calls=1,
         max_result_bytes=256,
         max_cumulative_result_bytes=256,
@@ -1570,6 +1570,7 @@ def test_supervisor_fails_closed_on_a_symlinked_stdin_file(tmp_path: Path) -> No
 
 
 PASTA_DNS_WARNING = "Couldn't get any nameserver address\n"
+PASTA_NO_IPV6 = "No routable interface for IPv6: IPv6 is disabled\n"
 
 
 class _StderrRunner:
@@ -1586,12 +1587,17 @@ class _StderrRunner:
         # pasta cannot use a loopback resolver itself, and says so. The jail
         # still resolves through the forwarded port 53.
         ("nameserver 127.0.0.53\n", PASTA_DNS_WARNING + "mine\n", "mine\n"),
+        (
+            "nameserver 127.0.0.53\n",
+            PASTA_NO_IPV6 + PASTA_DNS_WARNING + "mine\n",
+            PASTA_NO_IPV6 + "mine\n",
+        ),
         # Only pasta's own line, before the author starts, is dropped.
         ("nameserver 127.0.0.53\n", "mine\n" + PASTA_DNS_WARNING, None),
         # With no resolver at all the warning is true.
         ("", PASTA_DNS_WARNING, None),
     ],
-    ids=["pasta first", "author's own line", "no resolver"],
+    ids=["pasta first", "no IPv6", "author's own line", "no resolver"],
 )
 def test_the_false_pasta_nameserver_warning_is_not_shown_to_the_author(
     tmp_path: Path, monkeypatch, resolv_conf: str, stderr: str, expected: str | None
@@ -1619,7 +1625,9 @@ def test_the_false_pasta_nameserver_warning_is_not_shown_to_the_author(
 
 
 @pytest.mark.skipif(shutil.which("pasta") is None, reason="requires the passt package")
-def test_a_quiet_egress_author_has_an_empty_stderr(tmp_path: Path, monkeypatch) -> None:
+def test_a_quiet_egress_author_sees_no_nameserver_warning(
+    tmp_path: Path, monkeypatch
+) -> None:
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path.parents[2]))
     capture = tmp_path / "capture"
     capture.mkdir(mode=0o700)
@@ -1632,4 +1640,5 @@ def test_a_quiet_egress_author_has_an_empty_stderr(tmp_path: Path, monkeypatch) 
         policy, ["/bin/true"], broker_factory=_broker, capture_root=capture
     )
     assert result.status == "ok", result.stderr
-    assert result.stderr == ""
+    # On a host without IPv6 pasta also says so, and that is true.
+    assert "nameserver" not in result.stderr
