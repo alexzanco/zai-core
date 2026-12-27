@@ -4,6 +4,12 @@ What changed in `zai-core` (named `zanco` before 0.8.0) and when it was proven. 
 incompatible changes; [PUBLIC-API.md](PUBLIC-API.md) has the full interface
 text.
 
+## Unreleased
+
+- `ClaudeCliAdapter`, and so every `claude` judge, no longer attaches the file or
+  folder listing behind an `@path` in its prompt, such as one in the judged text
+  or a source. The path now arrives as plain text. The prompt is unchanged.
+
 ## 0.14.1 — 2026-12-27
 
 - `extract_html` no longer loads the file-type model of markitdown for every

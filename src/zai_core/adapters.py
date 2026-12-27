@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Protocol
 
@@ -243,6 +243,10 @@ class AntigravityAdapter:
         """The file the CLI reads on stdin; agy takes its prompt on argv."""
         return None
 
+    def unjailed_env(self) -> dict[str, str] | None:
+        """The environment of a run without a jail; None inherits the host's."""
+        return None
+
     def _engine_output(
         self, stdout: str, schema: Mapping[str, object] | None
     ) -> dict[str, object] | None:
@@ -346,6 +350,7 @@ class AntigravityAdapter:
                         text=True,
                         check=False,
                         stdin=stdin,
+                        env=self.unjailed_env(),
                     )
             stdout = completed.stdout
             meta["returncode"] = completed.returncode
@@ -404,6 +409,14 @@ class AntigravityAdapter:
         return EngineResult(status, output, raw_path, duration, meta)
 
 
+# `claude -p` attaches the file or the folder listing behind an `@path` in its
+# prompt, also with tools off, and a judge's prompt holds text someone else wrote.
+_NO_MENTIONS = {
+    "CLAUDE_CODE_DISABLE_ATTACHMENTS": "1",
+    "CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1",
+}
+
+
 class ClaudeCliAdapter(AntigravityAdapter):
     """Run a judge through the unmodified `claude -p` binary.
 
@@ -451,6 +464,9 @@ class ClaudeCliAdapter(AntigravityAdapter):
 
     def stdin_path(self, req: EngineRequest) -> Path | None:
         return req.prompt_path
+
+    def unjailed_env(self) -> dict[str, str]:
+        return dict(os.environ) | _NO_MENTIONS
 
     def prerequisites(self) -> AdapterPrereqs:
         quiet_env = (
@@ -507,6 +523,10 @@ class ClaudeCliAdapter(AntigravityAdapter):
 
     def execute(self, req: EngineRequest) -> EngineResult:
         """Surface the CLI's own error text: claude reports it in `result`."""
+        if (policy := req.execution_policy) is not None:
+            env = dict(policy.runtime_env) | _NO_MENTIONS
+            policy = replace(policy, runtime_env=tuple(env.items()))
+            req = replace(req, execution_policy=policy)
         result = super().execute(req)
         try:
             envelope = _first_object(result.raw_output_path.read_text("utf-8"))
