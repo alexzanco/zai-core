@@ -498,6 +498,10 @@ def read_artifact_bytes(path: str | Path) -> bytes:
         os.close(fd)
 
 
+# Migration 005 gave the tables their zai_* names.
+_FIRST_ZAI_TABLES_VERSION = 5
+
+
 def commit_guard(
     conn: sqlite3.Connection,
     *,
@@ -537,7 +541,13 @@ def commit_guard(
         )
     try:
         conn.execute("BEGIN IMMEDIATE")
-        refuse_newer_store(conn)
+        if refuse_newer_store(conn) < _FIRST_ZAI_TABLES_VERSION:
+            raise ValidationError(
+                "state-schema-missing",
+                "This store has no current state schema, so it holds no verdict. "
+                "Call zai_core.state.ensure_state_schema(conn) or "
+                "StageRuntime.evaluate on it first.",
+            )
         instance = stage_instance_id(
             conn, run_id=run_id, stage=stage, item_key=item_key
         )

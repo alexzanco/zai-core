@@ -20,6 +20,9 @@ text.
   file they replace. They used to set it to 0600. A new file is still 0600.
 - `zai-core setup` keeps a symlinked Archon `config.yaml` as a link and writes
   the file it points to. It used to replace the link with a regular file.
+- `StageRuntime.commit` on a store whose schema was never created, or was
+  written by zanco 0.7 and not upgraded yet, raises `ValidationError`
+  `state-schema-missing`. It used to raise a raw `sqlite3.OperationalError`.
 
 ## 0.14.1 — 2026-12-27
 

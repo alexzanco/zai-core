@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from zai_core.errors import GateRefusedError
+from zai_core.errors import GateRefusedError, ValidationError
 from zai_core.gate import NamedCheck
 from zai_core.state import (
     StageCommitRequest,
@@ -15,6 +15,7 @@ from zai_core.state import (
     StageRuntime,
     ensure_state_schema,
 )
+from zai_core.state.migrations import MIGRATIONS
 
 CHECKS = [NamedCheck("present", "deterministic", lambda raw, ctx: [])]
 INPUTS = {"source": "sha256:" + "1" * 64}
@@ -144,3 +145,18 @@ def test_undeclared_semantic_inputs_are_refused(tmp_path: Path) -> None:
             )
         )
     assert _events(conn) == 0
+
+
+@pytest.mark.parametrize("applied", [0, 1, 4], ids=["never", "zanco-1", "zanco-4"])
+def test_commit_on_a_store_without_the_schema_names_the_fix(tmp_path, applied) -> None:
+    conn = sqlite3.connect(tmp_path / "state.db")
+    conn.row_factory = sqlite3.Row
+    for version in range(1, applied + 1):
+        conn.executescript(MIGRATIONS[version])
+    artifact = tmp_path / "artifact.json"
+    artifact.write_text('{"ok": true}\n')
+    with pytest.raises(ValidationError) as refused:
+        _commit(conn, artifact, lambda writer, raw: None)
+    assert refused.value.code == "state-schema-missing"
+    assert "ensure_state_schema" in refused.value.message
+    assert not conn.in_transaction
