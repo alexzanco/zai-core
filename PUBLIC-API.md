@@ -399,6 +399,34 @@ you declined), 2 (it cannot run as asked) or 130 (cancelled).
   `$WORKFLOW_ID` in bash nodes but a workflow must export it or pass it as
   an argument). `git_state` and `file_sha256` are its parts.
 - `zai_core.gate`: the checks a stage runs.
+
+  The function of a deterministic check is `fn(artifact_bytes, context)`:
+
+  ```python
+  def has_title(artifact_bytes: bytes, context: dict[str, object]) -> list[dict[str, str]]:
+      if artifact_bytes.startswith(b"# "):
+          return []
+      return [{"code": "NO_TITLE", "message": "Start with a title line."}]
+
+
+  check = NamedCheck("has-title", "deterministic", has_title)
+  ```
+
+  - It returns a list of reasons. An empty list passes. Each reason is a dict with
+    `code` (UPPER_SNAKE_CASE), `message` (not empty) and an optional `path` (a
+    string). Other keys are not allowed.
+  - An exception, or a result of the wrong shape, makes the verdict `error`, with
+    the reason `CHECK_EXECUTION_ERROR`.
+  - `artifact_bytes` are the bytes the verdict hash covers. They are empty when
+    the artifact file does not exist.
+  - `context` holds the request's `context` plus `artifact_bytes`,
+    `artifact_exists` (bool), `artifact_path` (`Path`), `gate_artifact_path` and
+    `stage`. The names zai-core adds replace request keys of the same name.
+  - A verdict is reused without calling the function again. Change the check's
+    `revision` when the function's behaviour changes.
+
+  An `llm` check returns a judge outcome instead; build it with `judge_check`.
+
   `judge_check(rubric, upstream_docs_fn=None)` takes a rubric path or a loaded
   `Rubric` (0.12.0), for example one with `model` replaced. The function it
   returns carries the rubric's hash, provider, model, effort and samples, and

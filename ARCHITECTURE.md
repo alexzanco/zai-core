@@ -102,7 +102,7 @@ paths can change in any release. A test
 | `zai_core.judge` | public | The judge runner: prompt, jail, retries, samples and merge. |
 | `zai_core.claude_auth` | internal | Where the host keeps the Claude credential, and which one is relayed. |
 | `zai_core.setup_cli` | internal | The `zai-core setup` command. |
-| `zai_core.token_accounting` | internal | Reads token counts from an agy conversation database. |
+| `zai_core.token_accounting` | public | Reads token counts from an agy conversation database. Experimental. |
 | `zai_core._agy` | private | The only owner of agy's file formats. |
 | `zai_core._extras` | private | The error for a missing optional extra. |
 | `zai_core._tunnel` | private | Loopback proxy plumbing shared by the browser proxy and the host proxy. |
@@ -175,6 +175,7 @@ zcap owns the output envelope, capability declarations and introspection.
 | `zai_core.site` | public | Deterministic site inventory and signals. |
 | `zai_core.site.inspect` | internal | The `inspect_site` and `discover_site` entry points. |
 | `zai_core.site.transport` | internal | Injectable text and XML fetchers. |
+| `zai_core.site._xml` | private | Parses sitemap and feed XML, and refuses a document that would expand in memory. |
 | `zai_core.site.pacing` | internal | Per-host concurrency and delay. |
 | `zai_core.site.robots` | internal | Reads robots.txt as a signal; does not enforce it. |
 | `zai_core.site.sitemap` | internal | Bounded sitemap walk and shallow link discovery. |

@@ -1567,3 +1567,69 @@ def test_supervisor_fails_closed_on_a_symlinked_stdin_file(tmp_path: Path) -> No
 
     assert result.status == "SANDBOX_FAIL_CLOSED"
     assert "stdin file" in result.stderr
+
+
+PASTA_DNS_WARNING = "Couldn't get any nameserver address\n"
+
+
+class _StderrRunner:
+    def __init__(self, stderr: str) -> None:
+        self.stderr = stderr
+
+    def run(self, command, **_options):
+        return subprocess.CompletedProcess(command, 0, "", self.stderr)
+
+
+@pytest.mark.parametrize(
+    "resolv_conf,stderr,expected",
+    [
+        # pasta cannot use a loopback resolver itself, and says so. The jail
+        # still resolves through the forwarded port 53.
+        ("nameserver 127.0.0.53\n", PASTA_DNS_WARNING + "mine\n", "mine\n"),
+        # Only pasta's own line, before the author starts, is dropped.
+        ("nameserver 127.0.0.53\n", "mine\n" + PASTA_DNS_WARNING, None),
+        # With no resolver at all the warning is true.
+        ("", PASTA_DNS_WARNING, None),
+    ],
+    ids=["pasta first", "author's own line", "no resolver"],
+)
+def test_the_false_pasta_nameserver_warning_is_not_shown_to_the_author(
+    tmp_path: Path, monkeypatch, resolv_conf: str, stderr: str, expected: str | None
+) -> None:
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path.parents[2]))
+    resolvers = tmp_path / "resolv.conf"
+    resolvers.write_text(resolv_conf)
+    monkeypatch.setattr(jail, "_RESOLV_CONF", resolvers)
+    capture = tmp_path / "capture"
+    capture.mkdir(mode=0o700)
+    policy = _policy(tmp_path)
+    policy = replace(
+        policy,
+        execution_policy=replace(policy.execution_policy, network_class="egress"),
+    )
+    result = run_supervised(
+        policy,
+        ["/bin/true"],
+        broker_factory=_broker,
+        runner=_StderrRunner(stderr),
+        capture_root=capture,
+    )
+    assert result.status == "ok", result.stderr
+    assert result.stderr == (stderr if expected is None else expected)
+
+
+@pytest.mark.skipif(shutil.which("pasta") is None, reason="requires the passt package")
+def test_a_quiet_egress_author_has_an_empty_stderr(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path.parents[2]))
+    capture = tmp_path / "capture"
+    capture.mkdir(mode=0o700)
+    policy = _policy(tmp_path)
+    policy = replace(
+        policy,
+        execution_policy=replace(policy.execution_policy, network_class="egress"),
+    )
+    result = run_supervised(
+        policy, ["/bin/true"], broker_factory=_broker, capture_root=capture
+    )
+    assert result.status == "ok", result.stderr
+    assert result.stderr == ""

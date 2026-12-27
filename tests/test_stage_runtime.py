@@ -41,7 +41,7 @@ def _request(
         item_key=item_key,
         artifact_path=path,
         checks=(
-            NamedCheck("valid", "deterministic", lambda _raw, _ctx: [], cacheable=True),
+            NamedCheck("valid", "deterministic", lambda _raw, _ctx: []),
         ),
     )
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import http.server
 import json
@@ -10,6 +11,7 @@ import os
 import socket
 import socketserver
 import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -82,6 +84,7 @@ class FakeUpstream:
 
         class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
             daemon_threads = True
+            request_queue_size = 128
 
         self.server = Server(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
@@ -371,3 +374,115 @@ def test_credential_spec_parsing():
             CredentialSpec.parse(bad)
     with pytest.raises(PolicyError):
         CredentialSpec.parse_flag("no-colon")
+
+
+def _headers(relay: CredentialRelay, length: int) -> bytes:
+    return (
+        "POST /v1/messages HTTP/1.1\r\nHost: relay\r\n"
+        f"Authorization: Bearer {relay.secret}\r\n"
+        f"Content-Length: {length}\r\nConnection: close\r\n\r\n"
+    ).encode()
+
+
+def _status(peer: socket.socket) -> bytes:
+    with peer.makefile("rb") as reply:
+        return reply.read()
+
+
+def _post(port: int, relay: CredentialRelay, body: bytes = b"{}") -> bytes:
+    with socket.create_connection(("127.0.0.1", port), timeout=10) as peer:
+        peer.sendall(_headers(relay, len(body)) + body)
+        return _status(peer)
+
+
+@contextlib.contextmanager
+def _limited(upstream_url: str, **limits: int) -> Iterator[tuple[int, CredentialRelay]]:
+    relay = CredentialRelay(
+        RelayCredential("anthropic-api-key", REAL_KEY),
+        _upstream=upstream_url,
+        **limits,
+    )
+    port, _ = relay.start()
+    try:
+        yield port, relay
+    finally:
+        relay.stop()
+
+
+def _wait_until_taken(relay: CredentialRelay) -> None:
+    deadline = time.monotonic() + 5
+    while relay.in_flight == 0 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert relay.in_flight == 1
+
+
+@pytest.mark.parametrize(
+    "limits,held,refused",
+    [({"max_requests": 1}, 2, 2), ({"max_buffered": 1000}, 900, 101)],
+    ids=["requests", "buffered bytes"],
+)
+def test_a_request_beyond_a_limit_is_refused_until_there_is_room(
+    upstream, limits, held, refused
+) -> None:
+    url = upstream.url
+    with _limited(url, **limits) as (port, relay):
+        with socket.create_connection(("127.0.0.1", port), timeout=10) as stalled:
+            stalled.sendall(_headers(relay, held) + b"x")  # the rest comes later
+            _wait_until_taken(relay)
+            answer = _post(port, relay, b"y" * refused)
+            assert answer.startswith(b"HTTP/1.1 503 ")
+            error = json.loads(answer.partition(b"\r\n\r\n")[2])["error"]
+            assert error["type"] == "overloaded_error"
+            assert "too many requests" in error["message"]
+            assert upstream.requests == []
+            stalled.sendall(b"x" * (held - 1))
+            assert _status(stalled).startswith(b"HTTP/1.1 200 ")
+        assert _post(port, relay, b"y" * refused).startswith(b"HTTP/1.1 200 ")
+        assert relay.in_flight == 0
+
+
+def test_a_body_is_released_once_it_has_been_sent_upstream(upstream) -> None:
+    url = upstream.url
+    upstream.mode = "sse"  # the answer stays open until the test lets it end
+    with _limited(url, max_buffered=1000) as (port, relay):
+        answers: list[bytes] = []
+        threads = [
+            threading.Thread(
+                target=lambda: answers.append(_post(port, relay, b"z" * 900))
+            )
+            for _ in range(2)
+        ]
+        for thread in threads:
+            thread.start()
+            deadline = time.monotonic() + 5
+            while len(upstream.requests) < 1 + threads.index(thread):
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+        upstream.release_stream.set()
+        for thread in threads:
+            thread.join(10)
+    assert [a[:13] for a in answers] == [b"HTTP/1.1 200 "] * 2
+
+
+def test_as_many_parallel_requests_as_a_cli_sends_are_all_served(upstream) -> None:
+    url = upstream.url
+    upstream.mode = "sse"
+    # Claude Code runs up to 64 subagents at once by default.
+    with _limited(url) as (port, relay):
+        answers: list[bytes] = []
+        threads = [
+            threading.Thread(
+                target=lambda: answers.append(_post(port, relay, b"z" * 100_000))
+            )
+            for _ in range(64)
+        ]
+        for thread in threads:
+            thread.start()
+        deadline = time.monotonic() + 30
+        while len(upstream.requests) < 64 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert relay.in_flight == 64  # all open at the same moment
+        upstream.release_stream.set()
+        for thread in threads:
+            thread.join(20)
+    assert [a[:13] for a in answers] == [b"HTTP/1.1 200 "] * 64

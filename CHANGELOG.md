@@ -4,6 +4,46 @@ What changed in `zai-core` (named `zanco` before 0.8.0) and when it was proven. 
 incompatible changes; [PUBLIC-API.md](PUBLIC-API.md) has the full interface
 text.
 
+## Unreleased
+
+- Security: sitemap and feed discovery refuses an XML document that declares an
+  entity or an attribute default. Such a file grew about 100 times or more in
+  memory. It is treated like an unparseable one. A DOCTYPE without these
+  declarations, as in RSS 0.91, still works.
+- Rubric frontmatter is closed only by an unindented `---`. An indented one
+  used to end it early, so later keys such as `sampleRule` were ignored and went
+  to the judge as instructions. It is now refused
+  (`invalid-rubric-frontmatter`).
+- A list given for a single-value rubric key raises `ValidationError`, not a
+  bare `TypeError`.
+- `write_text_atomic` and `write_bytes_atomic` keep the permission bits of a
+  file they replace. They used to set it to 0600. A new file is still 0600.
+- `zai-core setup` keeps a symlinked Archon `config.yaml` as a link and writes
+  the file it points to. It used to replace the link with a regular file.
+- `StageRuntime.commit` on a store whose schema was never created, or was
+  written by zanco 0.7 and not upgraded yet, raises `ValidationError`
+  `state-schema-missing`. It used to raise a raw `sqlite3.OperationalError`.
+- A `TypeError` raised inside a broker handler is no longer reported to the
+  author as `unsupported capability argument`. The author gets
+  `internal broker error`, as for any other host error; the call log keeps the
+  cause. Code that calls `CapabilityBroker.dispatch` itself now gets the
+  `TypeError`, not `BrokerDenied`.
+- Security: the credential relay serves at most 64 requests at once and holds at
+  most 256 MiB of request bodies. Beyond that it answers 503
+  (`overloaded_error`), which the CLI retries. A body is dropped once it has
+  been sent upstream.
+- **Incompatible:** `NamedCheck.cacheable` is gone. It did nothing: a verdict is
+  reused when the artifact, the gate definition and the semantic inputs are the
+  same. Remove the argument. Code that passes the fields after `fixture_ref` by
+  position must pass them by name.
+- A supervised author no longer sees pasta's false
+  `Couldn't get any nameserver address` on stderr on hosts whose resolver is on
+  loopback.
+- A judge engine run without a jail reads its output as UTF-8 under any locale.
+  Under a C locale a non-ASCII character made the call an error.
+- Docs: PUBLIC-API.md describes the check function. ARCHITECTURE.md lists
+  `zai_core.token_accounting` as public and experimental, as PUBLIC-API.md does.
+
 ## 0.14.1 — 2026-12-27
 
 - `extract_html` no longer loads the file-type model of markitdown for every

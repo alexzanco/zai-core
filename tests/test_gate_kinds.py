@@ -78,7 +78,7 @@ def test_full_scope_run_persists_and_is_hash_idempotent(tmp_path) -> None:
         "run_id": "run-1",
         "attempt": 1,
         "artifact_path": artifact,
-        "checks": [NamedCheck("schema", "deterministic", passing, cacheable=True)],
+        "checks": [NamedCheck("schema", "deterministic", passing)],
     }
     assert _run_gate(conn, **kwargs)[0] == "green"
     assert _run_gate(conn, **kwargs)[0] == "green"

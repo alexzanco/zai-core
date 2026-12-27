@@ -6,10 +6,10 @@ from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass
 from urllib.parse import urldefrag, urljoin, urlparse
-from xml.etree import ElementTree
 
 from selectolax.parser import HTMLParser
 
+from zai_core.site._xml import parse_xml
 from zai_core.site.transport import (
     TextFetcher,
     XmlFetcher,
@@ -35,9 +35,8 @@ class SitemapWalk:
 def parse_sitemap_document(
     xml_text: str,
 ) -> list[tuple[str, str | None, bool]]:
-    try:
-        root = ElementTree.fromstring(xml_text.removeprefix("\ufeff"))
-    except ElementTree.ParseError:
+    root = parse_xml(xml_text)
+    if root is None:
         return []
     is_index = root.tag.rsplit("}", 1)[-1].lower() == "sitemapindex"
     locs: list[tuple[str, str | None, bool]] = []

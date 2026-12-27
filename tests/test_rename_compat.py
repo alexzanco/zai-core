@@ -180,12 +180,12 @@ def test_rubric_refuses_other_contract_ids_and_names_the_right_one(
 
 
 def test_rubric_schema_takes_the_contract_id_only() -> None:
-    schema = json.loads((CONTRACTS / "rubric.schema.json").read_text())
+    schema = json.loads((CONTRACTS / "rubric.schema.json").read_text(encoding="utf-8"))
     assert schema["properties"]["contractVersion"]["enum"] == ["zai-rubric.v1"]
 
 
 def test_verdict_schema_still_validates_stored_old_ids() -> None:
-    schema = json.loads((CONTRACTS / "verdict.schema.json").read_text())
+    schema = json.loads((CONTRACTS / "verdict.schema.json").read_text(encoding="utf-8"))
     assert schema["properties"]["contractVersion"]["enum"] == [
         "zai-verdict.v1",
         "zanco-verdict.v1",
