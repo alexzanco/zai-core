@@ -271,15 +271,14 @@ def _strip_markitdown_chrome(html: str) -> str:
 
 
 def _markitdown_markdown(html: str) -> str:
-    from markitdown import MarkItDown
+    # Not `MarkItDown()`: it loads a model that guesses the file type, on every core,
+    # for each instance. This is HTML, and its encoding is ours.
+    from markitdown.converters import HtmlConverter
 
-    cleaned_html = _strip_markitdown_chrome(html)
-    converter = MarkItDown(enable_plugins=False)
-    result = converter.convert_stream(
-        BytesIO(cleaned_html.encode("utf-8")),
-        file_extension=".html",
-    )
-    return (result.markdown or "").strip()
+    markdown = HtmlConverter().convert_string(_strip_markitdown_chrome(html)).markdown
+    # What `MarkItDown.convert_stream` does to every result.
+    lines = "\n".join(line.rstrip() for line in re.split(r"\r?\n", markdown))
+    return re.sub(r"\n{3,}", "\n\n", lines).strip()
 
 
 def _readability_markdown(html: str) -> str:

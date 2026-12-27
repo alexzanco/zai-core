@@ -4,6 +4,11 @@ What changed in `zai-core` (named `zanco` before 0.8.0) and when it was proven. 
 incompatible changes; [PUBLIC-API.md](PUBLIC-API.md) has the full interface
 text.
 
+## 0.9.2 — 2026-12-27
+
+- HTML pages are converted without `MarkItDown()`, which loads a file-type model with a thread for
+  every core, for each page. The text is the same as in 0.9.1. (Also in 0.14.1.)
+
 ## 0.9.1 — 2026-12-25
 
 First PyPI release of the 0.9 line (0.9.0 was tagged but never published).
