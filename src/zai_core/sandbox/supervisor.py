@@ -30,6 +30,7 @@ from zai_core.sandbox.jail import (
     JailRunner,
     PolicyError,
     TurnExitStalled,
+    _resolvers,
     runtime_bind_parents,
     user_runtime_dir,
 )
@@ -271,6 +272,23 @@ def supervisor_exit_code(result: SupervisorResult) -> int:
 
 BrokerFactory = Callable[[SupervisorPolicy, AgentExecutionPolicy], CapabilityBroker]
 Snapshot = Callable[[Path], None]
+
+
+_PASTA_DNS_WARNING = "Couldn't get any nameserver address\n"
+
+
+def _without_pasta_dns_warning(stderr: str, network_class: str) -> str:
+    """Drop pasta's nameserver warning where it says nothing to the author.
+
+    pasta prints it before the author starts when the host's resolver is on
+    loopback, as with systemd-resolved. An egress jail still resolves through
+    the forwarded port 53, and an allowlist jail resolves nothing by design.
+    """
+    if network_class == "allowlist" or (
+        network_class == "egress" and any(one.is_loopback for one in _resolvers())
+    ):
+        return stderr.removeprefix(_PASTA_DNS_WARNING)
+    return stderr
 
 
 def run_supervised(
@@ -557,7 +575,10 @@ def _supervise(
         except OSError:
             pass
     assert result is not None
-    return result
+    network_class = policy.execution_policy.network_class
+    return replace(
+        result, stderr=_without_pasta_dns_warning(result.stderr, network_class)
+    )
 
 
 _PATH_SEGMENTS = ("run_id", "stage", "item_key")

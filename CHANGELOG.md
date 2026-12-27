@@ -36,6 +36,9 @@ text.
   reused when the artifact, the gate definition and the semantic inputs are the
   same. Remove the argument. Code that passes the fields after `fixture_ref` by
   position must pass them by name.
+- A supervised author no longer sees pasta's false
+  `Couldn't get any nameserver address` on stderr on hosts whose resolver is on
+  loopback.
 
 ## 0.14.1 — 2026-12-27
 
