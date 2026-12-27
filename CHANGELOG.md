@@ -23,6 +23,11 @@ text.
 - `StageRuntime.commit` on a store whose schema was never created, or was
   written by zanco 0.7 and not upgraded yet, raises `ValidationError`
   `state-schema-missing`. It used to raise a raw `sqlite3.OperationalError`.
+- A `TypeError` raised inside a broker handler is no longer reported to the
+  author as `unsupported capability argument`. The author gets
+  `internal broker error`, as for any other host error; the call log keeps the
+  cause. Code that calls `CapabilityBroker.dispatch` itself now gets the
+  `TypeError`, not `BrokerDenied`.
 
 ## 0.14.1 — 2026-12-27
 

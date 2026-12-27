@@ -1,12 +1,15 @@
 """Consumer declarations extend the broker while the jail still fails closed."""
 
 import json
+import socket
+import struct
 import subprocess
+import threading
 from pathlib import Path
 
 import pytest
 
-from zai_core.sandbox import Arg, BrokerResult, CapabilitySpec, client
+from zai_core.sandbox import Arg, BrokerResult, BrokerServer, CapabilitySpec, client
 from zai_core.sandbox.broker import BrokerContext, BrokerDenied, CapabilityBroker
 from zai_core.sandbox.jail import AgentExecutionPolicy, PolicyError
 from zai_core.sandbox.supervisor import SupervisorPolicy, run_supervised
@@ -243,3 +246,61 @@ def test_spec_and_policy_reject_invalid_names(tmp_path: Path) -> None:
     )
     with pytest.raises(PolicyError, match="declared capability shadows a built-in"):
         policy.validate()
+
+
+def _search_broker(tmp_path: Path, handler, entries: list) -> CapabilityBroker:
+    policy = _policy(tmp_path)
+    return CapabilityBroker(
+        context=BrokerContext(
+            "run-1", "search:slot-1", "ext-1", frozenset(), policy.output_path
+        ),
+        policy=policy,
+        declarations=(SOURCE_SEARCH,),
+        capabilities={"source.search": handler},
+        call_log=entries.append,
+    )
+
+
+SEARCH = {"name": "source.search", "arguments": {"query": "music", "limit": 1}}
+
+
+def _buggy_search(query: str, limit: int):
+    raise TypeError("host-only-detail /srv/secret")
+
+
+def test_a_type_error_inside_a_handler_is_not_the_authors_argument(
+    tmp_path: Path,
+) -> None:
+    entries: list = []
+    broker = _search_broker(tmp_path, _buggy_search, entries)
+    with pytest.raises(TypeError, match="host-only-detail"):
+        broker.dispatch(SEARCH)
+    # The host's call log keeps the cause.
+    assert entries[0]["error"] == "TypeError: host-only-detail /srv/secret"
+
+
+def test_the_author_sees_no_detail_of_a_host_error(tmp_path: Path) -> None:
+    broker = _search_broker(tmp_path, _buggy_search, [])
+    socket_path = tmp_path / "broker.sock"
+    with BrokerServer(broker, socket_path) as server:
+        thread = threading.Thread(target=server.serve_once)
+        thread.start()
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
+            peer.connect(str(socket_path))
+            body = json.dumps(SEARCH).encode()
+            peer.sendall(struct.pack("!I", len(body)) + body)
+            with peer.makefile("rb") as reply:
+                size = struct.unpack("!I", reply.read(4))[0]
+                response = json.loads(reply.read(size))
+        thread.join(5)
+    assert response["ok"] is False
+    assert response["error"] == "internal broker error"
+    assert "host-only-detail" not in json.dumps(response)
+
+
+def test_an_argument_the_handler_does_not_take_is_still_the_authors(
+    tmp_path: Path,
+) -> None:
+    broker = _search_broker(tmp_path, lambda query: {"results": [query]}, [])
+    with pytest.raises(BrokerDenied, match="unsupported capability argument"):
+        broker.dispatch(SEARCH)
