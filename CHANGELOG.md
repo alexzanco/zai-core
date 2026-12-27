@@ -46,6 +46,10 @@ text.
 - `ClaudeCliAdapter`, and so every `claude` judge, no longer attaches the file or
   folder listing behind an `@path` in its prompt, such as one in the judged text
   or a source. The path now arrives as plain text. The prompt is unchanged.
+- New, experimental: `zc.claude_judge(rubric, model=...)` is a ready-made judge
+  for `zc.run` and `zc.check`. It runs your installed `claude` with its own
+  login, without tools, MCP servers, settings files, hooks or memory. It is not a
+  jail. See [PUBLIC-API.md](PUBLIC-API.md#run-check-and-save-experimental).
 
 ## 0.14.1 — 2026-12-27
 
