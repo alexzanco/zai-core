@@ -579,7 +579,8 @@ max_rounds=3)` asks the producer for a draft, checks it, and repeats with the
 reasons until a draft passes. `zc.check(data, ...)` is one round on bytes you
 already have, for a caller that owns the loop. Examples:
 [extract-price](examples/extract-price/extract.py) and
-[quoted-summary](examples/quoted-summary/summary.py).
+[quoted-summary](examples/quoted-summary/summary.py). From a workflow engine:
+[docs/engines.md](docs/engines.md).
 
 **Result.** `status`, `reasons`, `hash`, `data`, `text`, `round`, `max_rounds`,
 `saved`, `store`, `job`. `print(result)` says it in words.

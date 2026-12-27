@@ -115,6 +115,8 @@ jobs:
           export XDG_RUNTIME_DIR="$RUNNER_TEMP/runtime"
           mkdir -m 700 "$XDG_RUNTIME_DIR"
           scripts/quickstart_ci.sh dist/zai_core_python-*.whl
+      - name: Run the Archon example of docs/engines.md
+        run: scripts/engines_archon_ci.sh dist/zai_core_python-*.whl
 
   live-workflow-proof:
     if: ${{ github.event_name == 'workflow_dispatch' }}

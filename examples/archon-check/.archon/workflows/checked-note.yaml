@@ -1,0 +1,55 @@
+name: checked-note
+description: An agent writes a note; zc.check decides whether it is saved. Archon owns the loop.
+mutates_checkout: false
+provider: claude
+model: haiku
+worktree:
+  enabled: false
+
+# Bash nodes run in the project folder, so paths are relative.
+nodes:
+  # A saved note is checked against the job. If it is the one that passed, the
+  # model is not asked again.
+  - id: saved
+    depends_on: []
+    output_format:
+      type: object
+      properties:
+        status: { type: string }
+        reasons: { type: string }
+      required: [status, reasons]
+    bash: |
+      set -euo pipefail
+      note="${NOTE_DATA:-$HOME/.local/state/checked-note}/note.md"
+      if [ -f "$note" ]; then
+        uv run -q gate.py "$note"
+      else
+        echo '{"status": "new", "reasons": ""}'
+      fi
+
+  - id: note
+    depends_on: [saved]
+    when: "$saved.output.status != 'passed'"
+    loop_group:
+      max_iterations: 3
+      on_exhausted: fail
+      until_bash: 'v=$gate.output.status; [ "$v" = passed ]'
+      nodes:
+        - id: write
+          prompt: |
+            Read notice.txt. Write a one-line note about the lamp to
+            $ARTIFACTS_DIR/note.md. Use only numbers from the notice.
+
+            Problems with your last draft, if any:
+            $LOOP_PREV.gate.output.reasons
+        - id: gate
+          depends_on: [write]
+          output_format:
+            type: object
+            properties:
+              status: { type: string }
+              reasons: { type: string }
+            required: [status, reasons]
+          bash: |
+            set -euo pipefail
+            uv run -q gate.py "$ARTIFACTS_DIR/note.md"
