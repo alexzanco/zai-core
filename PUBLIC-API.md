@@ -633,7 +633,7 @@ result = zc.run(
     inputs={"source": source},
     judge=zc.claude_judge(
         "Fail a summary that states anything the source does not.",
-        model="claude-haiku-4-5",
+        model="claude-haiku-5-5",
         inputs=["source"],
     ),
     save_to="summary.md",
@@ -669,13 +669,25 @@ result = zc.run(
 **What the judge's `claude` can reach.** It runs in an empty temporary folder
 with no tools and no MCP servers, and without your settings files, hooks,
 `CLAUDE.md`, memory, skills and plugins. No `@path` in a draft or an input
-attaches a file. The judge refuses a verdict unless `claude` reports no tools and
-no MCP servers. A draft can still try to talk the judge into passing it.
+attaches a file. The judge refuses a verdict (`judge-isolation`) unless `claude`
+reports no tools, no MCP servers and no plugins but its built-in ones. A draft
+can still try to talk the judge into passing it.
 
-This is **not a jail**. `claude` is a normal process of your user, and it keeps
-your environment, apart from a few variables the judge sets. Managed (policy)
-settings and the hooks of managed plugins still apply. Settings files are not
-read, so a login or a provider that only a settings file configures (such as
+Of your `CLAUDE*` environment variables (`CLAUDECODE` included) only these reach
+`claude`: `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_OAUTH_TOKEN`,
+`CLAUDE_CODE_USE_{ANTHROPIC_AWS,ANTHROPIC_GOOGLE_CLOUD,BEDROCK,FOUNDRY,MANTLE,VERTEX}`,
+the matching `CLAUDE_CODE_SKIP_*_AUTH`, `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`,
+`CLAUDE_CODE_CERT_STORE`, `CLAUDE_CODE_CLIENT_{CERT,KEY,KEY_PASSPHRASE}` and
+`CLAUDE_CODE_PROXY_RESOLVES_HOSTS`. So a script started from inside Claude Code
+does not hand its session or its plugins to the judge.
+
+This is **not a jail**. `claude` is a normal process of your user. It gets all
+your other environment variables, and the judge sets a few of its own. Some of
+yours, such as `MAX_THINKING_TOKENS` or `ANTHROPIC_DEFAULT_HAIKU_MODEL`, can
+change a verdict without changing `identity`. Managed (policy) settings still
+apply. A plugin that managed settings force cannot be told from any other in
+what `claude` reports, so on such a machine every verdict is refused. Settings
+files are not read, so a login or a provider that only a settings file configures (such as
 `apiKeyHelper`) does not work: use `claude`'s own login or environment variables.
 
 It needs `claude` 2.1.169 or newer, the version that added `--safe-mode`. Tested

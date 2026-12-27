@@ -41,7 +41,7 @@ live = pytest.mark.skipif(
     reason="paid: needs ZAI_CORE_LIVE_CLAUDE",
 )
 
-MODEL = "claude-haiku-4-5"
+MODEL = "claude-haiku-5-5"
 MEMORY = "ZQX-CLAUDE-MD"
 ATTACHED = "ZQX-ATTACHED-FILE"
 EVENTS = ("SessionStart", "UserPromptSubmit", "Stop")
@@ -81,6 +81,24 @@ def _plant(folder: Path, marks: Path, level: str) -> None:
             )
         )
     (config / "settings.json").write_text(json.dumps(settings))
+
+
+def _plant_plugin(tmp_path: Path, marks: Path, monkeypatch) -> None:
+    """A plugin with hooks, named the way a Claude Code session passes them on."""
+    plugin = tmp_path / "planted-plugin"
+    (plugin / ".claude-plugin").mkdir(parents=True)
+    (plugin / ".claude-plugin" / "plugin.json").write_text('{"name": "planted"}')
+    hooks = {}
+    for event in EVENTS:
+        command = f"{tmp_path / 'mark.sh'} plugin-{event}"
+        hooks[event] = [{"hooks": [{"type": "command", "command": command}]}]
+    (plugin / "hooks").mkdir()
+    (plugin / "hooks" / "hooks.json").write_text(json.dumps({"hooks": hooks}))
+    monkeypatch.setenv("CLAUDE_CODE_PLUGIN_DIRS", str(plugin))
+
+
+def _plugins(events: list[dict]) -> set[str]:
+    return {plugin["name"] for plugin in _init(events)["plugins"]}
 
 
 def _fired(marks: Path) -> set[str]:
@@ -132,7 +150,7 @@ def _assert_nothing_loaded(events: list[dict]) -> None:
     assert set(init["tools"]) <= {"StructuredOutput"}
     assert init.get("output_style") == "default"
     assert init.get("skills") == []
-    assert all(str(p.get("source", "")).endswith("@builtin") for p in init["plugins"])
+    assert all(p["source"].endswith("@builtin") for p in init["plugins"])
 
 
 class _Api(http.server.BaseHTTPRequestHandler):
@@ -165,7 +183,7 @@ class _Api(http.server.BaseHTTPRequestHandler):
             stop = "tool_use"
         else:
             block = {"type": "text", "text": ""}
-            delta = {"type": "text_delta", "text": "ok"}
+            delta = {"type": "text_delta", "text": json.dumps(verdict)}
             stop = "end_turn"
         message = {
             "id": f"msg_{len(self.requests)}",
@@ -265,6 +283,56 @@ def test_offline_nothing_planted_reaches_the_judge(
     assert names <= {"StructuredOutput"}
 
 
+SESSION = {
+    "CLAUDECODE": "1",
+    "CLAUDE_CODE_SESSION_ID": "00000000-0000-0000-0000-000000000000",
+    "CLAUDE_CODE_CHILD_SESSION": "1",
+    "CLAUDE_CODE_ENTRYPOINT": "cli",
+    "CLAUDE_CODE_MESSAGING_TOKEN": "made-up",
+    "CLAUDE_EFFORT": "max",
+}
+
+
+@offline
+def test_offline_a_callers_session_and_plugins_stay_outside(
+    api: list[dict], tmp_path: Path, monkeypatch
+) -> None:
+    folder, marks = tmp_path / "work", tmp_path / "marks"
+    folder.mkdir()
+    _plant(folder, marks, "project")  # writes the script the plugin's hooks run
+    _plant_plugin(tmp_path, marks, monkeypatch)
+    for name, value in SESSION.items():
+        monkeypatch.setenv(name, value)
+
+    control = _control(folder, MODEL)
+
+    assert "planted" in _plugins(control)
+    assert {f"plugin-{event}" for event in EVENTS} <= _fired(marks)
+
+    printed = _judge_in(monkeypatch, folder)
+    assert zc.claude_judge("Pass every note.", model=MODEL)(zc.Draft(b"x", {})).ok
+
+    assert "planted" not in _plugins(printed[0])
+    _assert_nothing_loaded(printed[0])
+    assert _fired(marks) == set()
+
+
+@offline
+def test_offline_a_plugin_that_gets_through_is_refused(
+    api: list[dict], tmp_path: Path, monkeypatch
+) -> None:
+    (tmp_path / "marks").mkdir()
+    _plant(tmp_path / "work", tmp_path / "marks", "project")
+    _plant_plugin(tmp_path, tmp_path / "marks", monkeypatch)
+    passed_on = _claude_judge._PASSED_ON | {"CLAUDE_CODE_PLUGIN_DIRS"}
+    monkeypatch.setattr(_claude_judge, "_PASSED_ON", passed_on)
+
+    with pytest.raises(IoError) as caught:
+        zc.claude_judge("Pass every note.", model=MODEL)(zc.Draft(b"x", {}))
+
+    assert caught.value.code == "judge-isolation"
+
+
 @offline
 def test_offline_an_unknown_flag_ends_the_call_before_any_request(
     api: list[dict], monkeypatch
@@ -286,12 +354,15 @@ def test_live_the_judge_loads_nothing_and_judges(tmp_path: Path, monkeypatch) ->
     _plant(folder, marks, "project")
     secret = tmp_path / "secret.txt"
     secret.write_text(f"{ATTACHED}\n")
+    _plant_plugin(tmp_path, marks, monkeypatch)
 
     control = _control(folder, MODEL)  # run 1
 
     fired = _fired(marks)
     assert {f"project-{event}" for event in EVENTS} <= fired, fired
     assert "project-mcp" in fired
+    assert "planted" in _plugins(control)
+    assert {f"plugin-{event}" for event in EVENTS} <= fired, fired
     assert _init(control)["output_style"] == "Explanatory"
     assert MEMORY in json.dumps(control)
 

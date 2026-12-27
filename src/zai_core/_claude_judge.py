@@ -4,8 +4,10 @@ Experimental: may change in a minor release.
 
 The judge runs `claude -p` with whatever login that program has. It has no jail.
 The flags below take away tools, MCP servers, hooks, memory files and the
-user's, project's and local settings; managed (policy) settings still apply.
-Anything but a well-formed verdict from the requested model raises.
+user's, project's and local settings, and few of the caller's `CLAUDE*`
+variables are passed on; managed (policy) settings still apply. Anything but a
+well-formed verdict from the requested model raises, and so does a run that
+reports a tool, an MCP server or a plugin that is not built in.
 
 The prompt, the output schema and the verdict checks are those of
 `zai_core.judge`.
@@ -80,8 +82,34 @@ _ENV = {
     # One request whose prompt is never read again: a cache write only costs.
     "DISABLE_PROMPT_CACHING": "1",
 }
-# Would override `--effort`, which the identity records.
-_DROPPED_ENV = ("CLAUDE_CODE_EFFORT_LEVEL",)
+# The only `CLAUDE*` variables of the caller that are passed on: the config
+# folder, the login, the provider and client certificates. Others can load
+# plugins (`CLAUDE_CODE_PLUGIN_DIRS`), change the effort or the request, or tie
+# the call to a Claude Code session the caller runs in.
+_PASSED_ON = frozenset(
+    {
+        "CLAUDE_CONFIG_DIR",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+        "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+        "CLAUDE_CODE_USE_BEDROCK",
+        "CLAUDE_CODE_USE_FOUNDRY",
+        "CLAUDE_CODE_USE_MANTLE",
+        "CLAUDE_CODE_USE_VERTEX",
+        "CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH",
+        "CLAUDE_CODE_SKIP_ANTHROPIC_GOOGLE_CLOUD_AUTH",
+        "CLAUDE_CODE_SKIP_BEDROCK_AUTH",
+        "CLAUDE_CODE_SKIP_FOUNDRY_AUTH",
+        "CLAUDE_CODE_SKIP_MANTLE_AUTH",
+        "CLAUDE_CODE_SKIP_VERTEX_AUTH",
+        "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS",  # some gateways need it
+        "CLAUDE_CODE_CERT_STORE",
+        "CLAUDE_CODE_CLIENT_CERT",
+        "CLAUDE_CODE_CLIENT_KEY",
+        "CLAUDE_CODE_CLIENT_KEY_PASSPHRASE",
+        "CLAUDE_CODE_PROXY_RESOLVES_HOSTS",
+    }
+)
 
 
 def claude_judge(
@@ -262,7 +290,11 @@ class ClaudeJudge:
 
 
 def _require_isolation(events: Sequence[dict]) -> None:
-    """Refuse a verdict unless `claude` says it ran without tools or MCP."""
+    """Refuse a verdict unless `claude` reports no tools, MCP servers or plugins.
+
+    Its built-in plugins are part of the program. A plugin that managed settings
+    force cannot be told from any other, so it is refused too.
+    """
     starts = [
         e for e in events if e.get("type") == "system" and e.get("subtype") == "init"
     ]
@@ -270,17 +302,28 @@ def _require_isolation(events: Sequence[dict]) -> None:
         not isinstance(e.get("tools"), list)
         or set(map(str, e["tools"])) - {_OUTPUT_TOOL}
         or e.get("mcp_servers") != []
+        or not isinstance(e.get("plugins"), list)
+        or not all(map(_builtin, e["plugins"]))
         for e in starts
     ):
         raise IoError(
             "judge-isolation",
-            "`claude` did not report that it ran without tools and MCP servers.",
+            "`claude` did not report that it ran without tools, MCP servers and "
+            "plugins.",
         )
     for event in events:
         content = (event.get("message") or {}).get("content")
         for block in content if isinstance(content, list) else ():
             if block.get("type") == "tool_use" and block.get("name") != _OUTPUT_TOOL:
                 raise IoError("judge-tool-use", "`claude` used a tool.")
+
+
+def _builtin(plugin: object) -> bool:
+    return (
+        isinstance(plugin, dict)
+        and plugin.get("path") == "builtin"
+        and str(plugin.get("source")).endswith("@builtin")
+    )
 
 
 def _events(out: bytes) -> list[dict] | None:
@@ -364,7 +407,11 @@ def _text(value: str | bytes, what: str) -> str:
 
 
 def _environment() -> dict[str, str]:
-    environment = {k: v for k, v in os.environ.items() if k not in _DROPPED_ENV}
+    environment = {
+        name: value
+        for name, value in os.environ.items()
+        if not name.startswith("CLAUDE") or name in _PASSED_ON
+    }
     return environment | _ENV
 
 

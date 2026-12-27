@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sqlite3
 import sys
@@ -21,7 +22,7 @@ FAIL = {
         "reasons": [{"code": "RUBRIC_NOT_MET", "message": "no greeting"}],
     }
 }
-MODEL = "claude-haiku-4-5"
+MODEL = "claude-haiku-5-5"
 
 
 class Stub:
@@ -112,24 +113,54 @@ def test_the_exact_flags_and_an_empty_folder(stub: Stub) -> None:
     assert first["cwd"] != second["cwd"]
 
 
-def test_the_environment_switches_off_attachments_and_effort_override(
+LOGIN = {
+    "CLAUDE_CODE_OAUTH_TOKEN": "made-up",
+    "CLAUDE_CONFIG_DIR": "/nowhere",
+    "CLAUDE_CODE_USE_BEDROCK": "1",
+    "CLAUDE_CODE_SKIP_BEDROCK_AUTH": "1",
+    "CLAUDE_CODE_USE_VERTEX": "1",
+    "CLAUDE_CODE_USE_FOUNDRY": "1",
+    "CLAUDE_CODE_CLIENT_CERT": "/nowhere/cert",
+}
+SESSION = (
+    "CLAUDECODE",
+    "CLAUDE_CODE_PLUGIN_DIRS",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_CODE_EFFORT_LEVEL",
+    "CLAUDE_EFFORT",
+    "CLAUDE_CODE_SIMPLE",
+    "CLAUDE_CODE_EXTRA_BODY",
+    "CLAUDE_CODE_SOMETHING_NEW",
+)
+
+
+def test_only_login_and_provider_claude_variables_are_passed_on(
     stub: Stub, monkeypatch
 ) -> None:
-    monkeypatch.setenv("CLAUDE_CODE_EFFORT_LEVEL", "max")
-    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "made-up")
+    for name in [n for n in os.environ if n.startswith("CLAUDE")]:
+        monkeypatch.delenv(name)
+    for name, value in LOGIN.items():
+        monkeypatch.setenv(name, value)
+    for name in SESSION:
+        monkeypatch.setenv(name, "1")
+    monkeypatch.setenv("ZAI_STUB_OTHER", "kept")
 
     judge()(draft())
 
     env = stub.calls[0]["env"]
-    assert "CLAUDE_CODE_EFFORT_LEVEL" not in env
-    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "made-up"  # the login is left alone
-    for name in (
-        "CLAUDE_CODE_DISABLE_ATTACHMENTS",
-        "CLAUDE_CODE_DISABLE_FILE_MENTIONS",
-        "CLAUDE_CODE_DISABLE_CLAUDE_MDS",
-        "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
-    ):
-        assert env[name] == "1"
+    switches = {
+        "CLAUDE_CODE_DISABLE_ATTACHMENTS": "1",
+        "CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1",
+        "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1",
+        "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    }
+    claude = {k: v for k, v in env.items() if k.startswith("CLAUDE")}
+    assert claude == LOGIN | switches
+    assert env["ZAI_STUB_OTHER"] == "kept"
 
 
 def test_no_input_reaches_the_judge_unless_it_is_named(stub: Stub) -> None:
@@ -201,6 +232,20 @@ def test_the_data_stays_apart_and_no_at_sign_is_sent(stub: Stub) -> None:
         ),
         ({**PASS, "model": "claude-opus-5-5"}, "judge-wrong-model"),
         ({**PASS, "init": {"tools": ["Bash"]}}, "judge-isolation"),
+        (
+            {**PASS, "init": {"plugins": [{"name": "p", "source": "p@inline"}]}},
+            "judge-isolation",
+        ),
+        (
+            {
+                **PASS,
+                "init": {
+                    "plugins": [{"name": "p", "path": "/x", "source": "p@builtin"}]
+                },
+            },
+            "judge-isolation",
+        ),
+        ({**PASS, "init": {"plugins": None}}, "judge-isolation"),
         ({**PASS, "init": {"mcp_servers": [{"name": "x"}]}}, "judge-isolation"),
         (
             {**PASS, "content": [{"type": "tool_use", "name": "Read"}]},
@@ -221,6 +266,7 @@ def test_anything_but_a_well_formed_verdict_raises(
 
 def test_a_verdict_without_an_answering_model_is_refused(stub: Stub) -> None:
     init = {"type": "system", "subtype": "init", "tools": [], "mcp_servers": []}
+    init["plugins"] = []
     result = {"type": "result", "subtype": "success", "is_error": False}
     stub.plan({"events": [init, result | {"structured_output": PASS["verdict"]}]})
 
@@ -229,7 +275,7 @@ def test_a_verdict_without_an_answering_model_is_refused(stub: Stub) -> None:
 
 
 def test_a_dated_model_id_and_a_family_alias_match(stub: Stub) -> None:
-    stub.plan({**PASS, "model": "claude-haiku-4-5-20251001"})
+    stub.plan({**PASS, "model": "claude-haiku-5-5-20251001"})
 
     assert judge()(draft()).ok
     assert judge(model="haiku")(draft()).ok
@@ -492,3 +538,17 @@ def test_an_input_the_job_does_not_have_is_refused_before_the_producer(
         )
 
     assert caught.value.code == "unknown-input"
+
+
+def test_init_without_a_plugins_field_is_refused(stub: Stub) -> None:
+    init = {"type": "system", "subtype": "init", "tools": [], "mcp_servers": []}
+    message = {"role": "assistant", "model": MODEL, "content": []}
+    result = {"type": "result", "subtype": "success", "is_error": False}
+    result["structured_output"] = PASS["verdict"]
+    events = [init, {"type": "assistant", "message": message}, result]
+    stub.plan({"events": events})
+
+    with pytest.raises(IoError) as caught:
+        judge()(draft())
+
+    assert caught.value.code == "judge-isolation"

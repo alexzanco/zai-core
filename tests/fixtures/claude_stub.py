@@ -39,7 +39,8 @@ if "raw" in plan:
 
 model = sys.argv[sys.argv.index("--model") + 1]
 init = {"type": "system", "subtype": "init", "tools": ["StructuredOutput"]}
-init |= {"mcp_servers": []} | plan.get("init", {})
+builtin = {"name": "b", "path": "builtin", "source": "b@builtin"}
+init |= {"mcp_servers": [], "plugins": [builtin]} | plan.get("init", {})
 message = {"role": "assistant", "model": plan.get("model", model)}
 message["content"] = plan.get("content", [])
 result = {"type": "result", "subtype": "success", "is_error": False}
