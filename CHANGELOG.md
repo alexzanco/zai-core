@@ -43,6 +43,9 @@ text.
   Under a C locale a non-ASCII character made the call an error.
 - Docs: PUBLIC-API.md describes the check function. ARCHITECTURE.md lists
   `zai_core.token_accounting` as public and experimental, as PUBLIC-API.md does.
+- `ClaudeCliAdapter`, and so every `claude` judge, no longer attaches the file or
+  folder listing behind an `@path` in its prompt, such as one in the judged text
+  or a source. The path now arrives as plain text. The prompt is unchanged.
 
 ## 0.14.1 — 2026-12-27
 
