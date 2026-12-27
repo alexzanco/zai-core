@@ -683,7 +683,9 @@ ask = zc.command(
 ```
 
 A program that needs more of its own files outside `/usr` (a virtual
-environment or a package tree in your home folder) does not start.
+environment or a package tree in your home folder) does not start. A system
+name that links through `/etc/alternatives` (`awk` on Debian) works as
+`argv[0]`, but a program inside the jail does not find it by that name.
 
 `cwd` is refused with a jail, as is an `output` that is absolute or holds `..`:
 there is no way to name another writable folder, so the store and the
@@ -702,6 +704,9 @@ What the jail does not do:
 - It has no system call filter. The protection is that of the kernel's
   namespaces.
 - All of `/usr` is readable, `/usr/local` included.
+- With a network (`hosts` or `credential`), the command can see the name,
+  addresses and routes of the host's outward network interface, a public IPv6
+  address included: `passt` copies them.
 - An allowed host can be sent anything the command can read, the prompt and the
   inputs included. The content of the connection is not inspected. While it
   runs, the command can spend the relayed credential.

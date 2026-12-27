@@ -635,6 +635,10 @@ class JailRunner:
             "--unshare-ipc",
             "--unshare-uts",
             "--unshare-cgroup",
+            # Under pasta, bwrap starts as uid 0 of pasta's user namespace and
+            # would leave the author every capability.
+            "--cap-drop",
+            "ALL",
             "--ro-bind",
             "/usr",
             "/usr",
