@@ -28,6 +28,10 @@ text.
   `internal broker error`, as for any other host error; the call log keeps the
   cause. Code that calls `CapabilityBroker.dispatch` itself now gets the
   `TypeError`, not `BrokerDenied`.
+- Security: the credential relay serves at most 64 requests at once and holds at
+  most 256 MiB of request bodies. Beyond that it answers 503
+  (`overloaded_error`), which the CLI retries. A body is dropped once it has
+  been sent upstream.
 
 ## 0.14.1 — 2026-12-27
 
