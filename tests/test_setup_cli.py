@@ -284,3 +284,60 @@ def test_without_a_supervisor_setup_says_how_one_becomes_trusted(home, capsys) -
     assert code == 0
     out = capsys.readouterr().out
     assert "--supervisor" in out and "supervisorPaths" in out
+
+
+def _linked_config(home, argv_target: str | None):
+    """An Archon config that is a symlink into another folder (dotfiles)."""
+    target = home / "dotfiles" / "archon.yaml"
+    target.parent.mkdir()
+    if argv_target is not None:
+        target.write_text(argv_target)
+        target.chmod(0o640)
+    link = home / "archon" / "config.yaml"
+    link.parent.mkdir()
+    link.symlink_to(Path("..") / "dotfiles" / "archon.yaml")
+    argv = [
+        "--auth", "api-key",
+        "--api-key-file", str(_secret_file(home, KEY)),
+        "--archon-config", str(link),
+        "--yes",
+    ]  # fmt: skip
+    return link, target, argv
+
+
+def test_a_symlinked_archon_config_stays_a_link_and_its_target_changes(
+    home, capsys
+) -> None:
+    original = "assistants:\n  agy:\n    model: m\n"
+    link, target, argv = _linked_config(home, original)
+    assert _run(argv) == 0
+    assert link.is_symlink()
+    assert "claude-cli:" in target.read_text() and _mode(target) == 0o640
+    # The backup stays beside the link, not in the folder the target is in.
+    backup = link.parent / "config.yaml.zai-core-setup.bak"
+    assert backup.read_text() == original
+    assert [p.name for p in target.parent.iterdir()] == ["archon.yaml"]
+    assert str(target) in capsys.readouterr().out
+
+
+def test_a_dangling_archon_config_link_creates_its_target(home) -> None:
+    link, target, argv = _linked_config(home, None)
+    assert _run(argv) == 0
+    assert link.is_symlink()
+    assert "claude-cli:" in target.read_text() and _mode(target) == 0o600
+
+
+def test_a_looping_archon_config_link_is_refused_and_kept(home, capsys) -> None:
+    link = home / "config.yaml"
+    link.symlink_to("config.yaml")
+    code = _run(
+        [
+            "--auth", "api-key",
+            "--api-key-file", str(_secret_file(home, KEY)),
+            "--archon-config", str(link),
+            "--yes",
+        ]
+    )  # fmt: skip
+    assert code == 2
+    assert link.is_symlink()
+    assert "link" in capsys.readouterr().err

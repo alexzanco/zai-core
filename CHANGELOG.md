@@ -18,6 +18,8 @@ text.
   bare `TypeError`.
 - `write_text_atomic` and `write_bytes_atomic` keep the permission bits of a
   file they replace. They used to set it to 0600. A new file is still 0600.
+- `zai-core setup` keeps a symlinked Archon `config.yaml` as a link and writes
+  the file it points to. It used to replace the link with a regular file.
 
 ## 0.14.1 — 2026-12-27
 

@@ -442,6 +442,11 @@ def _archon_config(
         or Path(os.environ.get("ARCHON_HOME") or "~/.archon").expanduser()
         / "config.yaml"
     ).expanduser()
+    # Replacing a symlink would turn it into a regular file and leave the file
+    # it names (a dotfiles repository, say) unchanged. Write the target.
+    destination = Path(os.path.realpath(path))
+    if destination.is_symlink():
+        raise SetupError(f"cannot follow the link {path}: it loops")
     snippet = archon_snippet(auth, key_path, token_path, supervisor)
     try:
         # newline="" keeps CRLF files as they are.
@@ -453,6 +458,8 @@ def _archon_config(
         raise SetupError(f"cannot read {path}: {exc}") from exc
     updated = patch_archon_config(existing, snippet)
     ui.say(f"\nArchon plugin config ({path}):")
+    if path.is_symlink():
+        ui.say(f"  A link: the change goes to {destination}")
     if updated is None:
         ui.say(
             "  Not edited: assistants.claude-cli exists already, or the layout is "
@@ -479,8 +486,8 @@ def _archon_config(
         write_private(backup, existing)
         os.chmod(backup, mode)
         ui.say(f"Backed up the previous file to {backup}")
-    write_private(path, updated)
-    os.chmod(path, mode)
+    write_private(destination, updated)
+    os.chmod(destination, mode)
     ui.say("Wrote the plugin config.")
     _say_supervisor_note(ui, supervisor)
 
