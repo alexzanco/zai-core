@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urljoin, urlparse
-from xml.etree import ElementTree
 
 from selectolax.parser import HTMLParser
 
+from zai_core.site._xml import parse_xml
 from zai_core.site.pacing import paced_fetcher
 from zai_core.site.transport import TextFetcher, default_fetch_text
 from zai_core.site.url import clean_url, same_site
@@ -36,9 +36,8 @@ def _looks_like_feed(xml_text: str) -> bool:
 
 
 def _parse_feed(xml_text: str) -> list[str]:
-    try:
-        root = ElementTree.fromstring(xml_text.removeprefix("\ufeff"))
-    except ElementTree.ParseError:
+    root = parse_xml(xml_text)
+    if root is None:
         return []
     urls: list[str] = []
     for node in root.iter():

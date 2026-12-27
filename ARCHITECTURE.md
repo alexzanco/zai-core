@@ -175,6 +175,7 @@ zcap owns the output envelope, capability declarations and introspection.
 | `zai_core.site` | public | Deterministic site inventory and signals. |
 | `zai_core.site.inspect` | internal | The `inspect_site` and `discover_site` entry points. |
 | `zai_core.site.transport` | internal | Injectable text and XML fetchers. |
+| `zai_core.site._xml` | private | Parses sitemap and feed XML, and refuses a document that would expand in memory. |
 | `zai_core.site.pacing` | internal | Per-host concurrency and delay. |
 | `zai_core.site.robots` | internal | Reads robots.txt as a signal; does not enforce it. |
 | `zai_core.site.sitemap` | internal | Bounded sitemap walk and shallow link discovery. |

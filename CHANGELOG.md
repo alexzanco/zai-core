@@ -4,6 +4,13 @@ What changed in `zai-core` (named `zanco` before 0.8.0) and when it was proven. 
 incompatible changes; [PUBLIC-API.md](PUBLIC-API.md) has the full interface
 text.
 
+## Unreleased
+
+- Security: sitemap and feed discovery refuses an XML document that declares an
+  entity or an attribute default. Such a file grew about 100 times or more in
+  memory. It is treated like an unparseable one. A DOCTYPE without these
+  declarations, as in RSS 0.91, still works.
+
 ## 0.14.1 — 2026-12-27
 
 - `extract_html` no longer loads the file-type model of markitdown for every
