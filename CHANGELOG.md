@@ -4,6 +4,12 @@ What changed in `zai-core` (named `zanco` before 0.8.0) and when it was proven. 
 incompatible changes; [PUBLIC-API.md](PUBLIC-API.md) has the full interface
 text.
 
+## 0.14.1 — 2026-12-27
+
+- `extract_html` no longer loads the file-type model of markitdown for every
+  page. On a 32-core machine that cost about one second of processor time a page,
+  on every core. The extracted text is the same: compared on 555 stored web pages.
+
 ## 0.14.0 — 2026-12-26
 
 - **Incompatible:** `fetch_quality` ends with exit code 11, not 5, in `zfetch`

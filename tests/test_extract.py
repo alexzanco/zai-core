@@ -36,6 +36,25 @@ def test_extract_html_markdown_and_metadata() -> None:
     assert result.language == "de"
 
 
+def test_html_loads_no_file_type_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    # `MarkItDown()` loads one for each instance, with a thread for every core.
+    def _loaded(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("MarkItDown was built for an HTML page")
+
+    monkeypatch.setattr("markitdown.MarkItDown", _loaded)
+
+    markdown = extract._markitdown_markdown(
+        "<html><body><h1>Prüfung</h1><p>Größe<br>zwei</p>"
+        "<pre>a  \n\n\n\nb</pre></body></html>"
+    )
+
+    assert "# Prüfung" in markdown
+    assert "Größe" in markdown
+    # the library's own clean-up of every result
+    assert "\n\n\n" not in markdown
+    assert not any(line.endswith(" ") for line in markdown.split("\n"))
+
+
 def test_links_survive_extraction() -> None:
     html = (
         "<html lang='en'><body><main><h1>Guide</h1>"
