@@ -26,6 +26,7 @@ import stat
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
+from zai_core.atomic import keep_mode
 from zai_core.errors import IoError, ValidationError
 from zai_core.state import RestrictedWriter
 from zai_core.state._ledger import read_artifact_bytes
@@ -189,7 +190,7 @@ class FileTarget(Target):
         )
         with os.fdopen(fd, "wb") as handle:
             if replacing:
-                os.fchmod(fd, stat.S_IMODE(os.lstat(self.path).st_mode))
+                keep_mode(fd, self.path)
             handle.write(data)
             handle.flush()
             os.fsync(fd)

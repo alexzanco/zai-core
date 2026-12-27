@@ -16,6 +16,8 @@ text.
   (`invalid-rubric-frontmatter`).
 - A list given for a single-value rubric key raises `ValidationError`, not a
   bare `TypeError`.
+- `write_text_atomic` and `write_bytes_atomic` keep the permission bits of a
+  file they replace. They used to set it to 0600. A new file is still 0600.
 
 ## 0.14.1 — 2026-12-27
 
