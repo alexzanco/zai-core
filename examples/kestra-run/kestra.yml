@@ -1,0 +1,8 @@
+# Settings for a local try. Change the password.
+kestra:
+  anonymous-usage-report:
+    enabled: false
+  server:
+    basic-auth:
+      username: admin@example.com
+      password: Example-Password-1
