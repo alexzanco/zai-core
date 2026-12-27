@@ -55,7 +55,7 @@ names.
 ### `zai_core`
 
 `ADAPTERS`, `Attempt`, `CallbackTarget`, `Draft`, `FetchQualityError`,
-`FileTarget`, `IoError`, `Reason`, `Result`, `SqliteTarget`, `ValidationError`,
+`FileTarget`, `IoError`, `Jail`, `Reason`, `Result`, `SqliteTarget`, `ValidationError`,
 `Verdict`, `ZaiCoreError`, `approve`, `check`, `command`, `human`,
 `judge_check`, `judge_named_check`, `load_rubric`, `reject`, `run`
 
@@ -120,7 +120,7 @@ names.
 
 ### `zai_core.producers` (experimental)
 
-`command`
+`Jail`, `command`
 
 ### `zai_core.provenance`
 
@@ -639,9 +639,76 @@ links. The store is locked for writing while a save runs, so keep callbacks
 short.
 
 **Command producer.** `zc.command(argv, output=None, cwd=None, timeout=600,
-max_bytes=10 MiB)` returns `ask(prompt) -> bytes`. No shell. The prompt goes to
-stdin, or replaces `{prompt}` in an argument. A failed run is `error` and uses
-no round.
+max_bytes=10 MiB, jail=None)` returns `ask(prompt) -> bytes`. No shell. The
+prompt goes to stdin, or replaces `{prompt}` in an argument. A failed run is
+`error` and uses no round.
+
+**Jailed command (Linux).** With `jail=zc.Jail(...)` the command runs in the
+bubblewrap jail of `zai_core.sandbox`:
+
+```python
+ask = zc.command(
+    ["/usr/bin/python3", "/workspace/inputs/write.py"],
+    output="note.md",
+    jail=zc.Jail(inputs=["write.py", "source.txt"]),
+)
+result = zc.run(
+    lambda attempt: ask(attempt.feedback),
+    key="note",
+    checks=checks,
+    store="gate.db",
+    save_to="note.md",
+)
+```
+
+| Inside the jail | |
+|---|---|
+| Files | `/usr`, read-only. The `inputs`, as read-only copies in `/workspace/inputs/<file name>` (of a link, the name of the file it points to). The program `argv[0]`, if it is a file outside `/usr`, and that one file only. Nothing else of your files: not the home folder, not the store |
+| Writable | the folder the command starts in: new and empty for each run, removed afterwards. `output` is a file name in it. `/tmp` and `/dev/shm` are private and in memory |
+| Network | none. `hosts=[...]` allows those names on port 443 through `HTTPS_PROXY`; no name resolves inside. Needs `passt` and `nft` |
+| Environment | `PATH=/workspace/bin:/usr/bin:/bin`, `HOME=/tmp` and your `env`. Nothing of yours |
+| Credential | `credential=zc.sandbox.CredentialSpec(kind, path)` stays on the host. The command gets `ANTHROPIC_BASE_URL` of the relay and a per-run secret. Needs `passt` and `nft` |
+
+A model CLI that is one executable file works as `argv[0]`:
+
+```python
+from pathlib import Path
+from zai_core.sandbox import CredentialSpec
+
+key = Path("~/.config/zai-core/anthropic-api-key").expanduser()
+ask = zc.command(
+    ["claude", "-p"],
+    jail=zc.Jail(credential=CredentialSpec("anthropic-api-key", key)),
+)
+```
+
+A program that needs more of its own files outside `/usr` (a virtual
+environment or a package tree in your home folder) does not start.
+
+`cwd` is refused with a jail, as is an `output` that is absolute or holds `..`:
+there is no way to name another writable folder, so the store and the
+`save_to` file cannot be written from inside. A wrong `Jail` raises
+`ValidationError` `invalid-jail`. A jail that cannot start (no `bwrap`, user
+namespaces blocked, a missing tool, input or credential file) raises `IoError`
+`jail-not-started`; inside `zc.run` it is a `PRODUCER_ERROR`. The command never
+runs outside the jail instead. No process of the run is left when it returns,
+times out or the caller is killed.
+
+What the jail does not do:
+
+- It has no limit on memory, processor time, processes or disk space. `max_bytes`
+  bounds stdout, stderr and the `output` file, not the other files the command
+  writes.
+- It has no system call filter. The protection is that of the kernel's
+  namespaces.
+- All of `/usr` is readable, `/usr/local` included.
+- An allowed host can be sent anything the command can read, the prompt and the
+  inputs included. The content of the connection is not inspected. While it
+  runs, the command can spend the relayed credential.
+- Nothing checks `env`, the inputs or `argv` for secrets beyond the usual
+  credential variable names and the `credential` file itself. Arguments, a
+  `{prompt}` among them, are visible in the host's process list.
+- The answer is still untrusted: checks and a judge must not execute it.
 
 **Ready-made checks**, in `zc.checks`: `schema(Model)`, `quotes_in(name)`,
 `links_reachable(max_links=20, timeout=10)` and `numbers_in(name, words=None)`. They show
@@ -659,7 +726,7 @@ you no longer need to resume. A new store is readable by its owner only. Use a
 local disk, on Linux or macOS. Older zai-core versions refuse a store this one
 has used (state schema 6).
 
-**No jail.** A producer with a shell can edit the store, the checks or the
+**Without a jail.** A producer with a shell can edit the store, the checks or the
 destination. Keep `store` and `save_to` outside the folder it can write. Even
 then this protects against mistakes, not against a hostile agent.
 

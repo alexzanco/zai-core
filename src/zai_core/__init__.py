@@ -27,7 +27,7 @@ if TYPE_CHECKING:
         reject,
         run,
     )
-    from zai_core.producers import command
+    from zai_core.producers import Jail, command
     from zai_core.targets import CallbackTarget, FileTarget, SqliteTarget
 
 __all__ = [
@@ -38,6 +38,7 @@ __all__ = [
     "FetchQualityError",
     "FileTarget",
     "IoError",
+    "Jail",
     "Reason",
     "Result",
     "SqliteTarget",
@@ -57,7 +58,8 @@ __all__ = [
 
 # Names that live in a module which is loaded on first use.
 _LAZY = (
-    {"ADAPTERS": "zai_core.adapters", "command": "zai_core.producers"}
+    {"ADAPTERS": "zai_core.adapters"}
+    | {name: "zai_core.producers" for name in ("Jail", "command")}
     | {
         name: "zai_core.light"
         for name in (

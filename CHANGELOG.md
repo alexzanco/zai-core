@@ -4,6 +4,15 @@ What changed in `zai-core` (named `zanco` before 0.8.0) and when it was proven. 
 incompatible changes; [PUBLIC-API.md](PUBLIC-API.md) has the full interface
 text.
 
+## Unreleased
+
+- New, experimental: `zc.command(..., jail=zc.Jail(...))` runs a producer in the
+  bubblewrap jail (Linux): no network unless hosts are named, only the named
+  input files readable, one new writable folder a run, and a credential only
+  through the relay. It never falls back to running without the jail. See
+  [PUBLIC-API.md](PUBLIC-API.md#run-check-and-save-experimental).
+- `JailRunner.argv` takes `chdir=`, the folder the command starts in.
+
 ## 0.14.1 — 2026-12-27
 
 - `extract_html` no longer loads the file-type model of markitdown for every

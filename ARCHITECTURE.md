@@ -93,7 +93,7 @@ paths can change in any release. A test
 | `zai_core.light` | public | `run` and `check`: the draft loop, draft store and resume. Experimental. |
 | `zai_core.targets` | public | Where a passed draft is saved: file, store database or callback. Experimental. |
 | `zai_core.checks` | public | Ready-made checks: schema, quotes, links, numbers. Experimental. |
-| `zai_core.producers` | public | `command`: run a program as a producer. Experimental. |
+| `zai_core.producers` | public | `command`: run a program as a producer, in a `Jail` if given. Experimental. |
 | `zai_core.netguard` | public | Resolves a host and accepts it only if every address is public. |
 | `zai_core.provenance` | public | Collects experiment provenance for an evaluation. |
 | `zai_core.rubric` | public | Loads and validates a rubric file. |
@@ -132,6 +132,7 @@ paths can change in any release. A test
 | `zai_core.sandbox.host_proxy` | internal | The only way out of an `allowlist` jail: a tunnel to the listed hosts. |
 | `zai_core.sandbox.turn_probe` | internal | Sees in agy's transcript that the turn is over, so a stalled process can be ended. |
 | `zai_core.sandbox._capture` | private | Bounded capture of the author's stdout and stderr. |
+| `zai_core.sandbox._producer` | private | The jail behind `command(jail=)`: a policy with no broker, one new writable folder a run. |
 | `zai_core.sandbox._janitor` | private | Removes the staged copies of a run whose supervisor was killed. |
 | `zai_core.sandbox._reaper` | private | A small process above a pasta-wrapped jail, so that no jail process outlives the run. |
 | `zai_core.sandbox._seeds` | private | Copies seeded logins into the author's HOME for one run and removes them. |
@@ -217,6 +218,7 @@ claude_auth   -> sandbox.jail, sandbox.relay
 setup_cli     -> claude_auth, sandbox.jail
 gate_governance -> rubric
 sandbox       -> netguard, _tunnel, _agy
+sandbox._producer -> producers, errors
 ```
 
 `zai_core.errors` is below everything and is left out of most lines.
@@ -230,6 +232,9 @@ module is loaded half-way:
   check. `judge`
   imports `gate` at the top, so the other direction has to wait. At the top of
   `gate` they are imported for type checking only.
+
+`producers.command` imports `sandbox._producer` inside the function, only when it
+is given a jail.
 
 So state, gate and judge depend on each other. They are one unit, not layers.
 
