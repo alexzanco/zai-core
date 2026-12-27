@@ -41,6 +41,8 @@ text.
   loopback.
 - A judge engine run without a jail reads its output as UTF-8 under any locale.
   Under a C locale a non-ASCII character made the call an error.
+- Docs: PUBLIC-API.md describes the check function. ARCHITECTURE.md lists
+  `zai_core.token_accounting` as public and experimental, as PUBLIC-API.md does.
 
 ## 0.14.1 — 2026-12-27
 

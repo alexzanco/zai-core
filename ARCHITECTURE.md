@@ -102,7 +102,7 @@ paths can change in any release. A test
 | `zai_core.judge` | public | The judge runner: prompt, jail, retries, samples and merge. |
 | `zai_core.claude_auth` | internal | Where the host keeps the Claude credential, and which one is relayed. |
 | `zai_core.setup_cli` | internal | The `zai-core setup` command. |
-| `zai_core.token_accounting` | internal | Reads token counts from an agy conversation database. |
+| `zai_core.token_accounting` | public | Reads token counts from an agy conversation database. Experimental. |
 | `zai_core._agy` | private | The only owner of agy's file formats. |
 | `zai_core._extras` | private | The error for a missing optional extra. |
 | `zai_core._tunnel` | private | Loopback proxy plumbing shared by the browser proxy and the host proxy. |
