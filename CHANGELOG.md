@@ -4,6 +4,13 @@ What changed in `zai-core` (named `zanco` before 0.8.0) and when it was proven. 
 incompatible changes; [PUBLIC-API.md](PUBLIC-API.md) has the full interface
 text.
 
+## Unreleased
+
+- New, experimental: `zc.claude_judge(rubric, model=...)` is a ready-made judge
+  for `zc.run` and `zc.check`. It runs your installed `claude` with its own
+  login, without tools, MCP servers, settings files, hooks or memory. It is not a
+  jail. See [PUBLIC-API.md](PUBLIC-API.md#run-check-and-save-experimental).
+
 ## 0.14.1 — 2026-12-27
 
 - `extract_html` no longer loads the file-type model of markitdown for every

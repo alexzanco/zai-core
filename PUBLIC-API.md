@@ -56,8 +56,8 @@ names.
 
 `ADAPTERS`, `Attempt`, `CallbackTarget`, `Draft`, `FetchQualityError`,
 `FileTarget`, `IoError`, `Reason`, `Result`, `SqliteTarget`, `ValidationError`,
-`Verdict`, `ZaiCoreError`, `approve`, `check`, `command`, `human`,
-`judge_check`, `judge_named_check`, `load_rubric`, `reject`, `run`
+`Verdict`, `ZaiCoreError`, `approve`, `check`, `claude_judge`, `command`,
+`human`, `judge_check`, `judge_named_check`, `load_rubric`, `reject`, `run`
 
 ### `zai_core.adapters`
 
@@ -169,6 +169,7 @@ These may change in a minor release:
 - Run, check and save: `zai_core.light`, `zai_core.checks`,
   `zai_core.producers`, `zai_core.targets`, and the names `zai_core` re-exports
   from them.
+- `zai_core.claude_judge`.
 - `zai_core.zfetch` and the `zfetch` command. It has no Python names: the
   command is the interface.
 - Token accounting: `zai_core.token_accounting`.
@@ -618,6 +619,67 @@ inputs, both also need `job=result.job`. A person's rejection holds for that dra
 even if the script changes its judge; an approval does not overrule a judge that
 said no. The library does not check who
 calls these.
+
+**Claude judge.** `zc.claude_judge(rubric, model=, inputs=(), effort=None,
+timeout=480)` is a judge that runs your installed `claude` program once per
+draft, with the login it has (subscription or API key). The library does not
+read, copy or pass on a credential.
+
+```python
+result = zc.run(
+    write_summary,
+    key="summary-42",
+    store="gate.db",
+    inputs={"source": source},
+    judge=zc.claude_judge(
+        "Fail a summary that states anything the source does not.",
+        model="claude-haiku-4-5",
+        inputs=["source"],
+    ),
+    save_to="summary.md",
+)
+```
+
+- `rubric` is the rubric text, or the path of a file. A string that names a file
+  is read. A one-word string that looks like a path and names no file is refused.
+  A plain text rubric rejects with the code `RUBRIC_NOT_MET`. A file in the
+  [`zai-rubric.v1`](contracts/rubric.schema.json) format also gives the codes,
+  advisory codes, scope and effort. Its `model` is not used. It needs `provider:
+  claude`, one sample and no upstream stages. A draft with only advisory findings
+  passes, and they are not kept.
+- `model` is required. It is what `claude --model` takes: a full name, or a family
+  name such as `haiku`. `default`, `best` and `opusplan` are refused.
+- `inputs` names the job's inputs the judge sees. **By default it sees none**,
+  only the draft: what it sees leaves your machine.
+- `effort` is `low`, `medium`, `high`, `xhigh` or `max`. Without it, `claude`
+  decides. A model without effort levels ignores it.
+- `identity` changes with the rubric text, scope and codes, `model`, `effort`,
+  `inputs`, and with the prompt or schema of this library. It holds no path and no
+  rubric text. It does not change when the `claude` program changes, or when a
+  family name such as `haiku` starts to mean a newer model.
+- Only a well-formed verdict from the requested model passes or rejects.
+  Everything else raises a `ZaiCoreError`, so the job is `error`, the draft is
+  kept and the next run asks the judge again. There is no retry inside one call.
+  Codes: `judge-not-found`, `judge-not-started`, `judge-timeout`, `judge-failed`,
+  `judge-unauthenticated`, `judge-malformed`, `judge-wrong-model`,
+  `judge-isolation`, `judge-tool-use`, `judge-output-limit`,
+  `judge-input-too-large`, `judge-input-not-text`. Nothing is cut off: the draft,
+  the rubric and the named inputs must fit in 124 KiB together.
+
+**What the judge's `claude` can reach.** It runs in an empty temporary folder
+with no tools and no MCP servers, and without your settings files, hooks,
+`CLAUDE.md`, memory, skills and plugins. No `@path` in a draft or an input
+attaches a file. The judge refuses a verdict unless `claude` reports no tools and
+no MCP servers. A draft can still try to talk the judge into passing it.
+
+This is **not a jail**. `claude` is a normal process of your user, and it keeps
+your environment, apart from a few variables the judge sets. Managed (policy)
+settings and the hooks of managed plugins still apply. Settings files are not
+read, so a login or a provider that only a settings file configures (such as
+`apiKeyHelper`) does not work: use `claude`'s own login or environment variables.
+
+It needs `claude` 2.1.169 or newer, the version that added `--safe-mode`. Tested
+with 2.1.358. A `claude` that does not know a flag ends in `judge-failed`.
 
 **Saving.** Only the stored bytes that were judged are written.
 

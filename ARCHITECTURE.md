@@ -103,6 +103,7 @@ paths can change in any release. A test
 | `zai_core.claude_auth` | internal | Where the host keeps the Claude credential, and which one is relayed. |
 | `zai_core.setup_cli` | internal | The `zai-core setup` command. |
 | `zai_core.token_accounting` | internal | Reads token counts from an agy conversation database. |
+| `zai_core._claude_judge` | private | `claude_judge`: the `run` and `check` judge on the user's own `claude`. |
 | `zai_core._agy` | private | The only owner of agy's file formats. |
 | `zai_core._extras` | private | The error for a missing optional extra. |
 | `zai_core._tunnel` | private | Loopback proxy plumbing shared by the browser proxy and the host proxy. |
@@ -207,6 +208,7 @@ zfetch -> site -> fetch
 light         -> gate, state, targets
 targets       -> state
 checks        -> light, netguard
+_claude_judge -> light, judge, rubric, adapters
 state.runtime -> state._ledger, state.fingerprint
 state._ledger -> state.migrations
 gate          -> state._ledger, state.fingerprint
