@@ -1004,3 +1004,27 @@ def test_the_janitor_removes_only_the_folder_it_was_given(
     finally:
         janitor.kill()
         janitor.wait()
+
+
+@_needs_bwrap
+@pytest.mark.parametrize("network_class", _EVERY_CLASS)
+def test_the_author_holds_no_capability(tmp_path: Path, network_class: str) -> None:
+    """Also where pasta starts bwrap as uid 0 of its own user namespace."""
+    extra = _class_policy_args(network_class)
+    packet = tmp_path / "packet.json"
+    packet.write_text("{}")
+    policy = replace(
+        _policy(packet, tmp_path / "output"), network_class=network_class, **extra
+    )
+
+    result = JailRunner().run(
+        ["/usr/bin/grep", "^Cap", "/proc/self/status"],
+        input_paths=(packet,),
+        policy=policy,
+    )
+
+    assert result.returncode == 0, result.stderr
+    caps = dict(line.split() for line in result.stdout.splitlines())
+    assert {name: int(value, 16) for name, value in caps.items()} == dict.fromkeys(
+        ("CapInh:", "CapPrm:", "CapEff:", "CapBnd:", "CapAmb:"), 0
+    )

@@ -612,6 +612,7 @@ class JailRunner:
         staged_inputs: Path,
         output_path: Path,
         policy: AgentExecutionPolicy,
+        chdir: str = "/workspace",
     ) -> list[str]:
         """Build the bwrap invocation without inheriting ambient host mounts.
 
@@ -634,6 +635,10 @@ class JailRunner:
             "--unshare-ipc",
             "--unshare-uts",
             "--unshare-cgroup",
+            # Under pasta, bwrap starts as uid 0 of pasta's user namespace and
+            # would leave the author every capability.
+            "--cap-drop",
+            "ALL",
             "--ro-bind",
             "/usr",
             "/usr",
@@ -667,7 +672,7 @@ class JailRunner:
             str(output_path),
             "/workspace/output",
             "--chdir",
-            "/workspace",
+            chdir,
         ]
         if policy.broker_socket is not None and policy.client_path is not None:
             argv.extend(
@@ -756,28 +761,22 @@ class JailRunner:
         env.update(policy.runtime_env)
         return env
 
-    def run(
+    @contextlib.contextmanager
+    def _prepared(
         self,
         command: Sequence[str],
         *,
         input_paths: Sequence[Path],
         policy: AgentExecutionPolicy,
-        timeout_s: int | None = None,
-        abort_event: threading.Event | None = None,
-        turn_complete: Callable[[], bool] | None = None,
-        turn_exit_grace_s: float = 20.0,
-        stdin_path: Path | None = None,
-    ) -> subprocess.CompletedProcess[str]:
-        """Stage inputs, run bwrap, and capture the child transport output.
+        chdir: str = "/workspace",
+    ) -> Iterator[tuple[list[str], Path]]:
+        """Check the policy and stage the inputs: all that precedes the start.
 
-        `stdin_path` names a host file the command reads as its standard input;
-        without it stdin is `/dev/null`.
+        Yields the argv to start with `env=self.env(policy)` and a private
+        folder that lives as long as the block. The caller starts the process
+        and ends it (`_stop_process`) inside the block.
         """
         policy.validate()
-        if turn_complete is not None and (
-            not math.isfinite(turn_exit_grace_s) or turn_exit_grace_s <= 0
-        ):
-            raise PolicyError("turn exit grace must be positive")
         if policy.broker_socket is not None and not policy.broker_socket.is_socket():
             raise PolicyError(f"broker socket is unavailable: {policy.broker_socket}")
         if not Path(self.executable).is_file():
@@ -798,20 +797,48 @@ class JailRunner:
             staged_inputs = temporary / "inputs"
             staged_inputs.mkdir()
             self._stage_inputs(input_paths, staged_inputs)
+            argv = self.argv(
+                command,
+                staged_inputs=staged_inputs,
+                output_path=output_path,
+                policy=policy,
+                chdir=chdir,
+            )
+            if policy.network_class in _PRIVATE_NETWORK_CLASSES:
+                # Nothing else ties pasta, bwrap and this process together.
+                argv = [*_reaper_prefix(), *argv]
+            yield argv, temporary
+
+    def run(
+        self,
+        command: Sequence[str],
+        *,
+        input_paths: Sequence[Path],
+        policy: AgentExecutionPolicy,
+        timeout_s: int | None = None,
+        abort_event: threading.Event | None = None,
+        turn_complete: Callable[[], bool] | None = None,
+        turn_exit_grace_s: float = 20.0,
+        stdin_path: Path | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        """Stage inputs, run bwrap, and capture the child transport output.
+
+        `stdin_path` names a host file the command reads as its standard input;
+        without it stdin is `/dev/null`.
+        """
+        if turn_complete is not None and (
+            not math.isfinite(turn_exit_grace_s) or turn_exit_grace_s <= 0
+        ):
+            raise PolicyError("turn exit grace must be positive")
+        with self._prepared(command, input_paths=input_paths, policy=policy) as (
+            argv,
+            temporary,
+        ):
             with (
                 contextlib.nullcontext(subprocess.DEVNULL)
                 if stdin_path is None
                 else _open_stdin_copy(stdin_path, temporary / "stdin")
             ) as stdin:
-                argv = self.argv(
-                    command,
-                    staged_inputs=staged_inputs,
-                    output_path=output_path,
-                    policy=policy,
-                )
-                if policy.network_class in _PRIVATE_NETWORK_CLASSES:
-                    # Nothing else ties pasta, bwrap and this process together.
-                    argv = [*_reaper_prefix(), *argv]
                 process = subprocess.Popen(
                     argv,
                     stdout=subprocess.PIPE,
@@ -1099,13 +1126,29 @@ def _drain(capture: BoundedCapture) -> tuple[str, str]:
         return capture.texts()
 
 
-def _stop_jail(capture: BoundedCapture) -> tuple[str, str]:
-    """End the whole jail, then the wrapper, and reap it. Every stop uses this."""
-    process = capture.process
+def _end_tree(process: subprocess.Popen[bytes]) -> None:
+    """SIGKILL everything below `process`, then ask `process` itself to end."""
     _kill_descendants(process.pid)
     process.terminate()
     # It is stopped; the pending SIGTERM is what it wakes to.
     process.send_signal(signal.SIGCONT)
+
+
+def _stop_process(process: subprocess.Popen[bytes]) -> None:
+    """`_stop_jail` for a process whose output goes to files, not to pipes."""
+    _end_tree(process)
+    try:
+        process.wait(5)
+    except subprocess.TimeoutExpired:
+        _kill_descendants(process.pid)
+        process.kill()
+        process.wait()
+
+
+def _stop_jail(capture: BoundedCapture) -> tuple[str, str]:
+    """End the whole jail, then the wrapper, and reap it. Every stop uses this."""
+    process = capture.process
+    _end_tree(process)
     try:
         return capture.communicate(5)
     except subprocess.TimeoutExpired:

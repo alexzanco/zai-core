@@ -50,6 +50,16 @@ text.
   for `zc.run` and `zc.check`. It runs your installed `claude` with its own
   login, without tools, MCP servers, settings files, hooks or memory. It is not a
   jail. See [PUBLIC-API.md](PUBLIC-API.md#run-check-and-save-experimental).
+- New, experimental: `zc.command(..., jail=zc.Jail(...))` runs a producer in the
+  bubblewrap jail (Linux): no network unless hosts are named, only the named
+  input files readable, one new writable folder a run, and a credential only
+  through the relay. It never falls back to running without the jail. See
+  [PUBLIC-API.md](PUBLIC-API.md#run-check-and-save-experimental).
+- **Every jail** (`JailRunner`, the supervisor, judge jails and the new command
+  jail) now drops all Linux capabilities (`bwrap --cap-drop ALL`). Before, the
+  program in an `egress` or `allowlist` jail held all of them inside its user
+  namespace.
+- `JailRunner.argv` takes `chdir=`, the folder the command starts in.
 
 ## 0.14.1 — 2026-12-27
 
