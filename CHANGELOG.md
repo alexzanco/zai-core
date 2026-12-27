@@ -32,6 +32,10 @@ text.
   most 256 MiB of request bodies. Beyond that it answers 503
   (`overloaded_error`), which the CLI retries. A body is dropped once it has
   been sent upstream.
+- **Incompatible:** `NamedCheck.cacheable` is gone. It did nothing: a verdict is
+  reused when the artifact, the gate definition and the semantic inputs are the
+  same. Remove the argument. Code that passes the fields after `fixture_ref` by
+  position must pass them by name.
 
 ## 0.14.1 — 2026-12-27
 

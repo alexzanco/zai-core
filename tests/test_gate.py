@@ -61,7 +61,7 @@ def test_green_report_validates_and_is_idempotent(tmp_path) -> None:
         "run_id": "run-1",
         "attempt": 1,
         "artifact_path": artifact,
-        "checks": [NamedCheck("schema", "deterministic", passing, cacheable=True)],
+        "checks": [NamedCheck("schema", "deterministic", passing)],
     }
     verdict, report = _run_gate(conn, **kwargs)
     second_verdict, second = _run_gate(conn, **kwargs)
@@ -138,9 +138,7 @@ def test_added_failing_check_invalidates_cached_green(tmp_path) -> None:
     conn = _conn()
     artifact = tmp_path / "artifact.json"
     artifact.write_bytes(b"{}")
-    initial = [
-        NamedCheck("initial", "deterministic", lambda _raw, _ctx: [], cacheable=True)
-    ]
+    initial = [NamedCheck("initial", "deterministic", lambda _raw, _ctx: [])]
     assert (
         _run_gate(
             conn,
@@ -169,7 +167,7 @@ def test_added_failing_check_invalidates_cached_green(tmp_path) -> None:
         artifact_path=artifact,
         checks=[
             *initial,
-            NamedCheck("new", "deterministic", newly_earned, cacheable=True),
+            NamedCheck("new", "deterministic", newly_earned),
         ],
     )
     assert verdict == "red"
@@ -188,7 +186,7 @@ def test_cross_run_does_not_reuse_another_stage_instance(tmp_path) -> None:
         calls += 1
         return []
 
-    checks = [NamedCheck("schema", "deterministic", passing, cacheable=True)]
+    checks = [NamedCheck("schema", "deterministic", passing)]
     assert (
         _run_gate(
             conn,

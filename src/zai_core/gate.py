@@ -46,7 +46,6 @@ class NamedCheck:
     tier: str | None = None
     earned_by: str | None = None
     fixture_ref: str | None = None
-    cacheable: bool = False
     rubric_hash: str | None = None
     provider: str | None = None
     model: str | None = None
