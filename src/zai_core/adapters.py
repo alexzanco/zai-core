@@ -343,7 +343,9 @@ class AntigravityAdapter:
                         cwd=cwd,
                         timeout=req.timeout_s,
                         capture_output=True,
-                        text=True,
+                        # As in the jail: UTF-8 whatever the locale says.
+                        encoding="utf-8",
+                        errors="replace",
                         check=False,
                         stdin=stdin,
                     )

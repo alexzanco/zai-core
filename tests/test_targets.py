@@ -6,6 +6,7 @@ import errno
 import functools
 import os
 import sqlite3
+import sys
 from pathlib import Path
 
 import pytest
@@ -375,6 +376,9 @@ def test_a_destination_without_a_name_needs_an_identity(tmp_path: Path) -> None:
     assert (other.status, other.saved) != ("passed", "through prod")
 
 
+@pytest.mark.skipif(
+    sys.getfilesystemencoding() != "utf-8", reason="needs a UTF-8 file system encoding"
+)
 def test_a_name_as_long_as_the_file_system_allows_is_saved(tmp_path: Path) -> None:
     out = tmp_path / ("\u65e5" * 85)
 

@@ -39,6 +39,8 @@ text.
 - A supervised author no longer sees pasta's false
   `Couldn't get any nameserver address` on stderr on hosts whose resolver is on
   loopback.
+- A judge engine run without a jail reads its output as UTF-8 under any locale.
+  Under a C locale a non-ASCII character made the call an error.
 
 ## 0.14.1 — 2026-12-27
 

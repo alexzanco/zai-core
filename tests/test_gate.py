@@ -39,7 +39,9 @@ def test_judge_check_rejects_provider_absent_from_adapter_registry(tmp_path) -> 
 
 def _validate(report: dict[str, object]) -> None:
     schema = json.loads(
-        (Path(__file__).parents[1] / "contracts" / "verdict.schema.json").read_text()
+        (Path(__file__).parents[1] / "contracts" / "verdict.schema.json").read_text(
+            encoding="utf-8"
+        )
     )
     schema_subset.check(report, schema)
 

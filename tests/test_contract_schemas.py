@@ -29,7 +29,9 @@ from zai_core.state._ledger import open_run
 
 ROOT = Path(__file__).parents[1]
 CONTRACTS = ROOT / "contracts"
-VERDICT_SCHEMA = json.loads((CONTRACTS / "verdict.schema.json").read_text())
+VERDICT_SCHEMA = json.loads(
+    (CONTRACTS / "verdict.schema.json").read_text(encoding="utf-8")
+)
 JUDGE_META = VERDICT_SCHEMA["$defs"]["judgeMeta"]
 
 PASS = ("ok", {"status": "pass", "reasons": []})
@@ -142,7 +144,7 @@ def test_run_judge_output_matches_verdict_contract(tmp_path, monkeypatch) -> Non
 
 def _judge_meta_keys_in_source() -> set[str]:
     """Every literal key judge.py writes into a judge meta dict."""
-    tree = ast.parse(Path(judge.__file__).read_text())
+    tree = ast.parse(Path(judge.__file__).read_text(encoding="utf-8"))
     meta_names = {"meta", "sample_meta", "attempt_meta"}
     keys: set[str] = set()
 
@@ -225,7 +227,9 @@ def test_module_annotations_on_a_real_judge_go_under_extensions(
 
 # --- rubric.schema.json vs zai_core.rubric.load_rubric -------------------------
 
-RUBRIC_SCHEMA = json.loads((CONTRACTS / "rubric.schema.json").read_text())
+RUBRIC_SCHEMA = json.loads(
+    (CONTRACTS / "rubric.schema.json").read_text(encoding="utf-8")
+)
 # Optional local convenience: set ZAI_CORE_CONSUMER_REPOS to an os.pathsep-separated
 # list of consumer repository roots to validate their rubrics/*.md here.
 CONSUMER_RUBRICS = sorted(
