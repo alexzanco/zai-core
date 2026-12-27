@@ -74,7 +74,7 @@ def _scalar(value: str) -> object:
     if value.startswith("[") and value.endswith("]"):
         try:
             parsed = ast.literal_eval(value)
-        except (SyntaxError, ValueError):
+        except (SyntaxError, TypeError, ValueError):
             parsed = [part.strip() for part in value[1:-1].split(",") if part.strip()]
         return parsed
     if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
@@ -100,6 +100,13 @@ def _frontmatter(text: str) -> tuple[dict[str, object], str]:
         raise ValidationError(
             "invalid-rubric-frontmatter", "Rubric frontmatter is not closed."
         ) from exc
+    # Taken as the end, it would leave the keys after it in the judge's prompt.
+    if not lines[end].startswith("---"):
+        raise ValidationError(
+            "invalid-rubric-frontmatter",
+            f"Line {end + 1} is an indented ---. The line that closes the "
+            "frontmatter must not be indented.",
+        )
     values: dict[str, object] = {}
     for line in lines[1:end]:
         if not line.strip() or line.lstrip().startswith("#"):
@@ -160,7 +167,7 @@ def load_rubric(path: str | Path) -> Rubric:
                 "invalid-rubric", f"Rubric field {key} must be a non-empty string."
             )
     effort = values["effort"]
-    if effort not in {"low", "medium", "high"}:
+    if not isinstance(effort, str) or effort not in {"low", "medium", "high"}:
         raise ValidationError(
             "invalid-rubric-effort",
             "Rubric effort must be low, medium, or high.",
@@ -230,7 +237,7 @@ def load_rubric(path: str | Path) -> Rubric:
             valid_values=list(SAMPLE_RULES),
         )
     allow_unsafe = values.get("allowUnsafeJudge", "false")
-    if allow_unsafe not in {"true", "false"}:
+    if not isinstance(allow_unsafe, str) or allow_unsafe not in {"true", "false"}:
         raise ValidationError(
             "invalid-rubric-allow-unsafe-judge",
             "Rubric allowUnsafeJudge must be true or false.",

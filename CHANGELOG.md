@@ -10,6 +10,12 @@ text.
   entity or an attribute default. Such a file grew about 100 times or more in
   memory. It is treated like an unparseable one. A DOCTYPE without these
   declarations, as in RSS 0.91, still works.
+- Rubric frontmatter is closed only by an unindented `---`. An indented one
+  used to end it early, so later keys such as `sampleRule` were ignored and went
+  to the judge as instructions. It is now refused
+  (`invalid-rubric-frontmatter`).
+- A list given for a single-value rubric key raises `ValidationError`, not a
+  bare `TypeError`.
 
 ## 0.14.1 — 2026-12-27
 
