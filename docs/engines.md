@@ -15,7 +15,7 @@ and neither example runs in a jail.
 
 ## Archon: the engine owns the loop
 
-Tried with Archon 0.20.2 and zai-core 0.14.1. You need
+Tried with Archon 0.20.2 and zai-core 0.16.0. You need
 [uv](https://docs.astral.sh/uv/) and `archon` on your `PATH`.
 
 The files are in [examples/archon-check](../examples/archon-check):
@@ -74,7 +74,7 @@ Things to know:
 ## Kestra: the script owns the loop
 
 Tried with Kestra 2.1.2 (`kestra/kestra:v2.1.2`, a large image) and zai-core
-0.14.1.
+0.16.0.
 
 The files are in [examples/kestra-run](../examples/kestra-run):
 
