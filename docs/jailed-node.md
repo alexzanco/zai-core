@@ -22,9 +22,8 @@ The plugin is
 [archon-jailed-providers](https://github.com/alexzanco/archon-jailed-providers).
 The quickstart installs it: [quickstart.md](quickstart.md).
 
-**`zai-core-sandbox` alone runs nothing.** It has no broker, and only your code
-knows what the agent may ask for. It refuses every run with `sandbox supervisor
-requires a consumer-owned broker factory`.
+The supervisor executable is yours, because only your code knows what the agent
+may ask for. `supervisor_main` does the rest: [the supervisor](#the-supervisor).
 
 ## The packet
 
@@ -79,23 +78,11 @@ See `cmd_stage` in [hello.py](../examples/hello-note/hello.py).
 
 ## The supervisor
 
-Your supervisor is one program with one subcommand, `run`. The plugin calls it
-like this, and it must accept every flag:
+Your supervisor is one small program: your broker and `supervisor_main`.
 
 ```python
-p = argparse.ArgumentParser(prog="hello-sandbox")
-run = p.add_subparsers(dest="command", required=True).add_parser("run")
-run.add_argument("--policy", required=True, type=Path)
-run.add_argument("--capture-root", required=True, type=Path)
-run.add_argument("--seed-file", action="append", default=[])
-run.add_argument("--reuse-capture-root", action="store_true")
-run.add_argument("--pass-env", action="append", default=[])
-run.add_argument("--stdin-file", type=Path)
-run.add_argument("--credential", metavar="KIND:PATH")
-run.add_argument("agent", nargs=argparse.REMAINDER)
-a = p.parse_args()
-if not a.agent or a.agent[0] != "--" or len(a.agent) == 1:
-    p.error("run requires -- followed by the agent command")
+if __name__ == "__main__":
+    raise SystemExit(supervisor_main(broker, prog="hello-sandbox"))
 ```
 
 The broker is your part. It declares each capability the policy names, for one
@@ -140,37 +127,13 @@ def broker(policy: SupervisorPolicy, execution_policy):
     )
 ```
 
-Then hand everything to `run_supervised`. It builds the jail, starts the broker
-and the credential relay, runs the command after `--`, and cleans up:
-
-```python
-abort = threading.Event()
-signal.signal(signal.SIGTERM, lambda *_: abort.set())
-signal.signal(signal.SIGINT, lambda *_: abort.set())
-try:
-    result = run_supervised(
-        SupervisorPolicy.from_file(a.policy),
-        a.agent[1:],
-        broker_factory=broker,
-        abort_event=abort,
-        capture_root=a.capture_root,
-        seed_files=a.seed_file,
-        reuse_capture_root=a.reuse_capture_root,
-        pass_env=a.pass_env,
-        credential=CredentialSpec.parse_flag(a.credential)
-        if a.credential
-        else None,
-        stdin_path=a.stdin_file,
-    )
-except PolicyError as exc:
-    # A refused policy is a documented status, not a crash.
-    result = SupervisorResult("SANDBOX_FAIL_CLOSED", None, stderr=str(exc))
-print(json.dumps(result.__dict__, separators=(",", ":")))
-return supervisor_exit_code(result)
-```
+`supervisor_main` reads the flags the plugin passes (`run --policy ... -- <cli>`),
+builds the jail, starts the broker and the credential relay, runs the command after
+`--`, and cleans up. With several stages, look at `policy.stage` in your broker
+function and raise `SupervisorError` for one you do not serve.
 
 The last line on stdout is the result the plugin reads. Exit 0 means the agent
-ran to its end. `supervisor_exit_code` gives every other status its own exit code
+ran to its end. Every other status has its own exit code
 ([table](../PUBLIC-API.md#exit-codes)). For those, read `status` and `stderr` in the result
 ([operations.md](operations.md#inspect-a-failed-run)).
 

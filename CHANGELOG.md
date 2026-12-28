@@ -4,6 +4,15 @@ What changed in `zai-core` (named `zanco` before 0.8.0) and when it was proven. 
 incompatible changes; [PUBLIC-API.md](PUBLIC-API.md) has the full interface
 text.
 
+## Unreleased
+
+- New: `zai_core.sandbox.supervisor_main(broker_factory)` is the whole command
+  line of a supervisor executable. Your code keeps only the broker. An executable
+  that calls `run_supervised` itself keeps working.
+- **Incompatible:** the `zai-core-sandbox` command is gone. It had no broker, so
+  it refused every run. If an Archon config names it as `supervisorBin`, name your
+  own supervisor there, or remove the line where `supervisorPaths` covers yours.
+
 ## 0.15.0 — 2026-12-28
 
 - New, experimental: `zc.claude_judge(rubric, model=...)` is a ready-made judge

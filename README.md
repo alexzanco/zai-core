@@ -314,9 +314,8 @@ Check a host with `/usr/bin/bwrap --unshare-user --ro-bind / / true && echo ok`.
 `zai-core setup` stores one model credential, mode 0600, under `~/.config/zai-core/`,
 and adds `assistants.claude-cli` to `~/.archon/config.yaml` after showing you the
 diff. With `--supervisor PATH` it also sets `supervisorBin` to your supervisor
-executable. The plugin runs only a supervisor your config trusts, and
-`zai-core-sandbox` alone refuses every run because it has no broker:
-[docs/jailed-node.md](docs/jailed-node.md).
+executable, a few lines around `supervisor_main`. The plugin runs only a
+supervisor your config trusts: [docs/jailed-node.md](docs/jailed-node.md).
 
 - **API key (default, recommended).** An Anthropic API key.
 - **Subscription relay (opt-in).** A `claude setup-token` token. `zai-core setup`

@@ -191,7 +191,6 @@ framework's state: evaluations, verdicts and the commit record for each run.
 | `supervisor ... is not trusted` | The plugin config names no supervisor, or another one. See step 6. |
 | The author cannot reach the model | `HELLO_NET` is `none`. Unset it or set `egress`. (Expected from the network classes; not exercised in this guide.) |
 | `credential flag must be KIND:PATH`, or the supervisor rejects `--credential` | The supervisor got a malformed flag, or runs an older zai-core without the relay. The flag is `KIND:PATH`. |
-| `sandbox supervisor requires a consumer-owned broker factory` | The node's supervisor is the bare `zai-core-sandbox`. Name your own: [jailed-node.md](jailed-node.md). |
 | Archon refuses the plugin at connect | Archon is older than 0.20.0. Upgrade it, step 3. |
 | `WORKFLOW_ID is missing` or `XDG_RUNTIME_DIR is not an absolute dir` from `jail.py` | You ran `jail.py` by hand. It reads both from the environment Archon provides. |
 

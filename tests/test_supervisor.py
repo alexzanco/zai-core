@@ -1536,12 +1536,43 @@ def test_cli_hands_the_stdin_file_to_the_supervised_run(
     monkeypatch.setattr(supervisor, "run_supervised", fake_run)
     monkeypatch.setattr(SupervisorPolicy, "from_file", lambda _path: _policy(tmp_path))
 
-    code = supervisor.main(
-        ["run", "--policy", "p.json", "--stdin-file", "prompt.txt", "--", "cat"]
+    argv = ["run", "--policy", "p.json", "--stdin-file", "prompt.txt"]
+    argv += ["--capture-root", "/c", "--reuse-capture-root", "--seed-file", "s"]
+    argv += ["--pass-env", "E", "--credential", "anthropic-api-key:/k", "--", "cat"]
+    code = supervisor.supervisor_main(
+        _broker, snapshot=lambda policy: policy.stage, argv=argv
     )
 
     assert code == 0
     assert seen["stdin_path"] == Path("prompt.txt")
+    assert seen["broker_factory"] is _broker
+    assert seen["snapshot"] == _policy(tmp_path).stage
+    assert seen["capture_root"] == Path("/c")
+    assert seen["reuse_capture_root"] is True
+    assert (seen["seed_files"], seen["pass_env"]) == (["s"], ["E"])
+    assert seen["credential"].kind == "anthropic-api-key"
+    assert seen["command"] == ["cat"]
+
+
+@pytest.mark.parametrize("refusal", ["credential", "stage"])
+def test_supervisor_main_reports_a_refusal_as_a_status(
+    tmp_path: Path, monkeypatch, capsys, refusal: str
+) -> None:
+    monkeypatch.setattr(SupervisorPolicy, "from_file", lambda _path: _policy(tmp_path))
+
+    def refuse(policy, _execution_policy):
+        raise SupervisorError(f"unknown stage: {policy.stage}")
+
+    before = signal.getsignal(signal.SIGTERM)
+    flags = ["--credential", "nonsense"] if refusal == "credential" else []
+    code = supervisor.supervisor_main(
+        refuse, argv=["run", "--policy", "p.json", *flags, "--", "/bin/true"]
+    )
+
+    result = json.loads(capsys.readouterr().out)
+    assert (code, result["status"]) == (120, "SANDBOX_FAIL_CLOSED")
+    assert refusal in result["stderr"]
+    assert signal.getsignal(signal.SIGTERM) is before
 
 
 def test_supervisor_feeds_the_stdin_file_to_the_jailed_command(

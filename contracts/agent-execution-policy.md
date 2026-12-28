@@ -56,9 +56,9 @@ unrestricted outbound network, so broker mediation of `source.fetch` is
 accounting, not confinement; the capability boundary is load-bearing only under
 `network_class: none`.
 
-## Supervisor policy file (`zai-core-sandbox run --policy`)
+## Supervisor policy file (`run --policy`)
 
-The JSON object a consumer writes for `zai-core-sandbox run` has exactly these
+The JSON object a consumer writes for its supervisor executable has exactly these
 keys; any other key is refused before launch with an error naming it and the
 allowed set (a misspelt budget would otherwise fall back to its default):
 
@@ -97,7 +97,7 @@ the keyring), or the root of a git work tree.
 `max_broker_calls` counts the author's calls to the broker, not the tool calls of
 the author's own CLI. The old key `max_tool_calls` is refused.
 
-A policy or capture root that is refused makes `zai-core-sandbox` print a
+A policy or capture root that is refused makes the supervisor executable print a
 `SANDBOX_FAIL_CLOSED` status and exit 120. All exit codes are in
 [PUBLIC-API.md](../PUBLIC-API.md#exit-codes).
 

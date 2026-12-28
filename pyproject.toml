@@ -78,7 +78,6 @@ Issues = "https://github.com/alexzanco/zai-core/issues"
 zfetch = "zai_core.zfetch.capability:main"
 stage = "zai_core.sandbox.client:main"
 zai-core = "zai_core.setup_cli:main"
-zai-core-sandbox = "zai_core.sandbox.supervisor:main"
 zai-core-gate-inventory = "zai_core.gate_governance:main"
 
 [dependency-groups]
