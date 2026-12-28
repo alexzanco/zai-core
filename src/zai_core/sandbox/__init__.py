@@ -31,6 +31,7 @@ from zai_core.sandbox.supervisor import (
     SupervisorResult,
     run_supervised,
     supervisor_exit_code,
+    supervisor_main,
 )
 
 __all__ = [
@@ -62,4 +63,5 @@ __all__ = [
     "report_feedback",
     "run_supervised",
     "supervisor_exit_code",
+    "supervisor_main",
 ]

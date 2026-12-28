@@ -212,10 +212,13 @@ def test_a_bad_policy_is_a_status_line_and_exit_120(
 ) -> None:
     path = tmp_path / "policy.json"
     path.write_bytes(text if isinstance(text, bytes) else text.encode())
-    assert supervisor.main(["run", "--policy", str(path), "--", "true"]) == 120
+    code = supervisor.supervisor_main(
+        _broker, argv=["run", "--policy", str(path), "--", "true"], prog="my-jail"
+    )
+    assert code == 120
     captured = capsys.readouterr()
     assert json.loads(captured.out)["status"] == "SANDBOX_FAIL_CLOSED"
-    assert "zai-core-sandbox:" in captured.err
+    assert "my-jail:" in captured.err
 
 
 @pytest.mark.parametrize(

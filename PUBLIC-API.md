@@ -1,6 +1,6 @@
 # Supported Python interface
 
-This document defines the supported interface of `zai-core` 0.15.
+This document defines the supported interface of `zai-core` 0.16.
 
 ## Stability
 
@@ -10,7 +10,7 @@ change incompatibly only in a new major version:
 
 - the names listed under [Names](#names), except in experimental modules, and
   the behaviour this document describes for them;
-- the `zai-core`, `zai-core-sandbox` and `stage` commands and the
+- the `zai-core` and `stage` commands and the
   [exit codes](#exit-codes);
 - the sandbox policy file and the other formats in [contracts/](contracts/);
 - the state store: a newer library upgrades an older store in place.
@@ -139,7 +139,7 @@ names.
 `GateReportFeedback`, `JailRunner`, `LineageEntry`, `PolicyError`,
 `SourceFetchResult`, `SourceSlice`, `SupervisorError`, `SupervisorPolicy`,
 `SupervisorResult`, `gate_feedback`, `report_feedback`, `run_supervised`,
-`supervisor_exit_code`
+`supervisor_exit_code`, `supervisor_main`
 
 ### `zai_core.site`
 
@@ -178,7 +178,7 @@ These may change in a minor release:
 
 ## Exit codes
 
-| Code | Module CLIs and `zfetch` (zcap envelope) | `zai-core-sandbox` and supervisor executables | `stage` client inside the jail |
+| Code | Module CLIs and `zfetch` (zcap envelope) | Supervisor executables (`supervisor_main`) | `stage` client inside the jail |
 |---|---|---|---|
 | 0 | `ok` | `ok` | the broker served the request |
 | 1 | `red`: a gate refused | the supervisor itself crashed (traceback) | the broker refused the request |
@@ -561,20 +561,26 @@ you declined), 2 (it cannot run as asked) or 130 (cancelled).
   returns `None` there and keeps the prompt on argv. A subclass that replaces
   `argv` inherits this.
 
-The console commands are `zfetch`, `stage`, `zai-core`, `zai-core-sandbox` and
+The console commands are `zfetch`, `stage`, `zai-core` and
 `zai-core-gate-inventory`. `zai-core setup` is the
 guided setup (host checks, credential, Archon plugin config; `--non-interactive`
-for scripts). The supervisor policy file has an optional `credential` key and
-`zai-core-sandbox run` an optional `--credential KIND:PATH` flag: the host-side
-credential relay in `contracts/agent-execution-policy.md`. A consumer's own
-supervisor executable must accept the same `--credential KIND:PATH` flag
-(the plugin passes it when `auth: subscription-relay`): parse it with
-`zai_core.sandbox.CredentialSpec.parse_flag` and pass the result to
-`run_supervised(..., credential=...)`. `AdapterPrereqs`
+for scripts).
+
+`zai_core.sandbox.supervisor_main(broker_factory, *, snapshot=None, argv=None,
+prog=None)` is the command line of your supervisor executable: every flag the
+Archon plugin passes, the signals, the JSON result line and the exit code.
+`broker_factory(policy, execution_policy)` returns the broker for one run.
+`snapshot(policy)` may return the function that `run_supervised` takes as
+`snapshot`. An executable that parses the flags itself and calls `run_supervised`
+keeps working. It must accept `--credential KIND:PATH`, which the plugin passes
+when `auth: subscription-relay` (`CredentialSpec.parse_flag`), and `--stdin-file`.
+
+The supervisor policy file has an optional `credential` key for the host-side
+credential relay in `contracts/agent-execution-policy.md`. `AdapterPrereqs`
 gained an optional `credential` field; `AgentExecutionPolicy` an optional
 `relay_port`.
 
-`zai-core-sandbox run --stdin-file PATH` (0.11.0) gives a host file to the jailed
+`run --stdin-file PATH` (0.11.0) gives a host file to the jailed
 command as standard input; without it stdin is `/dev/null`. `run_supervised` and
 `JailRunner.run` take the same as `stdin_path=None`. The path must be a regular
 file and is opened without following a symlink; anything else is a refused run
@@ -593,8 +599,8 @@ Since 0.12.0 (**incompatible** where marked):
   agy` turns on turn-stall detection for `--print` runs. A command named `agy`
   is refused (`SupervisorError`) when the policy has no `engine`.
 - `SupervisorPolicy.from_file` and `run_supervised` raise `SupervisorError` for a
-  refused policy or capture root. `zai-core-sandbox` reports it as
-  `SANDBOX_FAIL_CLOSED`, exit 120; your own executable should do the same.
+  refused policy or capture root. `supervisor_main` reports it as
+  `SANDBOX_FAIL_CLOSED`, exit 120; an executable without it should do the same.
 - Seeded files are removed after each run. A run with `reuse_capture_root` copies
   them in again from the same host files.
 - **Incompatible:** `claude_auth.relay_credential` returns `None` only when there
@@ -896,11 +902,10 @@ Changed names:
 - Distribution `zanco` is now `zai-core`; import package `zanco` is now
   `zai_core` (`from zai_core.state import StageRuntime`). There is no `zanco`
   alias package.
-- Console scripts: `zanco` is `zai-core`, `zanco-sandbox` is `zai-core-sandbox`,
+- Console scripts: `zanco` is `zai-core`, `zanco-sandbox` is gone,
   `zanco-gate-inventory` is `zai-core-gate-inventory`. `stage` and `zfetch` keep
   their names. A consumer's `supervisorBin` must point at its own supervisor
-  executable: `zai-core-sandbox` on its own refuses every run, because it has no
-  consumer broker factory to call. See
+  executable. See
   [examples/hello-note/supervisor.py](examples/hello-note/supervisor.py).
 - `ZancoError` is `ZaiCoreError`.
 - Provenance keys written by `zai_core.provenance.collect` are `zaiCoreVersion`,

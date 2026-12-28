@@ -275,6 +275,7 @@ def supervisor_exit_code(result: SupervisorResult) -> int:
 
 BrokerFactory = Callable[[SupervisorPolicy, AgentExecutionPolicy], CapabilityBroker]
 Snapshot = Callable[[Path], None]
+SnapshotFactory = Callable[[SupervisorPolicy], Snapshot | None]
 
 
 # pasta's own lines come before the author's. On a host without IPv6 one more,
@@ -948,8 +949,23 @@ def _positive_int(values: Mapping[str, object], name: str, default: int) -> int:
     return value
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="zai-core-sandbox")
+def supervisor_main(
+    broker_factory: BrokerFactory,
+    *,
+    snapshot: SnapshotFactory | None = None,
+    argv: Sequence[str] | None = None,
+    prog: str | None = None,
+) -> int:
+    """The command line of your supervisor executable, as the Archon plugin calls it.
+
+    `broker_factory` builds the broker for one run. With several stages, look at
+    `policy.stage` in it and raise `SupervisorError` for one you do not serve.
+    `snapshot(policy)` may return the function `run_supervised` takes as `snapshot`.
+    Prints the result as one JSON line and returns the exit code. A refused policy,
+    credential or capture root is the status `SANDBOX_FAIL_CLOSED`. Call it from
+    the main thread: SIGTERM and SIGINT stop the run and its clean-up still runs.
+    """
+    parser = argparse.ArgumentParser(prog=prog)
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run")
     run.add_argument("--policy", required=True, type=Path)
@@ -972,12 +988,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not args.agent or args.agent[0] != "--" or len(args.agent) == 1:
         parser.error("run requires -- followed by the agent command")
-    try:
-        flag_credential = (
-            CredentialSpec.parse_flag(args.credential) if args.credential else None
-        )
-    except PolicyError as exc:
-        parser.error(str(exc))
     abort = threading.Event()
 
     def abort_handler(_signum: int, _frame: object) -> None:
@@ -986,27 +996,28 @@ def main(argv: Sequence[str] | None = None) -> int:
     previous_term = signal.signal(signal.SIGTERM, abort_handler)
     previous_int = signal.signal(signal.SIGINT, abort_handler)
     try:
+        policy = SupervisorPolicy.from_file(args.policy)
         result = run_supervised(
-            SupervisorPolicy.from_file(args.policy),
+            policy,
             args.agent[1:],
+            broker_factory=broker_factory,
             abort_event=abort,
             capture_root=args.capture_root,
             reuse_capture_root=args.reuse_capture_root,
             seed_files=args.seed_file,
+            snapshot=snapshot(policy) if snapshot else None,
             pass_env=args.pass_env,
-            credential=flag_credential,
+            credential=CredentialSpec.parse_flag(args.credential)
+            if args.credential
+            else None,
             stdin_path=args.stdin_file,
         )
     except PolicyError as exc:
-        # A refused policy or capture root is a documented outcome, not a crash.
-        print(f"zai-core-sandbox: {exc}", file=sys.stderr)
+        # Refused input is a documented outcome, not a crash.
+        print(f"{parser.prog}: {exc}", file=sys.stderr)
         result = SupervisorResult("SANDBOX_FAIL_CLOSED", None, stderr=str(exc))
     finally:
         signal.signal(signal.SIGTERM, previous_term)
         signal.signal(signal.SIGINT, previous_int)
     print(json.dumps(result.__dict__, separators=(",", ":")))
     return supervisor_exit_code(result)
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

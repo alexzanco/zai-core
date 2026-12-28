@@ -53,15 +53,14 @@
       "type": "integer",
       "minimum": 1,
       "maximum": 5,
-      "description": "Optional independent judge samples (default 1). How their findings merge is sampleRule. Any sample error makes the judge outcome error."
+      "description": "Optional independent judge samples (default 1). Above 1, sampleRule is required: it says how their findings merge. Any sample error makes the judge outcome error."
     },
     "sampleRule": {
       "enum": [
         "all",
         "any"
       ],
-      "default": "all",
-      "description": "How sampled findings merge. 'all': keep findings every sample shares (same quoted artifact phrase); red only on a shared blocking finding. 'any': keep every sample's findings, deduplicated by quoted artifact phrase; red when any sample reports a blocking finding."
+      "description": "How sampled findings merge. Required when samples is above 1. 'all': keep findings every sample shares (same quoted artifact phrase); red only on a shared blocking finding. 'any': keep every sample's findings, deduplicated by quoted artifact phrase; red when any sample reports a blocking finding."
     },
     "codes": {
       "type": "array",
@@ -106,5 +105,19 @@
       "pattern": "^(?:[^#\\s]+/)?DECISIONS\\.md#\\d{4}-\\d{2}-\\d{2}(?:-[a-z0-9-]+)?$",
       "description": "Reference to the DECISIONS.md entry that logged the miss which earned this rubric: DECISIONS.md#YYYY-MM-DD[-slug], optionally with a repo-relative directory prefix (docs/DECISIONS.md#...). An issue id alone is refused."
     }
-  }
+  },
+  "anyOf": [
+    {
+      "properties": {
+        "samples": {
+          "maximum": 1
+        }
+      }
+    },
+    {
+      "required": [
+        "sampleRule"
+      ]
+    }
+  ]
 }

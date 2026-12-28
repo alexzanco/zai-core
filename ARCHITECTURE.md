@@ -124,7 +124,7 @@ paths can change in any release. A test
 |---|---|---|
 | `zai_core.sandbox` | public | The names a consumer's supervisor imports. |
 | `zai_core.sandbox.jail` | internal | `AgentExecutionPolicy`, the `bwrap` command line, network setup, limits and teardown. |
-| `zai_core.sandbox.supervisor` | internal | Policy file, capture root and the lifecycle of one jailed author; `zai-core-sandbox`. |
+| `zai_core.sandbox.supervisor` | internal | Policy file, capture root and the lifecycle of one jailed author; `supervisor_main`. |
 | `zai_core.sandbox.broker` | internal | `CapabilityBroker`: scope, argument checks and budgets. |
 | `zai_core.sandbox.broker_results` | internal | Closed result models. Nothing else reaches the author from a handler. |
 | `zai_core.sandbox.broker_server` | internal | The Unix socket that carries broker calls. |

@@ -969,7 +969,7 @@ def merge_samples(
     shared blocking finding, `sampleDisagreement`. The samples' own meta is not
     changed or copied.
 
-    `all` (default): keep every finding all samples share; block on shared ones,
+    `all`: keep every finding all samples share; block on shared ones,
     taking the blocking version where one sample filed it as advisory. When every
     sample failed and no blocking finding is shared, fail with all of their
     blocking findings. A lone reader's finding does not block when another

@@ -53,9 +53,10 @@ anchors, and only quotes of the judged artifact count: a finding that also
 quotes its source does not match another finding through the source text, and
 a finding with artifact quotes never matches one without. When neither finding
 quotes the artifact, all their quotes are compared; findings without quotes
-match by code and path. `sampleRule` picks the merge:
+match by code and path. `sampleRule` picks the merge. A rubric with more than one
+sample must set it:
 
-- `all` (default): the merged report keeps the first-sample findings that every
+- `all`: the merged report keeps the first-sample findings that every
   other sample shares, with the first sample's message, and is red when one of
   them is blocking. A shared finding that any sample filed as blocking is kept in
   that blocking version. When every sample failed but no blocking finding is

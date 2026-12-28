@@ -201,7 +201,7 @@ supervisorBin to your own supervisor executable, the one that gives the jail its
 broker: run `zai-core setup --supervisor PATH`, or add the key by hand.
 The plugin runs only a supervisor this config trusts: the supervisorBin file, or
 an executable below a supervisorPaths folder. supervisor_bin on a node does not
-grant that trust. `zai-core-sandbox` alone has no broker and refuses every run.
+grant that trust.
 See docs/jailed-node.md."""
 
 
