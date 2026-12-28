@@ -9,7 +9,7 @@ tasks:
     taskRunner:
       type: io.kestra.plugin.core.runner.Process
     dependencies:
-      - zai-core-python==0.16.0
+      - zai-core-python==1.0.0
       - kestra
     env:
       # The job and the note. It must outlive the run: mount a volume here.

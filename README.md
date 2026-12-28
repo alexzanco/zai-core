@@ -365,8 +365,10 @@ so set and enforce your own retention period. This is not legal advice.
 
 ## Status
 
-Pre-1.0. The API can change between 0.x releases; breaking changes are listed
-in [CHANGELOG.md](CHANGELOG.md). The library alone installs with
+Stable since 1.0: what [PUBLIC-API.md](PUBLIC-API.md) lists as stable breaks only
+in a new major version. `zc.run`, `zc.check`, the ready-made judge and the other
+parts marked experimental may still change in a minor release. Every change is in
+[CHANGELOG.md](CHANGELOG.md). The library alone installs with
 `pip install zai-core-python` (or `uv add zai-core-python`); the quickstart clones the repository
 because it runs the example.
 

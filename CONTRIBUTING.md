@@ -1,7 +1,7 @@
 # Contributing
 
-Pull requests and issues are welcome. zai-core is pre-1.0, so the API can still
-change; for a larger change, open an issue first.
+Pull requests and issues are welcome. For a larger change, open an
+issue first: what [PUBLIC-API.md](PUBLIC-API.md) lists as stable cannot break before 2.0.
 
 ## Setup
 

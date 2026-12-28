@@ -1,12 +1,10 @@
 # Supported Python interface
 
-This document defines the supported interface of `zai-core` 0.16.
+This document defines the supported interface of `zai-core` 1.x.
 
 ## Stability
 
-**Stable.** Before 1.0 these change incompatibly only in a new minor version
-(0.x), and the changelog lists each change with its replacement. From 1.0 on they
-change incompatibly only in a new major version:
+**Stable.** These change incompatibly only in a new major version:
 
 - the names listed under [Names](#names), except in experimental modules, and
   the behaviour this document describes for them;
@@ -17,7 +15,7 @@ change incompatibly only in a new major version:
 
 A minor release may add names, optional parameters, fields and error codes. A
 stable name is deprecated with a `DeprecationWarning` before a later version
-removes it, from 1.0 on only a major one.
+removes it, and only a major version does.
 
 Two changes may come in a minor release, and the changelog says so: a security
 fix may refuse something that was accepted before, and a change to how the judge
