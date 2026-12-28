@@ -74,7 +74,7 @@ allowed set (a misspelt budget would otherwise fall back to its default):
 | `allow_host_network` | no | Default `false`; `net: "host"` is refused without a literal `true`. |
 | `engine` | no | `agy`, `claude` or `other`. `agy` turns on turn-stall detection for `--print` runs. A command named `agy` is refused without this key. |
 | `fail_closed` | no | Default `true`; only a literal `false` relaxes it. |
-| `credential` | no | `{"kind": "anthropic-api-key" \| "claude-setup-token", "path": "<host file>"}`: relay this host credential instead of passing it into the jail; see [Credential relay](#credential-relay). Needs `net: true` or an allowlist. `zai-core-sandbox run --credential KIND:PATH` supplies the same value. |
+| `credential` | no | `{"kind": "anthropic-api-key" \| "claude-setup-token", "path": "<host file>"}`: relay this host credential instead of passing it into the jail; see [Credential relay](#credential-relay). Needs `net: true` or an allowlist. `run --credential KIND:PATH` supplies the same value. |
 | `max_broker_calls` | no | Default 12. |
 | `max_result_bytes` | no | Default 8192. |
 | `max_cumulative_result_bytes` | no | Default 32768. |
