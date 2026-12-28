@@ -73,7 +73,7 @@ Limits:
 The stage step also writes the policy: who the run is, where the packet and the
 output folder are, which capabilities exist, the network class and the limits.
 Keys, types and defaults are listed in
-[contracts/agent-execution-policy.md](../contracts/agent-execution-policy.md#supervisor-policy-file-zai-core-sandbox-run---policy).
+[contracts/agent-execution-policy.md](../contracts/agent-execution-policy.md#supervisor-policy-file-run---policy).
 See `cmd_stage` in [hello.py](../examples/hello-note/hello.py).
 
 ## The supervisor

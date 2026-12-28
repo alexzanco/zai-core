@@ -163,11 +163,14 @@ def test_every_status_the_supervisor_builds_has_its_own_exit_code() -> None:
     assert built == set(EXIT_CODES) - {"SOMETHING_NEW"}
 
 
-def test_refused_policy_exits_120(tmp_path: Path, capsys) -> None:
-    from zai_core.sandbox import supervisor
+def _no_broker(*_args):
+    raise AssertionError("the broker is not built for a refused call")
 
-    code = supervisor.main(
-        ["run", "--policy", str(tmp_path / "absent.json"), "--", "true"]
+
+def test_refused_policy_exits_120(tmp_path: Path, capsys) -> None:
+    code = sandbox.supervisor_main(
+        _no_broker,
+        argv=["run", "--policy", str(tmp_path / "absent.json"), "--", "true"],
     )
 
     assert code == 120
@@ -175,10 +178,8 @@ def test_refused_policy_exits_120(tmp_path: Path, capsys) -> None:
 
 
 def test_usage_error_exits_2() -> None:
-    from zai_core.sandbox import supervisor
-
     with pytest.raises(SystemExit) as caught:
-        supervisor.main(["run", "--policy", "p.json"])
+        sandbox.supervisor_main(_no_broker, argv=["run", "--policy", "p.json"])
     assert caught.value.code == 2
 
 
