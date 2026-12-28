@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["zai-core-python>=0.16,<0.17"]
+# dependencies = ["zai-core-python>=1,<2"]
 # ///
 """One round of the gate: check a draft, and save it if it passes.
 

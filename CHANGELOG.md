@@ -4,6 +4,16 @@ What changed in `zai-core` (named `zanco` before 0.8.0) and when it was proven. 
 incompatible changes; [PUBLIC-API.md](PUBLIC-API.md) has the full interface
 text.
 
+## 1.0.0 — 2026-12-28
+
+- The same code as 0.16.0. From now on, what [PUBLIC-API.md](PUBLIC-API.md) lists
+  as stable changes incompatibly only in a new major version.
+- Still experimental, so a minor release may change them: `zc.run`, `zc.check`,
+  their checks, targets and producers, `zc.claude_judge`, `zfetch`, token
+  accounting and gate governance.
+- To upgrade from 0.16, change only the version. From an older release, read the
+  entries below first.
+
 ## 0.16.0 — 2026-12-28
 
 - New: `zai_core.sandbox.supervisor_main(broker_factory)` is the whole command
