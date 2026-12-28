@@ -30,9 +30,12 @@ text.
   most 256 MiB of request bodies. Beyond that it answers 503
   (`overloaded_error`), which the CLI retries. A body is dropped once it has
   been sent upstream.
-- `ClaudeCliAdapter`, and so every `claude` judge, no longer attaches the file or
-  folder listing behind an `@path` in its prompt, such as one in the judged text
-  or a source. The path now arrives as plain text. The prompt is unchanged.
+- Security: `ClaudeCliAdapter`, and so every `claude` judge, no longer attaches
+  the file or folder listing behind an `@path` in its prompt, such as one in the
+  judged text or a source. Without a jail that was any file your user can read;
+  in the judge's jail, only what the jail holds. The path now arrives as plain
+  text. The fix uses switches of `claude` itself: 2.1.299 or later knows them. The
+  prompt is unchanged.
 - **Every jail** (`JailRunner`, the supervisor, judge jails and the new command
   jail) now drops all Linux capabilities (`bwrap --cap-drop ALL`). Before, the
   program in an `egress` or `allowlist` jail held all of them inside its user
