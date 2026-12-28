@@ -43,7 +43,9 @@ def test_samples_policy_accepts_two_and_rejects_invalid_values(tmp_path) -> None
     path, _ = _write(tmp_path)
     original = path.read_text()
     path.write_text(
-        original.replace("effort: medium\n", "effort: medium\nsamples: 2\n")
+        original.replace(
+            "effort: medium\n", "effort: medium\nsamples: 2\nsampleRule: all\n"
+        )
     )
     assert load_rubric(path).samples == 2
     for value in ("0", "6", "true", "2.0", "two", "-1", '"2"'):
@@ -52,6 +54,21 @@ def test_samples_policy_accepts_two_and_rejects_invalid_values(tmp_path) -> None
         )
         with pytest.raises(ValidationError, match="samples"):
             load_rubric(path)
+
+
+def test_several_samples_need_a_sample_rule(tmp_path) -> None:
+    path, _ = _write(tmp_path)
+    original = path.read_text()
+    path.write_text(
+        original.replace("effort: medium\n", "effort: medium\nsamples: 2\n")
+    )
+    with pytest.raises(ValidationError, match="must set sampleRule") as caught:
+        load_rubric(path)
+    assert caught.value.code == "invalid-rubric-sample-rule"
+    path.write_text(
+        original.replace("effort: medium\n", "effort: medium\nsamples: 1\n")
+    )
+    assert load_rubric(path).samples == 1
 
 
 def test_sample_rule_defaults_to_all_and_accepts_any(tmp_path) -> None:

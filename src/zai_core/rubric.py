@@ -236,6 +236,16 @@ def load_rubric(path: str | Path) -> Rubric:
             "Rubric sampleRule must be all or any.",
             valid_values=list(SAMPLE_RULES),
         )
+    if raw_samples > 1 and "sampleRule" not in values:
+        # Either default loses something without a word: `all` a finding only one
+        # sample reports, `any` a pass because of one sample's mistake.
+        raise ValidationError(
+            "invalid-rubric-sample-rule",
+            "A rubric with more than one sample must set sampleRule: "
+            "all (block on what every sample finds) or "
+            "any (block on what one sample finds).",
+            valid_values=list(SAMPLE_RULES),
+        )
     allow_unsafe = values.get("allowUnsafeJudge", "false")
     if not isinstance(allow_unsafe, str) or allow_unsafe not in {"true", "false"}:
         raise ValidationError(

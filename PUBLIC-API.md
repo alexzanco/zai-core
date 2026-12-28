@@ -1,6 +1,6 @@
 # Supported Python interface
 
-This document defines the supported interface of `zai-core` 0.15.
+This document defines the supported interface of `zai-core` 0.16.
 
 ## Stability
 
