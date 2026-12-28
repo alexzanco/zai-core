@@ -1,0 +1,51 @@
+# The script owns the loop: zc.run asks the producer, checks the draft and asks
+# again with the reasons. Kestra runs the script once.
+id: checked-note
+namespace: example.zai
+
+tasks:
+  - id: note
+    type: io.kestra.plugin.scripts.python.Script
+    taskRunner:
+      type: io.kestra.plugin.core.runner.Process
+    dependencies:
+      - zai-core-python==0.15.0
+      - kestra
+    env:
+      # The job and the note. It must outlive the run: mount a volume here.
+      NOTE_DATA: /app/zai
+    script: |
+      import os
+      from pathlib import Path
+
+      from kestra import Kestra
+
+      import zai_core as zc
+
+      NOTICE = "The Heron lamp costs 34.50 euro. It ships on Monday."
+      DATA = Path(os.environ["NOTE_DATA"])
+
+
+      def write(attempt: zc.Attempt) -> str:
+          # Stands in for a model. Its first price is wrong.
+          print(f"asked for round {attempt.round}: {attempt.feedback or 'first draft'}")
+          price = "34.50" if "NUMBER_NOT_IN_SOURCE" in attempt.feedback else "35"
+          return f"Heron lamp: {price} euro, ships on Monday.\n"
+
+
+      result = zc.run(
+          write,
+          key="heron-note",
+          inputs={"notice": NOTICE},
+          checks=[zc.checks.numbers_in("notice")],
+          save_to=DATA / "note.md",
+          store=DATA / "gate.db",
+      )
+      print(result)
+      Kestra.outputs({"status": result.status, "round": result.round})
+      raise SystemExit(0 if result.status == "passed" else 1)
+
+  # A later task reads what the script reported.
+  - id: report
+    type: io.kestra.plugin.core.log.Log
+    message: "{{ outputs.note.vars.status }} in round {{ outputs.note.vars.round }}"

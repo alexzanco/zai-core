@@ -378,7 +378,9 @@ def test_a_verdict_stored_by_an_old_library_is_read_and_reused(tmp_path: Path) -
     )
     conn.commit()
     schema = json.loads(
-        (Path(__file__).parents[1] / "contracts/verdict.schema.json").read_text()
+        (Path(__file__).parents[1] / "contracts/verdict.schema.json").read_text(
+            encoding="utf-8"
+        )
     )
 
     def never(*_: object) -> list:

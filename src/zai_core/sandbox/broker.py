@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import re
 import warnings
@@ -180,7 +181,8 @@ class CapabilityBroker:
         if set(capabilities) - self._arguments.keys():
             raise ValueError("undeclared capability handler")
         policy = replace(
-            policy, declared_tool_names=policy.declared_tool_names | declared_names
+            policy,
+            declared_capability_names=policy.declared_capability_names | declared_names,
         )
         policy.validate()
         self.context = context
@@ -196,7 +198,7 @@ class CapabilityBroker:
             raise BrokerDenied("tool-call budget exhausted")
         # Denied requests consume budget too, so capability probing is not free.
         self._calls += 1
-        if capability not in self.policy.tool_names:
+        if capability not in self.policy.capability_names:
             raise BrokerDenied(f"capability not allowed by policy: {capability}")
 
     def _scope(self, external_id: str, run_id: str) -> None:
@@ -339,7 +341,7 @@ class CapabilityBroker:
         if not isinstance(name, str) or not isinstance(arguments, Mapping):
             raise BrokerDenied("invalid capability request")
         if name == "describe":
-            granted = sorted(set(self.policy.tool_names) & set(self._handlers))
+            granted = sorted(set(self.policy.capability_names) & set(self._handlers))
             return {
                 "capabilities": [
                     {
@@ -366,10 +368,15 @@ class CapabilityBroker:
                 raise BrokerDenied("invalid capability scope")
             self._scope(external_id, run_id)
         self._validate_arguments(name, scoped)
+        # Only a handler that cannot take the arguments is the author's to fix.
+        # A TypeError from inside it is a host error like any other.
         try:
-            result = handler(**scoped)
+            inspect.signature(handler).bind(**scoped)
         except TypeError as exc:
             raise BrokerDenied("unsupported capability argument") from exc
+        except ValueError:
+            pass  # a callable without a readable signature
+        result = handler(**scoped)
         if not isinstance(result, Mapping):
             raise BrokerDenied("capability result must be a JSON object")
         validated = self._validate_result(name, result)

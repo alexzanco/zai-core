@@ -4,6 +4,69 @@ What changed in `zai-core` (named `zanco` before 0.8.0) and when it was proven. 
 incompatible changes; [PUBLIC-API.md](PUBLIC-API.md) has the full interface
 text.
 
+## 0.15.0 — 2026-12-28
+
+- New, experimental: `zc.claude_judge(rubric, model=...)` is a ready-made judge
+  for `zc.run` and `zc.check`. It runs your installed `claude` with its own
+  login, without tools, MCP servers, settings files, hooks or memory. It is not a
+  jail. See [PUBLIC-API.md](PUBLIC-API.md#run-check-and-save-experimental).
+- New, experimental: `zc.command(..., jail=zc.Jail(...))` runs a producer in the
+  bubblewrap jail (Linux): no network unless hosts are named, only the named
+  input files readable, one new writable folder a run, and a credential only
+  through the relay. It never falls back to running without the jail. See
+  [PUBLIC-API.md](PUBLIC-API.md#run-check-and-save-experimental).
+- **Incompatible:** `NamedCheck.cacheable` is gone. It did nothing: a verdict is
+  reused when the artifact, the gate definition and the semantic inputs are the
+  same. Remove the argument. Code that passes the fields after `fixture_ref` by
+  position must pass them by name.
+- **Incompatible:** `AgentExecutionPolicy.tool_names` is now `capability_names`,
+  and `declared_tool_names` is now `declared_capability_names`. They name broker
+  capabilities, not a model's tools. The policy file is unchanged.
+- Security: sitemap and feed discovery refuses an XML document that declares an
+  entity or an attribute default. Such a file grew about 100 times or more in
+  memory. It is treated like an unparseable one. A DOCTYPE without these
+  declarations, as in RSS 0.91, still works.
+- Security: the credential relay serves at most 64 requests at once and holds at
+  most 256 MiB of request bodies. Beyond that it answers 503
+  (`overloaded_error`), which the CLI retries. A body is dropped once it has
+  been sent upstream.
+- Security: `ClaudeCliAdapter`, and so every `claude` judge, no longer attaches
+  the file or folder listing behind an `@path` in its prompt, such as one in the
+  judged text or a source. Without a jail that was any file your user can read;
+  in the judge's jail, only what the jail holds. The path now arrives as plain
+  text. The fix uses switches of `claude` itself: 2.1.299 or later knows them. The
+  prompt is unchanged.
+- **Every jail** (`JailRunner`, the supervisor, judge jails and the new command
+  jail) now drops all Linux capabilities (`bwrap --cap-drop ALL`). Before, the
+  program in an `egress` or `allowlist` jail held all of them inside its user
+  namespace.
+- Rubric frontmatter is closed only by an unindented `---`. An indented one
+  used to end it early, so later keys such as `sampleRule` were ignored and went
+  to the judge as instructions. It is now refused
+  (`invalid-rubric-frontmatter`).
+- A list given for a single-value rubric key raises `ValidationError`, not a
+  bare `TypeError`.
+- `write_text_atomic` and `write_bytes_atomic` keep the permission bits of a
+  file they replace. They used to set it to 0600. A new file is still 0600.
+- `zai-core setup` keeps a symlinked Archon `config.yaml` as a link and writes
+  the file it points to. It used to replace the link with a regular file.
+- `StageRuntime.commit` on a store whose schema was never created, or was
+  written by zanco 0.7 and not upgraded yet, raises `ValidationError`
+  `state-schema-missing`. It used to raise a raw `sqlite3.OperationalError`.
+- A `TypeError` raised inside a broker handler is no longer reported to the
+  author as `unsupported capability argument`. The author gets
+  `internal broker error`, as for any other host error; the call log keeps the
+  cause. Code that calls `CapabilityBroker.dispatch` itself now gets the
+  `TypeError`, not `BrokerDenied`.
+- A supervised author no longer sees pasta's false
+  `Couldn't get any nameserver address` on stderr on hosts whose resolver is on
+  loopback.
+- A judge engine run without a jail reads its output as UTF-8 under any locale.
+  Under a C locale a non-ASCII character made the call an error.
+- `JailRunner.argv` takes `chdir=`, the folder the command starts in.
+- Docs: PUBLIC-API.md describes the check function. ARCHITECTURE.md lists
+  `zai_core.token_accounting` as public and experimental, as PUBLIC-API.md does.
+
 ## 0.14.1 — 2026-12-27
 
 - `extract_html` no longer loads the file-type model of markitdown for every

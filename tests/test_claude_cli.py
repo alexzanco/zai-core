@@ -179,7 +179,8 @@ def test_cli_error_envelope_becomes_an_error_with_its_message(
         "#!/bin/sh\n"
         'echo \'{"type":"result","subtype":"success","is_error":true,'
         '"result":"Not logged in · Please run /login"}\'\n'
-        "exit 1\n"
+        "exit 1\n",
+        encoding="utf-8",
     )
     binary.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")

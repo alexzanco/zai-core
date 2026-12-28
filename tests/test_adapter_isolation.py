@@ -19,7 +19,7 @@ def test_execution_policy_failure_is_an_error(monkeypatch, tmp_path: Path) -> No
         allowed_inputs=(prompt,),
         output_path=tmp_path / "output",
         network_class="none",
-        tool_names=frozenset(),
+        capability_names=frozenset(),
         max_broker_calls=0,
         max_result_bytes=1,
         max_cumulative_result_bytes=1,
@@ -55,7 +55,7 @@ def test_a_truncated_jailed_judge_output_is_an_error(
         allowed_inputs=(prompt,),
         output_path=tmp_path / "output",
         network_class="none",
-        tool_names=frozenset(),
+        capability_names=frozenset(),
         max_broker_calls=0,
         max_result_bytes=1,
         max_cumulative_result_bytes=1,
@@ -94,7 +94,8 @@ def test_the_claude_prompt_goes_on_stdin_not_argv(
     stub = tmp_path / "claude"
     stub.write_text(
         "#!/usr/bin/python3\nimport json, sys\n"
-        "print(json.dumps({'argv': sys.argv[1:], 'stdin': sys.stdin.read()}))\n"
+        "print(json.dumps({'argv': sys.argv[1:],"
+        " 'stdin': sys.stdin.buffer.read().decode()}))\n"
     )
     stub.chmod(0o755)
     monkeypatch.setattr("zai_core.adapters.shutil.which", lambda _name: str(stub))
@@ -105,7 +106,11 @@ def test_the_claude_prompt_goes_on_stdin_not_argv(
         def run(self, argv, *, stdin_path=None, **_kwargs):
             with open(stdin_path or "/dev/null", "rb") as stdin:
                 return subprocess.run(
-                    argv, stdin=stdin, capture_output=True, text=True, check=False
+                    argv,
+                    stdin=stdin,
+                    capture_output=True,
+                    encoding="utf-8",
+                    check=False,
                 )
 
     monkeypatch.setattr("zai_core.adapters.JailRunner", RecordingRunner)
@@ -156,7 +161,7 @@ def _policy(tmp_path: Path, prompt: Path) -> AgentExecutionPolicy:
         allowed_inputs=(prompt,),
         output_path=tmp_path / "output",
         network_class="none",
-        tool_names=frozenset(),
+        capability_names=frozenset(),
         max_broker_calls=0,
         max_result_bytes=1,
         max_cumulative_result_bytes=1,

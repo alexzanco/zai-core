@@ -14,6 +14,7 @@ from zai_core.gate import judge_check, judge_named_check
 from zai_core.rubric import load_rubric
 
 if TYPE_CHECKING:
+    from zai_core._claude_judge import claude_judge
     from zai_core.adapters import ADAPTERS
     from zai_core.light import (
         Attempt,
@@ -27,7 +28,7 @@ if TYPE_CHECKING:
         reject,
         run,
     )
-    from zai_core.producers import command
+    from zai_core.producers import Jail, command
     from zai_core.targets import CallbackTarget, FileTarget, SqliteTarget
 
 __all__ = [
@@ -38,6 +39,7 @@ __all__ = [
     "FetchQualityError",
     "FileTarget",
     "IoError",
+    "Jail",
     "Reason",
     "Result",
     "SqliteTarget",
@@ -46,6 +48,7 @@ __all__ = [
     "ZaiCoreError",
     "approve",
     "check",
+    "claude_judge",
     "command",
     "human",
     "judge_check",
@@ -57,7 +60,11 @@ __all__ = [
 
 # Names that live in a module which is loaded on first use.
 _LAZY = (
-    {"ADAPTERS": "zai_core.adapters", "command": "zai_core.producers"}
+    {
+        "ADAPTERS": "zai_core.adapters",
+        "claude_judge": "zai_core._claude_judge",
+    }
+    | {name: "zai_core.producers" for name in ("Jail", "command")}
     | {
         name: "zai_core.light"
         for name in (

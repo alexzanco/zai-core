@@ -7,6 +7,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import signal
 import stat
 import subprocess
@@ -30,6 +31,7 @@ from zai_core.sandbox.jail import (
     JailRunner,
     PolicyError,
     TurnExitStalled,
+    _resolvers,
     runtime_bind_parents,
     user_runtime_dir,
 )
@@ -201,7 +203,9 @@ class SupervisorPolicy:
                     output_path=rw_output,
                     network_class=_network_class(values.get("net")),
                     allowed_hosts=_allowed_hosts(values.get("net")),
-                    tool_names=frozenset(_required_strings(values, "capabilities")),
+                    capability_names=frozenset(
+                        _required_strings(values, "capabilities")
+                    ),
                     max_broker_calls=_positive_int(values, "max_broker_calls", 12),
                     max_result_bytes=_positive_int(values, "max_result_bytes", 8192),
                     max_cumulative_result_bytes=_positive_int(
@@ -271,6 +275,28 @@ def supervisor_exit_code(result: SupervisorResult) -> int:
 
 BrokerFactory = Callable[[SupervisorPolicy, AgentExecutionPolicy], CapabilityBroker]
 Snapshot = Callable[[Path], None]
+
+
+# pasta's own lines come before the author's. On a host without IPv6 one more,
+# true, line can come first.
+_PASTA_DNS_WARNING = re.compile(
+    r"\A((?:No routable interface for IPv[46]\b[^\n]*\n)*)"
+    r"Couldn't get any nameserver address\n"
+)
+
+
+def _without_pasta_dns_warning(stderr: str, network_class: str) -> str:
+    """Drop pasta's nameserver warning where it says nothing to the author.
+
+    pasta prints it before the author starts when the host's resolver is on
+    loopback, as with systemd-resolved. An egress jail still resolves through
+    the forwarded port 53, and an allowlist jail resolves nothing by design.
+    """
+    if network_class == "allowlist" or (
+        network_class == "egress" and any(one.is_loopback for one in _resolvers())
+    ):
+        return _PASTA_DNS_WARNING.sub(r"\1", stderr)
+    return stderr
 
 
 def run_supervised(
@@ -557,7 +583,10 @@ def _supervise(
         except OSError:
             pass
     assert result is not None
-    return result
+    network_class = policy.execution_policy.network_class
+    return replace(
+        result, stderr=_without_pasta_dns_warning(result.stderr, network_class)
+    )
 
 
 _PATH_SEGMENTS = ("run_id", "stage", "item_key")

@@ -1,6 +1,6 @@
 # Supported Python interface
 
-This document defines the supported interface of `zai-core` 0.14.
+This document defines the supported interface of `zai-core` 0.15.
 
 ## Stability
 
@@ -55,9 +55,9 @@ names.
 ### `zai_core`
 
 `ADAPTERS`, `Attempt`, `CallbackTarget`, `Draft`, `FetchQualityError`,
-`FileTarget`, `IoError`, `Reason`, `Result`, `SqliteTarget`, `ValidationError`,
-`Verdict`, `ZaiCoreError`, `approve`, `check`, `command`, `human`,
-`judge_check`, `judge_named_check`, `load_rubric`, `reject`, `run`
+`FileTarget`, `IoError`, `Jail`, `Reason`, `Result`, `SqliteTarget`, `ValidationError`,
+`Verdict`, `ZaiCoreError`, `approve`, `check`, `claude_judge`, `command`,
+`human`, `judge_check`, `judge_named_check`, `load_rubric`, `reject`, `run`
 
 ### `zai_core.adapters`
 
@@ -120,7 +120,7 @@ names.
 
 ### `zai_core.producers` (experimental)
 
-`command`
+`Jail`, `command`
 
 ### `zai_core.provenance`
 
@@ -169,6 +169,7 @@ These may change in a minor release:
 - Run, check and save: `zai_core.light`, `zai_core.checks`,
   `zai_core.producers`, `zai_core.targets`, and the names `zai_core` re-exports
   from them.
+- `zai_core.claude_judge`.
 - `zai_core.zfetch` and the `zfetch` command. It has no Python names: the
   command is the interface.
 - Token accounting: `zai_core.token_accounting`.
@@ -399,6 +400,34 @@ you declined), 2 (it cannot run as asked) or 130 (cancelled).
   `$WORKFLOW_ID` in bash nodes but a workflow must export it or pass it as
   an argument). `git_state` and `file_sha256` are its parts.
 - `zai_core.gate`: the checks a stage runs.
+
+  The function of a deterministic check is `fn(artifact_bytes, context)`:
+
+  ```python
+  def has_title(artifact_bytes: bytes, context: dict[str, object]) -> list[dict[str, str]]:
+      if artifact_bytes.startswith(b"# "):
+          return []
+      return [{"code": "NO_TITLE", "message": "Start with a title line."}]
+
+
+  check = NamedCheck("has-title", "deterministic", has_title)
+  ```
+
+  - It returns a list of reasons. An empty list passes. Each reason is a dict with
+    `code` (UPPER_SNAKE_CASE), `message` (not empty) and an optional `path` (a
+    string). Other keys are not allowed.
+  - An exception, or a result of the wrong shape, makes the verdict `error`, with
+    the reason `CHECK_EXECUTION_ERROR`.
+  - `artifact_bytes` are the bytes the verdict hash covers. They are empty when
+    the artifact file does not exist.
+  - `context` holds the request's `context` plus `artifact_bytes`,
+    `artifact_exists` (bool), `artifact_path` (`Path`), `gate_artifact_path` and
+    `stage`. The names zai-core adds replace request keys of the same name.
+  - A verdict is reused without calling the function again. Change the check's
+    `revision` when the function's behaviour changes.
+
+  An `llm` check returns a judge outcome instead; build it with `judge_check`.
+
   `judge_check(rubric, upstream_docs_fn=None)` takes a rubric path or a loaded
   `Rubric` (0.12.0), for example one with `model` replaced. The function it
   returns carries the rubric's hash, provider, model, effort and samples, and
@@ -579,7 +608,8 @@ max_rounds=3)` asks the producer for a draft, checks it, and repeats with the
 reasons until a draft passes. `zc.check(data, ...)` is one round on bytes you
 already have, for a caller that owns the loop. Examples:
 [extract-price](examples/extract-price/extract.py) and
-[quoted-summary](examples/quoted-summary/summary.py).
+[quoted-summary](examples/quoted-summary/summary.py). From a workflow engine:
+[docs/engines.md](docs/engines.md).
 
 **Result.** `status`, `reasons`, `hash`, `data`, `text`, `round`, `max_rounds`,
 `saved`, `store`, `job`. `print(result)` says it in words.
@@ -619,6 +649,79 @@ even if the script changes its judge; an approval does not overrule a judge that
 said no. The library does not check who
 calls these.
 
+**Claude judge.** `zc.claude_judge(rubric, model=, inputs=(), effort=None,
+timeout=480)` is a judge that runs your installed `claude` program once per
+draft, with the login it has (subscription or API key). The library does not
+read, copy or pass on a credential.
+
+```python
+result = zc.run(
+    write_summary,
+    key="summary-42",
+    store="gate.db",
+    inputs={"source": source},
+    judge=zc.claude_judge(
+        "Fail a summary that states anything the source does not.",
+        model="claude-haiku-5-5",
+        inputs=["source"],
+    ),
+    save_to="summary.md",
+)
+```
+
+- `rubric` is the rubric text, or the path of a file. A string that names a file
+  is read. A one-word string that looks like a path and names no file is refused.
+  A plain text rubric rejects with the code `RUBRIC_NOT_MET`. A file in the
+  [`zai-rubric.v1`](contracts/rubric.schema.json) format also gives the codes,
+  advisory codes, scope and effort. Its `model` is not used. It needs `provider:
+  claude`, one sample and no upstream stages. A draft with only advisory findings
+  passes, and they are not kept.
+- `model` is required. It is what `claude --model` takes: a full name, or a family
+  name such as `haiku`. `default`, `best` and `opusplan` are refused.
+- `inputs` names the job's inputs the judge sees. **By default it sees none**,
+  only the draft: what it sees leaves your machine.
+- `effort` is `low`, `medium`, `high`, `xhigh` or `max`. Without it, `claude`
+  decides. A model without effort levels ignores it.
+- `identity` changes with the rubric text, scope and codes, `model`, `effort`,
+  `inputs`, and with the prompt or schema of this library. It holds no path and no
+  rubric text. It does not change when the `claude` program changes, or when a
+  family name such as `haiku` starts to mean a newer model.
+- Only a well-formed verdict from the requested model passes or rejects.
+  Everything else raises a `ZaiCoreError`, so the job is `error`, the draft is
+  kept and the next run asks the judge again. There is no retry inside one call.
+  Codes: `judge-not-found`, `judge-not-started`, `judge-timeout`, `judge-failed`,
+  `judge-unauthenticated`, `judge-malformed`, `judge-wrong-model`,
+  `judge-isolation`, `judge-tool-use`, `judge-output-limit`,
+  `judge-input-too-large`, `judge-input-not-text`. Nothing is cut off: the draft,
+  the rubric and the named inputs must fit in 124 KiB together.
+
+**What the judge's `claude` can reach.** It runs in an empty temporary folder
+with no tools and no MCP servers, and without your settings files, hooks,
+`CLAUDE.md`, memory, skills and plugins. No `@path` in a draft or an input
+attaches a file. The judge refuses a verdict (`judge-isolation`) unless `claude`
+reports no tools, no MCP servers and no plugins but its built-in ones. A draft
+can still try to talk the judge into passing it.
+
+Of your `CLAUDE*` environment variables (`CLAUDECODE` included) only these reach
+`claude`: `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_OAUTH_TOKEN`,
+`CLAUDE_CODE_USE_{ANTHROPIC_AWS,ANTHROPIC_GOOGLE_CLOUD,BEDROCK,FOUNDRY,MANTLE,VERTEX}`,
+the matching `CLAUDE_CODE_SKIP_*_AUTH`, `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`,
+`CLAUDE_CODE_CERT_STORE`, `CLAUDE_CODE_CLIENT_{CERT,KEY,KEY_PASSPHRASE}` and
+`CLAUDE_CODE_PROXY_RESOLVES_HOSTS`. So a script started from inside Claude Code
+does not hand its session or its plugins to the judge.
+
+This is **not a jail**. `claude` is a normal process of your user. It gets all
+your other environment variables, and the judge sets a few of its own. Some of
+yours, such as `MAX_THINKING_TOKENS` or `ANTHROPIC_DEFAULT_HAIKU_MODEL`, can
+change a verdict without changing `identity`. Managed (policy) settings still
+apply. A plugin that managed settings force cannot be told from any other in
+what `claude` reports, so on such a machine every verdict is refused. Settings
+files are not read, so a login or a provider that only a settings file configures (such as
+`apiKeyHelper`) does not work: use `claude`'s own login or environment variables.
+
+It needs `claude` 2.1.169 or newer, the version that added `--safe-mode`. Tested
+with 2.1.358. A `claude` that does not know a flag ends in `judge-failed`.
+
 **Saving.** Only the stored bytes that were judged are written.
 
 | `save_to` | Guarantee |
@@ -639,9 +742,81 @@ links. The store is locked for writing while a save runs, so keep callbacks
 short.
 
 **Command producer.** `zc.command(argv, output=None, cwd=None, timeout=600,
-max_bytes=10 MiB)` returns `ask(prompt) -> bytes`. No shell. The prompt goes to
-stdin, or replaces `{prompt}` in an argument. A failed run is `error` and uses
-no round.
+max_bytes=10 MiB, jail=None)` returns `ask(prompt) -> bytes`. No shell. The
+prompt goes to stdin, or replaces `{prompt}` in an argument. A failed run is
+`error` and uses no round.
+
+**Jailed command (Linux).** With `jail=zc.Jail(...)` the command runs in the
+bubblewrap jail of `zai_core.sandbox`:
+
+```python
+ask = zc.command(
+    ["/usr/bin/python3", "/workspace/inputs/write.py"],
+    output="note.md",
+    jail=zc.Jail(inputs=["write.py", "source.txt"]),
+)
+result = zc.run(
+    lambda attempt: ask(attempt.feedback),
+    key="note",
+    checks=checks,
+    store="gate.db",
+    save_to="note.md",
+)
+```
+
+| Inside the jail | |
+|---|---|
+| Files | `/usr`, read-only. The `inputs`, as read-only copies in `/workspace/inputs/<file name>` (of a link, the name of the file it points to). The program `argv[0]`, if it is a file outside `/usr`, and that one file only. Nothing else of your files: not the home folder, not the store |
+| Writable | the folder the command starts in: new and empty for each run, removed afterwards. `output` is a file name in it. `/tmp` and `/dev/shm` are private and in memory |
+| Network | none. `hosts=[...]` allows those names on port 443 through `HTTPS_PROXY`; no name resolves inside. Needs `passt` and `nft` |
+| Environment | `PATH=/workspace/bin:/usr/bin:/bin`, `HOME=/tmp` and your `env`. Nothing of yours |
+| Credential | `credential=zc.sandbox.CredentialSpec(kind, path)` stays on the host. The command gets `ANTHROPIC_BASE_URL` of the relay and a per-run secret. Needs `passt` and `nft` |
+
+A model CLI that is one executable file works as `argv[0]`:
+
+```python
+from pathlib import Path
+from zai_core.sandbox import CredentialSpec
+
+key = Path("~/.config/zai-core/anthropic-api-key").expanduser()
+ask = zc.command(
+    ["claude", "-p"],
+    jail=zc.Jail(credential=CredentialSpec("anthropic-api-key", key)),
+)
+```
+
+A program that needs more of its own files outside `/usr` (a virtual
+environment or a package tree in your home folder) does not start. A system
+name that links through `/etc/alternatives` (`awk` on Debian) works as
+`argv[0]`, but a program inside the jail does not find it by that name.
+
+`cwd` is refused with a jail, as is an `output` that is absolute or holds `..`:
+there is no way to name another writable folder, so the store and the
+`save_to` file cannot be written from inside. A wrong `Jail` raises
+`ValidationError` `invalid-jail`. A jail that cannot start (no `bwrap`, user
+namespaces blocked, a missing tool, input or credential file) raises `IoError`
+`jail-not-started`; inside `zc.run` it is a `PRODUCER_ERROR`. The command never
+runs outside the jail instead. No process of the run is left when it returns,
+times out or the caller is killed.
+
+What the jail does not do:
+
+- It has no limit on memory, processor time, processes or disk space. `max_bytes`
+  bounds stdout, stderr and the `output` file, not the other files the command
+  writes.
+- It has no system call filter. The protection is that of the kernel's
+  namespaces.
+- All of `/usr` is readable, `/usr/local` included.
+- With a network (`hosts` or `credential`), the command can see the name,
+  addresses and routes of the host's outward network interface, a public IPv6
+  address included: `passt` copies them.
+- An allowed host can be sent anything the command can read, the prompt and the
+  inputs included. The content of the connection is not inspected. While it
+  runs, the command can spend the relayed credential.
+- Nothing checks `env`, the inputs or `argv` for secrets beyond the usual
+  credential variable names and the `credential` file itself. Arguments, a
+  `{prompt}` among them, are visible in the host's process list.
+- The answer is still untrusted: checks and a judge must not execute it.
 
 **Ready-made checks**, in `zc.checks`: `schema(Model)`, `quotes_in(name)`,
 `links_reachable(max_links=20, timeout=10)` and `numbers_in(name, words=None)`. They show
@@ -659,7 +834,7 @@ you no longer need to resume. A new store is readable by its owner only. Use a
 local disk, on Linux or macOS. Older zai-core versions refuse a store this one
 has used (state schema 6).
 
-**No jail.** A producer with a shell can edit the store, the checks or the
+**Without a jail.** A producer with a shell can edit the store, the checks or the
 destination. Keep `store` and `save_to` outside the folder it can write. Even
 then this protects against mistakes, not against a hostile agent.
 

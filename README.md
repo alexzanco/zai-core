@@ -1,8 +1,179 @@
 # zai-core
 
-A Python library for gated agentic workflows: an agent writes a document, and only checks and a judge decide whether it is committed.
+A Python library that keeps a draft only if it passes your checks.
 
-## Why
+A script or a model writes a draft. Your checks look at it, and a judge can look
+at it too. A draft that does not pass goes back with the reasons. Only the exact
+bytes that passed are saved. Run the script again and it picks up where it
+stopped.
+
+The same library also holds the parts for [a jailed Archon
+workflow](#the-jailed-archon-workflow), where an agent writes and trusted code
+commits.
+
+## Run, check and save (experimental)
+
+This part is experimental: it may change in a minor release. It needs Python 3.12
+or later and nothing else, on Linux or macOS. It is tested on Linux.
+
+```bash
+pip install zai-core-python
+```
+
+Save this as `lamp.py`:
+
+<!-- example: lamp.py -->
+```python
+import zai_core as zc
+
+NOTICE = "The Heron lamp costs 34.50 euro. It ships on Monday."
+
+
+def write(attempt: zc.Attempt) -> str:
+    # Stands in for a model. Its first price is wrong.
+    print(f"round {attempt.round}, problems so far: {attempt.feedback or 'none'}")
+    price = "34.50" if "NUMBER_NOT_IN_SOURCE" in attempt.feedback else "35"
+    return f"Heron lamp: {price} euro, ships on Monday.\n"
+
+
+def judge(draft: zc.Draft) -> zc.Verdict:
+    # Stands in for a model that reads the draft.
+    if "Monday" in draft.text:
+        return zc.Verdict(True)
+    return zc.Verdict(False, ["the shipping day is missing"])
+
+
+judge.identity = "shipping-day-1"
+
+result = zc.run(
+    write,
+    key="heron-lamp",
+    inputs={"notice": NOTICE},
+    checks=[zc.checks.numbers_in("notice")],
+    judge=judge,
+    save_to="out/heron.txt",
+    store="gate.db",
+)
+print(result)
+```
+
+`python lamp.py` prints:
+
+<!-- output: first run -->
+```text
+round 1, problems so far: none
+round 2, problems so far: NUMBER_NOT_IN_SOURCE: 35 is not in input "notice"
+passed in round 2 of 3, saved out/heron.txt (sha256:2b81c65b3900534024be57d3b77baef9830e755b1f9fc909e4a5dcbb503be698)
+```
+
+The first draft has a price that is not in the notice, so it is not saved. The
+second draft passes, and `out/heron.txt` holds exactly those bytes.
+
+Run `python lamp.py` again:
+
+<!-- output: second run -->
+```text
+passed in round 2 of 3, saved out/heron.txt (sha256:2b81c65b3900534024be57d3b77baef9830e755b1f9fc909e4a5dcbb503be698)
+```
+
+The job is finished, so the producer is not asked and the file is not written
+again. A job is named by its `key` and its `inputs`: change the notice and it is
+a new job. Every draft is kept in `gate.db`.
+
+### A model as the producer
+
+A producer is any function from an `Attempt` to `str` or `bytes`.
+`zc.command(argv)` makes one from a command that reads the prompt on stdin and
+writes its answer to stdout, such as a model's command line. See
+[examples/extract-price](examples/extract-price/extract.py).
+
+The command runs as your user, with your files. On Linux, give it a jail:
+
+```python
+ask = zc.command(
+    ["/usr/bin/python3", "/workspace/inputs/write.py"],
+    jail=zc.Jail(inputs=["write.py", "notice.txt"]),
+)
+```
+
+In the jail it reads `/usr` and the named files, writes to one temporary folder,
+and has no network unless you name hosts. It needs
+[bubblewrap](#requirements). If the jail cannot start, the command does not run.
+
+### A judge
+
+A judge is a function from a `Draft` to a `Verdict`, with an `identity` string.
+It runs only when every check passed. A new `identity` judges drafts again. With
+`judge=zc.human`, the job waits until a person calls `zc.approve` or
+`zc.reject`. See [examples/quoted-summary](examples/quoted-summary/summary.py).
+
+`zc.claude_judge` is a ready-made judge. It asks your installed `claude`, with
+the login it has, and each call uses your quota:
+
+```python
+judge = zc.claude_judge(
+    "Fail a text that states anything the notice does not.",
+    model="claude-haiku-5-5",
+    inputs=["notice"],
+)
+```
+
+It sees the draft and only the inputs you name, and `claude` gets no tools. If
+there is no clear verdict, the result is `error`, never `passed`.
+
+### What the result says
+
+`zc.run` returns a result. A rejection is a result, not an exception.
+
+| `result.status` | Meaning | Saved |
+|---|---|---|
+| `passed` | the draft passed every check and the judge | yes, if there is a `save_to` |
+| `rejected` | a check, the judge or a person said no, and no round is left | no |
+| `error` | something could not run or be read; `result.reasons` says what | no, except after `SAVE_FAILED` |
+| `waiting` | the judge left the decision for later | no |
+| `conflict` | the destination is not what the job first saw | no |
+
+`SAVE_FAILED` means the save was not recorded. The file may already hold the
+passed bytes, or your callback may already have run. Run the script again.
+
+### How sure the save is
+
+| `save_to` | Guarantee |
+|---|---|
+| a path or `FileTarget(path)` | atomic replace, finished by a rerun after a crash: effectively once |
+| `SqliteTarget(store, write)` | your write and the receipt are one transaction: exactly once. The database is the store |
+| `CallbackTarget(write)` | called at least once. It must be idempotent on the hash and do its own compare-and-swap |
+
+[PUBLIC-API.md](PUBLIC-API.md#run-check-and-save-experimental) has the limits of
+each, and the ready-made checks.
+
+### What it does not protect against
+
+- Without a jail it protects against mistakes, not against a hostile agent. A
+  producer with a shell can edit the store, the checks or the saved file. Keep
+  `store` and `save_to` outside the folder it works in. To hold a hostile agent,
+  give `zc.command` a `jail`, or use [the jailed
+  workflow](#the-jailed-archon-workflow). Your checks and the judge always run
+  outside the jail.
+- A check shows only what it checks. `numbers_in` shows that a number occurs in
+  the input, not that it is the right one.
+- A call to the producer or the judge that is interrupted before it returns is
+  made again.
+- The store holds every draft, so it may hold personal data. Nothing expires.
+
+## From a workflow engine
+
+[docs/engines.md](docs/engines.md) shows two ways, each with complete files:
+
+- **Archon** runs the loop. A step calls `zc.check` on each draft.
+- **Kestra** runs the script. The script calls `zc.run`, which runs the loop.
+
+## The jailed Archon workflow
+
+This is the stronger setup: the author is an agent in a jail, and it cannot
+commit anything itself. It needs Linux and more tools.
+
+### Why
 
 Treat the agent as an untrusted contractor. It writes documents. It never
 advances state.
@@ -12,7 +183,7 @@ advances state.
 - Only trusted code, outside the jail, commits. The commit is guarded and idempotent.
 - The jail holds no real model credential when you use the credential relay.
 
-## How a run flows
+### How a run flows
 
 ```text
   stage              author (jailed)          gate                    commit
@@ -28,7 +199,7 @@ running on the host.
 
 ## Quickstart
 
-On Linux, with the [host requirements](#requirements), uv, Claude Code, Archon
+This is a first run of the jailed workflow. On Linux, with the [host requirements](#requirements), uv, Claude Code, Archon
 and the Archon plugin in place:
 
 ```bash
@@ -67,7 +238,7 @@ the smallest one.
 The PyPI package is `zai-core-python`: a light core plus extras:
 
 ```bash
-pip install zai-core-python            # core: state machine, gates, judges, jail
+pip install zai-core-python            # core: run and check, state machine, gates, judges, jail
 pip install 'zai-core-python[fetch]'   # + zai_core.fetch, zai_core.site, zfetch (Playwright, markitdown, ...)
 pip install 'zai-core-python[fetch,sandbox]'   # everything a consumer of 0.8 had
 ```
@@ -180,7 +351,8 @@ so set and enforce your own retention period. This is not legal advice.
 
 ## Documentation
 
-- [docs/quickstart.md](docs/quickstart.md): zero to a first gated run
+- [docs/engines.md](docs/engines.md): `zc.run` and `zc.check` from Archon and from Kestra
+- [docs/quickstart.md](docs/quickstart.md): zero to a first gated run of the jailed workflow
 - [docs/jailed-node.md](docs/jailed-node.md): from the library to a jailed Archon node: the packet, your supervisor, the workflow
 - [docs/operations.md](docs/operations.md): logs, failed runs, resuming, backups, quota
 - [examples/hello-note](examples/hello-note): the smallest working consumer

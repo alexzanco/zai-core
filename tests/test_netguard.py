@@ -121,7 +121,7 @@ def _broker(tmp_path: Path) -> CapabilityBroker:
         allowed_inputs=(packet,),
         output_path=tmp_path,
         network_class="none",
-        tool_names=frozenset({"source.fetch"}),
+        capability_names=frozenset({"source.fetch"}),
         max_broker_calls=500,
         max_result_bytes=8192,
         max_cumulative_result_bytes=1 << 20,

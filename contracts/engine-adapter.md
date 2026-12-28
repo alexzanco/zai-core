@@ -96,7 +96,7 @@ adapter. The `claude-code` and `codex` templates were removed under playbook
 ## Erratum — 2026-07-29 judge-06-engine-seam-collapse
 
 The former `supports_tool_disable = false` sentence is superseded. Judge-02's
-jail, with `tool_names=frozenset()` and `max_broker_calls=0`, is the enforcement
+jail, with `capability_names=frozenset()` and `max_broker_calls=0`, is the enforcement
 of record for tool freedom. Host prerequisites and vendor authentication-failure
 classification are adapter-owned through `prerequisites()` and
 `is_auth_failure()`.

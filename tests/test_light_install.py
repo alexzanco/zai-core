@@ -55,6 +55,8 @@ report = {{
 import zai_core.judge
 import zai_core.sandbox
 
+zai_core.claude_judge("Be kind.", model="haiku")
+
 report |= {{
     "installed": [n for n in packages if importlib.util.find_spec(n) is not None],
     "loaded": [n for n in packages if n in sys.modules],

@@ -727,7 +727,7 @@ def _run_attempts(
                 allowed_inputs=(current_path,),
                 output_path=judge_dir,
                 network_class=JUDGE_NETWORK_CLASS,
-                tool_names=frozenset(),
+                capability_names=frozenset(),
                 max_broker_calls=0,
                 max_result_bytes=64 * 1024,
                 max_cumulative_result_bytes=64 * 1024,

@@ -5,6 +5,8 @@ import json
 import sqlite3
 from pathlib import Path
 
+import pytest
+
 from zai_core.gate import NamedCheck, _run_gate, judge_named_check
 from zai_core.judge import _judge_output_schema, _prompt_text
 from zai_core.rubric import Rubric
@@ -18,7 +20,7 @@ from zai_core.state.fingerprint import (
 
 
 def test_gate_definition_changes_for_check_revision_and_order() -> None:
-    checks = [NamedCheck("one", "deterministic", lambda _raw, _ctx: [], cacheable=True)]
+    checks = [NamedCheck("one", "deterministic", lambda _raw, _ctx: [])]
     initial = gate_definition_fingerprint(module="test", stage="curate", checks=checks)
     revised = gate_definition_fingerprint(
         module="test",
@@ -29,7 +31,6 @@ def test_gate_definition_changes_for_check_revision_and_order() -> None:
                 "deterministic",
                 lambda _raw, _ctx: [],
                 revision="v2",
-                cacheable=True,
             )
         ],
     )
@@ -37,7 +38,7 @@ def test_gate_definition_changes_for_check_revision_and_order() -> None:
         module="test",
         stage="curate",
         checks=[
-            NamedCheck("two", "deterministic", lambda _raw, _ctx: [], cacheable=True),
+            NamedCheck("two", "deterministic", lambda _raw, _ctx: []),
             checks[0],
         ],
     )
@@ -113,7 +114,7 @@ def test_semantic_inputs_are_sorted_and_change_identity() -> None:
     assert first != changed
 
 
-def test_full_gate_reuses_exact_identity_even_without_cacheable_flag(tmp_path) -> None:
+def test_full_gate_reuses_exact_identity(tmp_path) -> None:
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
@@ -186,3 +187,9 @@ def test_judge_prompt_changes_need_a_runtime_revision_bump() -> None:
         "judge.v1",
         "2b30e43112f1123a0f1b5d4269f1c1a0a1bf1df7dfdbe67ce130b3064bedd888",
     )
+
+
+def test_a_check_has_no_cacheable_field() -> None:
+    # It did nothing: a verdict is reused by identity, whatever it said.
+    with pytest.raises(TypeError, match="cacheable"):
+        NamedCheck("one", "deterministic", lambda _raw, _ctx: [], cacheable=True)

@@ -203,3 +203,57 @@ def test_refuses_a_rubric_with_no_instructions(tmp_path, body) -> None:
     with pytest.raises(ValidationError) as raised:
         load_rubric(path)
     assert raised.value.code == "invalid-rubric"
+
+
+def _with_lines(tmp_path, old: str, new: str):
+    path, _ = _write(tmp_path)
+    text = path.read_text(encoding="utf-8")
+    assert old in text
+    path.write_text(text.replace(old, new), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("indented", ["  ---", "\t---", " --- ", "\u00a0---"])
+def test_an_indented_frontmatter_end_is_refused(tmp_path, indented) -> None:
+    # It would end the frontmatter early and hand the later keys to the judge.
+    path = _with_lines(
+        tmp_path,
+        "earnedBy: DECISIONS.md#2026-07-19-real-miss\n",
+        f"earnedBy: DECISIONS.md#2026-07-19-real-miss\n{indented}\nsampleRule: any\n",
+    )
+    with pytest.raises(ValidationError) as refused:
+        load_rubric(path)
+    assert refused.value.code == "invalid-rubric-frontmatter"
+    assert "indented" in refused.value.message
+
+
+def test_an_indented_rule_in_the_body_is_only_text(tmp_path) -> None:
+    path = _with_lines(tmp_path, "Judge the evidence.\n", "Judge.\n  ---\n")
+    assert load_rubric(path).body == "Judge.\n  ---\n"
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "contractVersion",
+        "id",
+        "description",
+        "provider",
+        "model",
+        "effort",
+        "scope",
+        "earnedBy",
+        "samples",
+        "sampleRule",
+        "allowUnsafeJudge",
+    ],
+)
+@pytest.mark.parametrize("value", ["[a, b]", "[[a]]", "[{[1]}]"])
+def test_a_list_for_a_scalar_key_is_a_validation_error(tmp_path, key, value) -> None:
+    path, _ = _write(tmp_path)
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    lines = [line for line in lines if not line.startswith(f"{key}:")]
+    lines.insert(1, f"{key}: {value}\n")
+    path.write_text("".join(lines), encoding="utf-8")
+    with pytest.raises(ValidationError):
+        load_rubric(path)

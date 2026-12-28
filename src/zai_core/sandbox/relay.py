@@ -15,7 +15,8 @@ run (the supervisor, or the judge runner), for the duration of one run:
 
 It is deliberately not a general proxy: one fixed upstream host, no CONNECT, no
 redirects followed, no proxy environment variables, a request header allowlist,
-a request body cap, and no secret is ever logged.
+a request body cap, limits on the requests in flight and on the body bytes held
+for them, and no secret is ever logged.
 
 Header assumptions (checked against the Claude Code gateway compatibility guide,
 https://code.claude.com/docs/en/llm-gateway-protocol):
@@ -65,6 +66,12 @@ CREDENTIAL_KINDS = frozenset({KIND_API_KEY, KIND_SETUP_TOKEN})
 OAUTH_BETA = "oauth-2025-04-20"  # assumption, see module docstring
 
 MAX_BODY_BYTES = 32 * 1024 * 1024
+# Claude Code runs up to 64 subagents at once by default, each with a request
+# open (CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS).
+MAX_CONCURRENT_REQUESTS = 64
+# Request bodies the relay holds at one moment. A body is dropped once it has
+# been sent upstream, so only requests still being uploaded count.
+MAX_BUFFERED_BYTES = 256 * 1024 * 1024
 UPSTREAM_TIMEOUT_S = 600.0
 _CHUNK = 64 * 1024
 
@@ -190,6 +197,8 @@ def load_credential(spec: CredentialSpec) -> RelayCredential:
 class _Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
     allow_reuse_address = False
+    # A CLI opens its parallel requests in one burst.
+    request_queue_size = MAX_CONCURRENT_REQUESTS
     relay: CredentialRelay
 
 
@@ -203,9 +212,16 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: object) -> None:  # noqa: A002
         return
 
-    def _refuse(self, status: int, reason: str, public: str = "forbidden") -> None:
+    def _refuse(
+        self,
+        status: int,
+        reason: str,
+        public: str = "forbidden",
+        *,
+        body: bytes | None = None,
+    ) -> None:
         LOG.warning("relay refused %s %s: %s", self.command, self._safe_path(), reason)
-        body = b'{"error":"' + public.encode() + b'"}'
+        body = body or b'{"error":"' + public.encode() + b'"}'
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -267,13 +283,43 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return self._refuse(400, "bad Content-Length", "bad request")
         if length < 0 or length > self.server.relay.max_body:
             return self._refuse(413, "request body too large", "payload too large")
-        body = self.rfile.read(length) if length else None
-        if body is not None and len(body) != length:
-            return self._refuse(400, "short request body", "bad request")
-        self._forward(parts.path + (f"?{parts.query}" if parts.query else ""), body)
-
-    def _forward(self, target: str, body: bytes | None) -> None:
         relay = self.server.relay
+        if not relay._enter(length):
+            return self._refuse_busy(length)
+        try:
+            self._forward(
+                parts.path + (f"?{parts.query}" if parts.query else ""), length
+            )
+        finally:
+            relay._leave()
+
+    def _refuse_busy(self, length: int) -> None:
+        # Read the body and drop it: closing on unread bytes resets the
+        # connection, and the client would never see the answer.
+        while length and (chunk := self.rfile.read(min(length, _CHUNK))):
+            length -= len(chunk)
+        # 503 is an error a model CLI retries with a growing pause.
+        self._refuse(
+            503,
+            "too many requests in flight",
+            body=b'{"type":"error","error":{"type":"overloaded_error",'
+            b'"message":"relay: too many requests at once, retry later"}}',
+        )
+
+    def _send(
+        self, connection: http.client.HTTPConnection, target: str, length: int
+    ) -> bool:
+        """Read the body and send the request; False if the body was cut short.
+
+        The body lives only here, so it is freed before the answer is streamed.
+        """
+        relay = self.server.relay
+        try:
+            body = self.rfile.read(length) if length else None
+        except OSError:
+            return False  # the client stalled or went away, not the upstream
+        if body is not None and len(body) != length:
+            return False
         headers = {
             name.lower(): value
             for name, value in self.headers.items()
@@ -284,12 +330,20 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         headers.update(relay.credential.upstream_headers(beta))
         if body is not None:
             headers["content-length"] = str(len(body))
+        connection.request(self.command, relay.base_path + target, body, headers)
+        return True
+
+    def _forward(self, target: str, length: int) -> None:
+        relay = self.server.relay
         connection = relay.connect()
         try:
             try:
-                connection.request(
-                    self.command, relay.base_path + target, body, headers
-                )
+                try:
+                    sent = self._send(connection, target, length)
+                finally:
+                    relay._release(length)
+                if not sent:
+                    return self._refuse(400, "short request body", "bad request")
                 response = connection.getresponse()
             except (OSError, http.client.HTTPException) as exc:
                 LOG.warning("relay upstream failure: %s", type(exc).__name__)
@@ -327,10 +381,17 @@ class CredentialRelay:
         credential: RelayCredential,
         *,
         max_body: int = MAX_BODY_BYTES,
+        max_requests: int = MAX_CONCURRENT_REQUESTS,
+        max_buffered: int = MAX_BUFFERED_BYTES,
         _upstream: str | None = None,  # tests only; production is fixed
     ) -> None:
         self.credential = credential
         self.max_body = max_body
+        self.max_requests = max_requests
+        self.max_buffered = max_buffered
+        self.in_flight = 0
+        self._buffered = 0
+        self._lock = threading.Lock()
         self.secret = secrets.token_urlsafe(32)
         upstream = urlsplit(_upstream or UPSTREAM)
         if upstream.scheme not in {"https", "http"} or not upstream.hostname:
@@ -341,6 +402,26 @@ class CredentialRelay:
         self.base_path = upstream.path.rstrip("/")
         self._server: _Server | None = None
         self._thread: threading.Thread | None = None
+
+    def _enter(self, length: int) -> bool:
+        """Count a request and the body it is about to buffer, if both fit."""
+        with self._lock:
+            if (
+                self.in_flight >= self.max_requests
+                or self._buffered + length > self.max_buffered
+            ):
+                return False
+            self.in_flight += 1
+            self._buffered += length
+            return True
+
+    def _release(self, length: int) -> None:
+        with self._lock:
+            self._buffered -= length
+
+    def _leave(self) -> None:
+        with self._lock:
+            self.in_flight -= 1
 
     def connect(self) -> http.client.HTTPConnection:
         # http.client never reads proxy environment variables; TLS is verified

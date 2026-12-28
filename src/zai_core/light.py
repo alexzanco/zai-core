@@ -349,6 +349,11 @@ class _Job:
                     "A judge is a function with a non-empty `identity` string; a "
                     "new identity means drafts are judged again.",
                 )
+            for name in getattr(judge, "inputs_needed", ()):
+                if name not in self.inputs:
+                    raise ValidationError(
+                        "unknown-input", f"The judge reads input {name!r}: pass it."
+                    )
         self.judge = judge
         if not self.checks and judge is None:
             raise ValidationError(
